@@ -19,7 +19,7 @@ from ....domain.run import (
     RunOptions,
     RunStepName,
 )
-from .messages import DatabaseJson, EventJson, JobJson, UpdateJson
+from .messages import DatabaseJson, EventJson, JobJson, LogJson, UpdateJson
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +60,8 @@ class ProcessTranslator:
                 _MODULE,
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
-                # It could hold document text or provider messages.
+                # It could hold document text or provider messages. The SDK's own log
+                # lines don't, and come with the updates.
                 stderr=asyncio.subprocess.DEVNULL,
                 env=self._environment
                 | {
@@ -77,7 +78,11 @@ class ProcessTranslator:
                 await _send(process, job, content)
                 if process.stdout is not None:
                     async for line in process.stdout:
-                        yield _read(line)
+                        update: UpdateJson = json.loads(line)
+                        if "log" in update:
+                            _log(update["log"])
+                        else:
+                            yield _read(update)
                 logger.warning(
                     "Translation process died exit_code: %s", await process.wait()
                 )
@@ -127,8 +132,11 @@ async def _send(process: asyncio.subprocess.Process, *parts: bytes) -> None:
         return
 
 
-def _read(line: bytes) -> EventDetails | TranslationFinished:
-    update: UpdateJson = json.loads(line)
+def _log(line: LogJson) -> None:
+    logging.getLogger(line["logger"]).log(line["level"], "%s", line["message"])
+
+
+def _read(update: UpdateJson) -> EventDetails | TranslationFinished:
     if "failure" in update:
         failure = update["failure"]
         logger.warning("Translation failed kind: %s", failure["kind"])

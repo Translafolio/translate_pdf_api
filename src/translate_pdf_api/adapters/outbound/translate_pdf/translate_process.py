@@ -8,6 +8,7 @@ import json
 import os
 import resource
 import sys
+from threading import Lock
 from typing import TextIO
 
 from translate_pdf.sdk.v1 import (
@@ -32,6 +33,7 @@ from translate_pdf.sdk.v1 import (
 from ....domain.llm import LlmStep
 from ....domain.run import OcrEngine, RunError, RunEventType, RunStepName
 from .connection_guard import ConnectionGuard
+from .log_forwarder import LogForwarder
 from .messages import DatabaseJson, JobJson, ModelJson, UpdateJson
 from .sandbox import isolate
 
@@ -62,13 +64,17 @@ class Reporter:
 
     def __init__(self, output: TextIO) -> None:
         self._output = output
+        # The SDK also logs from its own threads.
+        self._lock = Lock()
         self.step_error: RunError | None = None
         self.step_error_kind: str | None = None
 
     def write(self, update: UpdateJson) -> None:
         """Send one update at once."""
-        self._output.write(json.dumps(update) + "\n")
-        self._output.flush()
+        line = json.dumps(update) + "\n"
+        with self._lock:
+            self._output.write(line)
+            self._output.flush()
 
     def on_event(self, event: RunEvent) -> None:
         """Pass an SDK event on."""
@@ -108,6 +114,7 @@ def main() -> None:
     # Libraries may print to standard output, so the updates get a private copy.
     reporter = Reporter(os.fdopen(os.dup(1), "w", encoding="utf-8"))
     os.dup2(2, 1)
+    LogForwarder(reporter.write).install()
     job: JobJson = json.loads(sys.stdin.buffer.readline())
     content = sys.stdin.buffer.read()
     guard = ConnectionGuard()

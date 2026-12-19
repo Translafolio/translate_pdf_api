@@ -68,12 +68,21 @@ class FailureJson(TypedDict):
     kind: str
 
 
+class LogJson(TypedDict):
+    """One line of the SDK's log."""
+
+    logger: str
+    level: int
+    message: str
+
+
 class UpdateJson(TypedDict, total=False):
     """One line that a translation process writes. Only one field is set."""
 
     event: EventJson
     result: ResultJson
     failure: FailureJson
+    log: LogJson
 
 
 class InspectionJson(TypedDict):

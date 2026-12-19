@@ -92,6 +92,8 @@ users, private files, encrypted LLM credentials, queued runs and their progress.
 ## Logging
 
 - Use the standard library `logging` API.
+- The worker's log includes the SDK's own log lines. Never forward the raw output of a child process or the logs of other
+  libraries: they may quote documents or providers.
 - Put values that must be visible in the console directly in the message using lazy `%s` placeholders; do not rely on
   `extra` for human-readable log details.
 
