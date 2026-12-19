@@ -18,6 +18,7 @@ from .adapters.inbound.http.spool import Spool
 from .adapters.inbound.worker.run_worker import RunWorker
 from .adapters.outbound.crypto.key_cipher import AesKeyCipher
 from .adapters.outbound.crypto.passwords import Argon2PasswordHasher
+from .adapters.outbound.disk.temporary_files import own_temporary_directory
 from .adapters.outbound.network.endpoint_policy import PublicEndpointPolicy
 from .adapters.outbound.postgres.database import Database
 from .adapters.outbound.postgres.execution_store import PostgresExecutionStore
@@ -68,7 +69,9 @@ def main() -> None:
 
 def run_worker() -> None:
     """Start a worker, which executes one run at a time."""
-    asyncio.run(_work(_start()))
+    config = _start()
+    with own_temporary_directory():
+        asyncio.run(_work(config))
 
 
 def _start() -> Config:
@@ -129,7 +132,8 @@ async def _serve(app: FastAPI, config: Config) -> AsyncIterator[None]:
         asyncio.create_task(recovery.run()),
     )
     try:
-        yield
+        with own_temporary_directory():
+            yield
     finally:
         for task in tasks:
             task.cancel()
