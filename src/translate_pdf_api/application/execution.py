@@ -155,9 +155,11 @@ class RunExecutor:
                 cancel = await asyncio.to_thread(self._runs.add_event, claim, update)
                 self._messenger.events_saved()
                 if cancel:
-                    await self.cancel(claim)
-                    return
-        raise TranslationFailed(RunError.INTERNAL_ERROR)
+                    break
+            else:
+                raise TranslationFailed(RunError.INTERNAL_ERROR)
+        # The translation has stopped by now, so it stores nothing after this.
+        await self.cancel(claim)
 
     async def _fail(self, claim: Claim, error: RunError) -> None:
         try:
