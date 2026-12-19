@@ -28,6 +28,8 @@ class Config:
         db_name: PostgreSQL database.
         db_user: Application role, which is not a superuser.
         db_password: Password of the application role.
+        sdk_db_user: Role of the SDK processes, which can't read the API's own tables.
+        sdk_db_password: Password of the SDK's role.
         broker_host: RabbitMQ host.
         broker_port: RabbitMQ port.
         broker_user: RabbitMQ user.
@@ -47,6 +49,8 @@ class Config:
     db_name: str
     db_user: str
     db_password: str = field(repr=False)
+    sdk_db_user: str
+    sdk_db_password: str = field(repr=False)
     broker_host: str
     broker_port: int
     broker_user: str
@@ -68,6 +72,8 @@ def load_config(environment: Mapping[str, str] = os.environ) -> Config:
         db_name=_required(environment, "POSTGRES_DB"),
         db_user=_required(environment, "APP_USER"),
         db_password=_required(environment, "APP_PASSWORD"),
+        sdk_db_user=_required(environment, "SDK_USER"),
+        sdk_db_password=_required(environment, "SDK_PASSWORD"),
         broker_host=environment.get("RABBITMQ_HOST") or "localhost",
         broker_port=_integer(environment, "RABBITMQ_PORT", 5672, 65535),
         broker_user=_required(environment, "RABBITMQ_USER"),

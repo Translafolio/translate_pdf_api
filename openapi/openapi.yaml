@@ -874,7 +874,7 @@ components:
           minLength: 1
           maxLength: 255
           default: null
-          description: Series whose glossary to use. An unknown one is registered for everyone.
+          description: Series whose glossary to use. An unknown one is registered for everyone. Null uses no glossary.
         no_cache:
           type: boolean
           default: false
@@ -960,6 +960,9 @@ components:
         sequence: { type: integer, description: Starts at 1 in each run and has no gaps. }
         type:
           type: string
+          description: |
+            `run_queued` can appear again later in a run, when its worker stopped or was
+            lost. The steps then start over, and pages that were finished come from the cache.
           enum:
             - run_queued
             - run_started

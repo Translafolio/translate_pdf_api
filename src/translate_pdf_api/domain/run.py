@@ -10,6 +10,13 @@ from .llm import LlmSettings
 MAX_ACTIVE_RUNS = 3
 MAX_RUN_ATTEMPTS = 2
 RUN_TIME_LIMIT = timedelta(hours=4)
+# A worker shows this often that it is still working on its run.
+HEARTBEAT_INTERVAL = timedelta(seconds=20)
+# Without a sign of life for this long, the worker of a run is considered gone.
+WORKER_LOST_AFTER = timedelta(minutes=2)
+# A job that waits longer may have been lost, so it is sent again. A second copy of
+# one that was not lost does no harm.
+RESEND_JOB_AFTER = timedelta(minutes=10)
 
 
 class DocumentType(StrEnum):

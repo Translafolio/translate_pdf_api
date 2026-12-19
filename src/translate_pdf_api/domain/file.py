@@ -1,5 +1,6 @@
 """Uploaded PDFs."""
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
@@ -22,3 +23,12 @@ class Download:
 
     name: str
     content: bytes
+
+
+@dataclass(frozen=True)
+class StreamedDownload:
+    """A PDF that is read piece by piece, as it may be too large for memory."""
+
+    name: str
+    size_bytes: int
+    chunks: Iterator[bytes]

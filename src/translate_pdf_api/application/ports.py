@@ -5,10 +5,11 @@ from collections.abc import AsyncGenerator, Callable, Collection, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Protocol
 from uuid import UUID
 
-from ..domain.file import Download, StoredFile
+from ..domain.file import StoredFile, StreamedDownload
 from ..domain.glossary import GlossaryTerm, Language
 from ..domain.llm import (
     CredentialInput,
@@ -126,7 +127,7 @@ class FileStore(Protocol):
     """Uploaded PDFs."""
 
     def add_file(
-        self, user_id: UUID, name: str, content: bytes, page_count: int
+        self, user_id: UUID, name: str, content: Path, page_count: int
     ) -> tuple[StoredFile, bool]:
         """Return the user's file with this content and whether it is new."""
         ...
@@ -137,7 +138,13 @@ class FileStore(Protocol):
         self, user_id: UUID, limit: int, before: UUID | None
     ) -> list[StoredFile]: ...
 
-    def load_content(self, user_id: UUID, file_id: UUID) -> Download: ...
+    def load_content(self, user_id: UUID, file_id: UUID) -> bytes:
+        """Return a whole PDF at once."""
+        ...
+
+    def stream_content(self, user_id: UUID, file_id: UUID) -> StreamedDownload:
+        """Return a PDF that is read while it is sent."""
+        ...
 
     def delete_file(self, user_id: UUID, file_id: UUID) -> None:
         """Delete a file and its runs, or raise while one is active."""
@@ -147,7 +154,7 @@ class FileStore(Protocol):
 class PdfInspector(Protocol):
     """Safe parsing of untrusted PDFs."""
 
-    async def count_pages(self, content: bytes) -> int:
+    async def count_pages(self, content: Path) -> int:
         """Return the page count, or raise when the PDF is unusable."""
         ...
 
@@ -249,6 +256,14 @@ class Claim:
     llm: LlmSettings
 
 
+@dataclass(frozen=True)
+class Recovered:
+    """How many runs were taken from lost workers, and how many jobs are sent again."""
+
+    runs: int
+    jobs: int
+
+
 class RunLost(Exception):
     """Another worker took the run over, or its file was deleted."""
 
@@ -259,8 +274,16 @@ class ExecutionStore(Protocol):
     Every write raises RunLost when the claim is no longer the current attempt.
     """
 
-    def claim(self, run_id: UUID, *, redelivered: bool) -> Claim | None:
-        """Start an attempt, or return None when there is nothing to do."""
+    def claim(self, run_id: UUID) -> Claim | None:
+        """Start an attempt of a queued run, or return None when it isn't queued."""
+        ...
+
+    def heartbeat(self, claim: Claim) -> bool:
+        """Show that the worker is alive, and tell whether the user asked to cancel."""
+        ...
+
+    def release(self, claim: Claim) -> None:
+        """Queue the run again, without counting this attempt."""
         ...
 
     def add_event(self, claim: Claim, event: EventDetails) -> bool:
@@ -274,6 +297,16 @@ class ExecutionStore(Protocol):
     def fail(self, claim: Claim, error: RunError) -> None: ...
 
     def cancel(self, claim: Claim) -> None: ...
+
+
+class RecoveryStore(Protocol):
+    """Runs that nobody works on, although they have not finished."""
+
+    def recover(
+        self, worker_lost_after: timedelta, resend_job_after: timedelta
+    ) -> Recovered:
+        """Queue or finish the runs of lost workers, and have lost jobs sent again."""
+        ...
 
 
 @dataclass(frozen=True)

@@ -57,9 +57,7 @@ class RunWorker:
         run_id = read_run_id(message.body)
         if run_id is not None:
             try:
-                claim = await self._executor.claim(
-                    run_id, redelivered=bool(message.redelivered)
-                )
+                claim = await self._executor.claim(run_id)
                 if claim is not None:
                     await self._execute(claim)
             except ApplicationError:
@@ -72,8 +70,8 @@ class RunWorker:
     async def _execute(self, claim: Claim) -> None:
         """Run until the end or a cancellation.
 
-        A run also goes on without RabbitMQ. If the job went to another worker
-        meanwhile, this one notices it at its next write and stops.
+        A run also goes on without RabbitMQ. Other workers leave it alone for as long
+        as this one shows signs of life.
         """
         task = asyncio.create_task(self._executor.execute(claim))
         self._active = (claim.run_id, task)
@@ -82,9 +80,10 @@ class RunWorker:
         finally:
             self._active = None
             if not task.done():
-                # The worker is stopping.
+                # The worker is stopping, so another one can have the run.
                 task.cancel()
                 await asyncio.wait({task})
+                await self._executor.release(claim)
         if task.cancelled():
             await self._executor.cancel(claim)
         else:

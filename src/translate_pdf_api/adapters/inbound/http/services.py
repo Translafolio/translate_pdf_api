@@ -15,6 +15,7 @@ from ....application.live import LiveRuns
 from ....application.llm import LlmConfiguration
 from ....application.runs import Runs
 from ....domain.user import Session
+from .spool import Spool
 
 
 @dataclass(frozen=True)
@@ -29,8 +30,10 @@ class Services:
     glossary: Glossary
     is_healthy: Callable[[], bool]
     max_upload_bytes: int
-    # Uploads that may be held in memory at the same time.
+    # Uploads that are checked, and results that are in memory, at the same time.
     upload_slots: asyncio.Semaphore
+    result_slots: asyncio.Semaphore
+    spool: Spool
 
 
 def get_services(request: Request) -> Services:

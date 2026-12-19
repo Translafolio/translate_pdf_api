@@ -3,11 +3,21 @@
 --
 -- Runs after the SDK's scripts in database/sdk/. Everything the API owns lives
 -- in the api schema, so the SDK's tables and grants in public stay untouched.
+--
+-- The SDK's scripts create the role in their APP_USER. Compose gives them SDK_USER,
+-- because that role is for the SDK processes alone: they parse untrusted PDFs, so it
+-- can't read anything in the api schema. The API's own role is created here.
 -- =============================================
 
-\getenv app_user APP_USER
+\getenv sdk_user APP_USER
+\getenv app_user API_USER
+\getenv app_password API_PASSWORD
 
 BEGIN;
+
+CREATE ROLE :"app_user" WITH LOGIN PASSWORD :'app_password';
+-- The API reads and extends the SDK's shared tables as well.
+GRANT :"sdk_user" TO :"app_user";
 
 CREATE SCHEMA api;
 
@@ -201,6 +211,9 @@ CREATE TABLE api.runs (
     -- still the attempt it started, so one that was replaced can do no harm.
     attempts SMALLINT NOT NULL DEFAULT 0,
     cancel_requested BOOLEAN NOT NULL DEFAULT FALSE,
+    -- Last sign of life of the worker. A running run without a recent one is queued
+    -- again, or ended when it had its last attempt.
+    heartbeat_at TIMESTAMPTZ,
     -- What the SDK produced. The result is read from its shared PDF cache.
     sdk_run_id BIGINT REFERENCES public.processing_runs (id) ON DELETE SET NULL,
     result_cache_key BYTEA REFERENCES public.text2pdf_cache (cache_key) ON DELETE SET NULL,
@@ -213,6 +226,8 @@ CREATE TABLE api.runs (
     CONSTRAINT chk_run_options CHECK (jsonb_typeof(options) = 'object'),
     CONSTRAINT chk_run_llm_settings CHECK (jsonb_typeof(llm_settings) = 'object'),
     CONSTRAINT chk_run_attempts CHECK (attempts >= 0),
+    CONSTRAINT chk_run_heartbeat
+        CHECK (status <> 'running' OR heartbeat_at IS NOT NULL),
     CONSTRAINT chk_run_finished CHECK (
         (status IN ('completed', 'failed', 'canceled')) = (finished_at IS NOT NULL)
     ),
@@ -221,6 +236,9 @@ CREATE TABLE api.runs (
 );
 
 CREATE INDEX idx_run_file ON api.runs (file_id, id DESC);
+-- Unfinished runs are searched for lost ones again and again.
+CREATE INDEX idx_run_unfinished ON api.runs (status, heartbeat_at)
+    WHERE status IN ('queued', 'running');
 -- Needed by the foreign keys when the SDK's rows are deleted.
 CREATE INDEX idx_run_sdk_run ON api.runs (sdk_run_id) WHERE sdk_run_id IS NOT NULL;
 CREATE INDEX idx_run_result ON api.runs (result_cache_key) WHERE result_cache_key IS NOT NULL;

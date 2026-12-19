@@ -21,6 +21,8 @@ x-app: &app
     POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required}
     APP_USER: ${APP_USER:?APP_USER is required}
     APP_PASSWORD: ${APP_PASSWORD:?APP_PASSWORD is required}
+    SDK_USER: ${SDK_USER:?SDK_USER is required}
+    SDK_PASSWORD: ${SDK_PASSWORD:?SDK_PASSWORD is required}
     RABBITMQ_HOST: rabbitmq
     RABBITMQ_PORT: 5672
     RABBITMQ_USER: ${RABBITMQ_USER:?RABBITMQ_USER is required}
@@ -29,8 +31,9 @@ x-app: &app
     ALLOW_PRIVATE_LLM_HOSTS: ${ALLOW_PRIVATE_LLM_HOSTS:-false}
   init: true
   read_only: true
-  tmpfs:
-    - /tmp:size=2g,mode=1777
+  volumes:
+    # On disk, because a tmpfs would count as memory. Each container has its own.
+    - /tmp
   cap_drop:
     - ALL
   security_opt:
@@ -74,8 +77,11 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required}
       POSTGRES_PASSWORD: ${POSTGRES_ROOT_PASSWORD:?POSTGRES_ROOT_PASSWORD is required}
-      APP_USER: ${APP_USER:?APP_USER is required}
-      APP_PASSWORD: ${APP_PASSWORD:?APP_PASSWORD is required}
+      # The SDK's scripts call their role APP_USER. The API's own comes after it.
+      APP_USER: ${SDK_USER:?SDK_USER is required}
+      APP_PASSWORD: ${SDK_PASSWORD:?SDK_PASSWORD is required}
+      API_USER: ${APP_USER:?APP_USER is required}
+      API_PASSWORD: ${APP_PASSWORD:?APP_PASSWORD is required}
       POSTGRES_INITDB_ARGS: "--encoding=UTF8"
     ports:
       - "127.0.0.1:${DB_PORT:-5432}:5432"

@@ -1,16 +1,18 @@
 """Routes for runs, their events and their results."""
 
+import asyncio
 from collections.abc import AsyncGenerator
-from contextlib import aclosing
+from contextlib import ExitStack, aclosing
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Header, Query, Response
 from fastapi.responses import StreamingResponse
 
+from .....domain.file import StreamedDownload
 from .....domain.run import RunEvent
 from ..paging import DEFAULT_LIMIT, Cursor, Limit, split_page
-from ..pdf_response import PDF_RESPONSE, send_pdf
+from ..pdf_response import PDF_RESPONSE, PdfResponse, on_disk
 from ..problems import Responses, problems
 from ..schemas.run import RunBody, RunEventBody, RunOptionsBody, RunPageBody
 from ..services import ServicesDependency, SessionDependency
@@ -142,11 +144,26 @@ async def stream_run_events(
     response_class=Response,
     responses=PDF_RESPONSE | problems(401, 404, 409),
 )
-def download_run_result(
+async def download_run_result(
     run_id: UUID, session: SessionDependency, services: ServicesDependency
 ) -> Response:
     """Download the translated PDF."""
-    return send_pdf(services.runs.result(session.user_id, run_id))
+    with ExitStack() as resources:
+        resources.enter_context(services.spool.reserve())
+        # The SDK returns the whole PDF. It waits on disk while the client reads it.
+        async with services.result_slots:
+            result = await asyncio.to_thread(
+                services.runs.result, session.user_id, run_id
+            )
+            size_bytes = len(result.content)
+            chunks = await asyncio.to_thread(
+                resources.enter_context, on_disk(result.content)
+            )
+            name = result.name
+            del result
+        return PdfResponse(
+            StreamedDownload(name, size_bytes, chunks), resources.pop_all()
+        )
 
 
 async def _write_stream(events: AsyncGenerator[RunEvent | None]) -> AsyncGenerator[str]:

@@ -23,17 +23,15 @@ class ProcessPdfInspector:
     def __init__(self, tool_environment: Mapping[str, str]) -> None:
         self._environment = dict(tool_environment)
 
-    async def count_pages(self, content: bytes) -> int:
+    async def count_pages(self, content: Path) -> int:
         """Return the page count, or raise when the PDF is unusable."""
         with TemporaryDirectory(prefix="translate-pdf-api-") as directory:
-            path = Path(directory) / "upload.pdf"
-            await asyncio.to_thread(path.write_bytes, content)
             process = await asyncio.create_subprocess_exec(
                 sys.executable,
                 "-I",
                 "-m",
                 _MODULE,
-                str(path),
+                str(content),
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,

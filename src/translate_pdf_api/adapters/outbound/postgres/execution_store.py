@@ -1,10 +1,11 @@
 """Runs in PostgreSQL, for the workers that execute them."""
 
+from datetime import timedelta
 from uuid import UUID
 
 from psycopg2.extensions import cursor as Cursor
 
-from ....application.ports import Claim, RunLost
+from ....application.ports import Claim, Recovered, RunLost
 from ....domain.run import (
     MAX_RUN_ATTEMPTS,
     EventDetails,
@@ -15,48 +16,40 @@ from ....domain.run import (
 from .database import Database
 from .run_rows import insert_event, llm_from_json, options_from_json
 
+# Runs taken from lost workers in one transaction. The next sweep finds the others.
+_RECOVERY_BATCH = 100
+
 
 class PostgresExecutionStore:
-    """Claim runs and save their progress, one attempt at a time."""
+    """Claim runs, save their progress one attempt at a time, and recover lost ones."""
 
     def __init__(self, database: Database) -> None:
         self._database = database
 
-    def claim(self, run_id: UUID, *, redelivered: bool) -> Claim | None:
-        """Start an attempt, or return None when there is nothing to do.
+    def claim(self, run_id: UUID) -> Claim | None:
+        """Start an attempt of a queued run, or return None when it isn't queued.
 
-        A running run is taken over only when its message was redelivered, which
-        means that the worker that had it is gone. Any other message for it is a
-        duplicate.
+        Messages may arrive twice, so one for a running run is ignored. If its worker
+        is gone, recover() queues the run again.
         """
         with self._database.transaction() as cursor:
             cursor.execute(
                 """
-                SELECT r.status, r.attempts, r.cancel_requested, f.owner_id, r.file_id,
-                       r.options, r.llm_settings
+                SELECT r.attempts, f.owner_id, r.file_id, r.options, r.llm_settings
                 FROM api.runs r JOIN api.files f ON f.id = r.file_id
-                WHERE r.id = %s FOR UPDATE OF r
+                WHERE r.id = %s AND r.status = 'queued' FOR UPDATE OF r
                 """,
                 (run_id,),
             )
             row = cursor.fetchone()
             if row is None:
                 return None
-            status, attempts = RunStatus(row[0]), int(row[1])
-            if status is not RunStatus.QUEUED and not (
-                status is RunStatus.RUNNING and redelivered
-            ):
-                return None
-            if row[2]:
-                _finish(cursor, run_id, RunStatus.CANCELED)
-                return None
-            if attempts >= MAX_RUN_ATTEMPTS:
-                _finish(cursor, run_id, RunStatus.FAILED, RunError.WORKER_LOST)
-                return None
+            attempts = int(row[0])
             cursor.execute(
                 """
                 UPDATE api.runs SET
                     status = 'running', attempts = attempts + 1,
+                    heartbeat_at = CURRENT_TIMESTAMP,
                     started_at = COALESCE(started_at, CURRENT_TIMESTAMP)
                 WHERE id = %s
                 """,
@@ -72,11 +65,71 @@ class PostgresExecutionStore:
             return Claim(
                 run_id=run_id,
                 attempt=attempts + 1,
-                user_id=row[3],
-                file_id=row[4],
-                options=options_from_json(row[5]),
-                llm=llm_from_json(row[6]),
+                user_id=row[1],
+                file_id=row[2],
+                options=options_from_json(row[3]),
+                llm=llm_from_json(row[4]),
             )
+
+    def heartbeat(self, claim: Claim) -> bool:
+        """Note that the worker is alive, and tell whether the user asked to cancel."""
+        with self._database.transaction() as cursor:
+            cancel_requested = _lock(cursor, claim)
+            cursor.execute(
+                "UPDATE api.runs SET heartbeat_at = CURRENT_TIMESTAMP WHERE id = %s",
+                (claim.run_id,),
+            )
+            return cancel_requested
+
+    def release(self, claim: Claim) -> None:
+        """Queue the run again, without counting this attempt."""
+        with self._database.transaction() as cursor:
+            if _lock(cursor, claim):
+                _finish(cursor, claim.run_id, RunStatus.CANCELED)
+                return
+            cursor.execute(
+                "UPDATE api.runs SET attempts = attempts - 1 WHERE id = %s",
+                (claim.run_id,),
+            )
+            _requeue(cursor, claim.run_id)
+
+    def recover(
+        self, worker_lost_after: timedelta, resend_job_after: timedelta
+    ) -> Recovered:
+        """Queue or finish the runs of lost workers, and have lost jobs sent again."""
+        with self._database.transaction() as cursor:
+            cursor.execute(
+                """
+                SELECT id, attempts, cancel_requested FROM api.runs
+                WHERE status = 'running' AND heartbeat_at < CURRENT_TIMESTAMP - %s
+                ORDER BY heartbeat_at LIMIT %s FOR UPDATE SKIP LOCKED
+                """,
+                (worker_lost_after, _RECOVERY_BATCH),
+            )
+            lost = cursor.fetchall()
+            for run_id, attempts, cancel_requested in lost:
+                if cancel_requested:
+                    _finish(cursor, run_id, RunStatus.CANCELED)
+                elif attempts >= MAX_RUN_ATTEMPTS:
+                    _finish(cursor, run_id, RunStatus.FAILED, RunError.WORKER_LOST)
+                else:
+                    _requeue(cursor, run_id)
+            # The outbox sends every event that is not marked as published.
+            cursor.execute(
+                """
+                UPDATE api.run_events e SET published_at = NULL
+                FROM api.runs r
+                WHERE r.id = e.run_id AND r.status = 'queued'
+                  AND e.type = 'run_queued'
+                  AND e.published_at < CURRENT_TIMESTAMP - %s
+                  AND e.sequence = (
+                      SELECT MAX(last.sequence) FROM api.run_events last
+                      WHERE last.run_id = r.id
+                  )
+                """,
+                (resend_job_after,),
+            )
+            return Recovered(runs=len(lost), jobs=cursor.rowcount)
 
     def add_event(self, claim: Claim, event: EventDetails) -> bool:
         """Save an event and tell whether the user asked to cancel."""
@@ -130,6 +183,12 @@ def _lock(cursor: Cursor, claim: Claim) -> bool:
     if row is None:
         raise RunLost
     return bool(row[0])
+
+
+def _requeue(cursor: Cursor, run_id: UUID) -> None:
+    """Queue a running run again. Its event also becomes the new job."""
+    cursor.execute("UPDATE api.runs SET status = 'queued' WHERE id = %s", (run_id,))
+    insert_event(cursor, run_id, EventDetails(RunEventType.RUN_QUEUED))
 
 
 def _finish(

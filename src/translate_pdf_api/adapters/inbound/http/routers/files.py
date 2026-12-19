@@ -2,7 +2,8 @@
 
 import asyncio
 import unicodedata
-from tempfile import SpooledTemporaryFile
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Annotated
 from urllib.parse import unquote_to_bytes
 from uuid import UUID
@@ -12,7 +13,7 @@ from fastapi import APIRouter, Header, Request, Response
 from .....domain.errors import ApplicationError, FieldError, ProblemCode
 from ..middleware import content_length
 from ..paging import DEFAULT_LIMIT, Cursor, Limit, split_page
-from ..pdf_response import PDF_MEDIA_TYPE, PDF_RESPONSE, send_pdf
+from ..pdf_response import PDF_MEDIA_TYPE, PDF_RESPONSE, PdfResponse
 from ..problems import Responses, problems
 from ..schemas.file import FileBody, FilePageBody
 from ..services import ServicesDependency, SessionDependency
@@ -20,7 +21,6 @@ from ..services import ServicesDependency, SessionDependency
 router = APIRouter(tags=["Files"])
 
 _MAX_NAME_LENGTH = 255
-_MEMORY_BYTES = 1024 * 1024
 _EXISTING_FILE_RESPONSE: Responses = {
     200: {"description": "Your account already has this PDF.", "model": FileBody}
 }
@@ -71,18 +71,19 @@ async def upload_file(
     name = _read_name(x_file_name)
     if (content_length(request.headers) or 0) > services.max_upload_bytes:
         raise _too_large(services.max_upload_bytes)
-    # Slow uploads wait on disk. Only a few complete ones are in memory at a time.
-    with SpooledTemporaryFile(max_size=_MEMORY_BYTES) as body:
+    # The PDF stays on disk, as several large ones would not fit in memory.
+    with services.spool.reserve(), NamedTemporaryFile(suffix=".pdf") as body:
         size = 0
         async for chunk in request.stream():
             size += len(chunk)
             if size > services.max_upload_bytes:
                 raise _too_large(services.max_upload_bytes)
             body.write(chunk)
+        await asyncio.to_thread(body.flush)
         async with services.upload_slots:
-            body.seek(0)
-            content = await asyncio.to_thread(body.read)
-            file, is_new = await services.files.upload(session.user_id, name, content)
+            file, is_new = await services.files.upload(
+                session.user_id, name, Path(body.name)
+            )
     if not is_new:
         response.status_code = 200
     return FileBody.from_domain(file)
@@ -119,7 +120,7 @@ def download_file(
     file_id: UUID, session: SessionDependency, services: ServicesDependency
 ) -> Response:
     """Download the original PDF."""
-    return send_pdf(services.files.download(session.user_id, file_id))
+    return PdfResponse(services.files.download(session.user_id, file_id))
 
 
 def _read_name(value: str) -> str:

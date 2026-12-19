@@ -7,7 +7,7 @@ from uuid import UUID
 
 from ..domain.errors import ApplicationError
 from ..domain.llm import LlmProvider, LlmStep, StoredCredential
-from ..domain.run import RUN_TIME_LIMIT, RunError
+from ..domain.run import HEARTBEAT_INTERVAL, RUN_TIME_LIMIT, RunError
 from .ports import (
     Claim,
     EndpointPolicy,
@@ -51,11 +51,9 @@ class RunExecutor:
         self._translator = translator
         self._messenger = messenger
 
-    async def claim(self, run_id: UUID, *, redelivered: bool) -> Claim | None:
+    async def claim(self, run_id: UUID) -> Claim | None:
         """Start an attempt of a run, unless there is nothing left to do."""
-        claim = await asyncio.to_thread(
-            self._runs.claim, run_id, redelivered=redelivered
-        )
+        claim = await asyncio.to_thread(self._runs.claim, run_id)
         self._messenger.events_saved()
         return claim
 
@@ -68,7 +66,7 @@ class RunExecutor:
         logger.info("Run started run_id: %s attempt: %s", claim.run_id, claim.attempt)
         try:
             async with asyncio.timeout(RUN_TIME_LIMIT.total_seconds()):
-                await self._translate(claim)
+                await self._translate_alive(claim)
         except TranslationFailed as failure:
             await self._fail(claim, failure.error)
         except TimeoutError:
@@ -91,12 +89,54 @@ class RunExecutor:
             logger.info("Run canceled run_id: %s", claim.run_id)
         self._messenger.events_saved()
 
+    async def release(self, claim: Claim) -> None:
+        """Give a run back because this worker is stopping."""
+        try:
+            await asyncio.to_thread(self._runs.release, claim)
+        except RunLost:
+            _log_lost(claim)
+        except ApplicationError:
+            # The database is unavailable. The run is recovered as one of a lost worker.
+            logger.warning("Run not released run_id: %s", claim.run_id)
+        else:
+            logger.info("Run released run_id: %s", claim.run_id)
+        self._messenger.events_saved()
+
+    async def _translate_alive(self, claim: Claim) -> None:
+        """Translate while showing signs of life, so that nobody else takes the run."""
+        work = asyncio.create_task(self._translate(claim))
+        heartbeat = asyncio.create_task(self._until_canceled(claim))
+        tasks = {work, heartbeat}
+        try:
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            ended = {task for task in tasks if task.done()}
+            for task in tasks - ended:
+                task.cancel()
+            await asyncio.wait(tasks)
+        if work in ended:
+            work.result()
+        else:
+            heartbeat.result()
+            await self.cancel(claim)
+
+    async def _until_canceled(self, claim: Claim) -> None:
+        """Show signs of life until the user cancels, or raise RunLost."""
+        while True:
+            await asyncio.sleep(HEARTBEAT_INTERVAL.total_seconds())
+            try:
+                if await asyncio.to_thread(self._runs.heartbeat, claim):
+                    return
+            except ApplicationError:
+                # The database may be back before the next one.
+                logger.warning("Heartbeat failed run_id: %s", claim.run_id)
+
     async def _translate(self, claim: Claim) -> None:
         models = await asyncio.to_thread(self._model_access, claim)
         source = await asyncio.to_thread(
             self._files.load_content, claim.user_id, claim.file_id
         )
-        updates = self._translator.translate(source.content, claim.options, models)
+        updates = self._translator.translate(source, claim.options, models)
         async with aclosing(updates):
             async for update in updates:
                 if isinstance(update, TranslationFinished):

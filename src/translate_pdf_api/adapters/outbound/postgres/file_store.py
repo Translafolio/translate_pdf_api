@@ -1,13 +1,19 @@
 """Uploaded PDFs in PostgreSQL."""
 
 import hashlib
+from collections.abc import Iterator
+from pathlib import Path
 from uuid import UUID, uuid7
 
 from psycopg2.extensions import cursor as Cursor
 
 from ....domain.errors import ApplicationError, ProblemCode, not_found
-from ....domain.file import Download, StoredFile
+from ....domain.file import StoredFile, StreamedDownload
+from .content_copy import ContentCopy
 from .database import Database
+
+# PDFs are read in pieces of this size, so that large ones never fill the memory.
+_CHUNK_BYTES = 1024 * 1024
 
 
 class PostgresFileStore:
@@ -17,10 +23,12 @@ class PostgresFileStore:
         self._database = database
 
     def add_file(
-        self, user_id: UUID, name: str, content: bytes, page_count: int
+        self, user_id: UUID, name: str, content: Path, page_count: int
     ) -> tuple[StoredFile, bool]:
         """Add a file unless the user has it, and its content unless anyone has it."""
-        sha256 = hashlib.sha256(content).digest()
+        with content.open("rb") as source:
+            sha256 = hashlib.file_digest(source, "sha256").digest()
+        size_bytes = content.stat().st_size
         with self._database.transaction() as cursor:
             _lock_content(cursor, sha256)
             cursor.execute(
@@ -39,13 +47,14 @@ class PostgresFileStore:
                 "SELECT 1 FROM api.file_contents WHERE sha256 = %s", (sha256,)
             )
             if cursor.fetchone() is None:
-                cursor.execute(
-                    """
-                    INSERT INTO api.file_contents (sha256, content, page_count)
-                    VALUES (%s, %s, %s)
-                    """,
-                    (sha256, content, page_count),
-                )
+                with content.open("rb") as source:
+                    cursor.copy_expert(
+                        """
+                        COPY api.file_contents (sha256, content, page_count)
+                        FROM STDIN (FORMAT binary)
+                        """,
+                        ContentCopy(sha256, source, size_bytes, page_count),
+                    )
             file_id = uuid7()
             cursor.execute(
                 """
@@ -57,7 +66,7 @@ class PostgresFileStore:
             row = cursor.fetchone()
         if row is None:
             raise RuntimeError("The database did not return the new file")
-        return StoredFile(file_id, name, len(content), page_count, row[0]), True
+        return StoredFile(file_id, name, size_bytes, page_count, row[0]), True
 
     def get_file(self, user_id: UUID, file_id: UUID) -> StoredFile:
         """Return one of the user's files."""
@@ -92,12 +101,12 @@ class PostgresFileStore:
             )
             return [StoredFile(*row) for row in cursor.fetchall()]
 
-    def load_content(self, user_id: UUID, file_id: UUID) -> Download:
+    def load_content(self, user_id: UUID, file_id: UUID) -> bytes:
         """Return the PDF of one of the user's files."""
         with self._database.transaction() as cursor:
             cursor.execute(
                 """
-                SELECT f.name, c.content
+                SELECT c.content
                 FROM api.files f JOIN api.file_contents c ON c.sha256 = f.content_sha256
                 WHERE f.owner_id = %s AND f.id = %s
                 """,
@@ -106,7 +115,37 @@ class PostgresFileStore:
             row = cursor.fetchone()
         if row is None:
             raise not_found()
-        return Download(row[0], bytes(row[1]))
+        return bytes(row[0])
+
+    def stream_content(self, user_id: UUID, file_id: UUID) -> StreamedDownload:
+        """Return the PDF of one of the user's files, read as it is sent."""
+        file = self.get_file(user_id, file_id)
+        chunks = self._read_chunks(user_id, file_id, file.size_bytes)
+        return StreamedDownload(file.name, file.size_bytes, chunks)
+
+    def _read_chunks(
+        self, user_id: UUID, file_id: UUID, size_bytes: int
+    ) -> Iterator[bytes]:
+        """Read a content, borrowing a connection only while a piece is read.
+
+        A content never changes, so the pieces always fit together. It can be deleted
+        meanwhile, which ends the download with an error.
+        """
+        for position in range(1, size_bytes + 1, _CHUNK_BYTES):
+            with self._database.transaction() as cursor:
+                cursor.execute(
+                    """
+                    SELECT substring(c.content FROM %s FOR %s)
+                    FROM api.files f
+                    JOIN api.file_contents c ON c.sha256 = f.content_sha256
+                    WHERE f.owner_id = %s AND f.id = %s
+                    """,
+                    (position, _CHUNK_BYTES, user_id, file_id),
+                )
+                row = cursor.fetchone()
+            if row is None:
+                raise not_found()
+            yield bytes(row[0])
 
     def delete_file(self, user_id: UUID, file_id: UUID) -> None:
         """Delete a file and its runs, and its content when nobody else uses it."""

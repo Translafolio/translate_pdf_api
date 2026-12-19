@@ -1,6 +1,7 @@
 """Entry points of the API and the worker. Everything is put together here."""
 
 import asyncio
+import logging
 import os
 import signal
 import sys
@@ -13,6 +14,7 @@ from fastapi import FastAPI
 
 from .adapters.inbound.http.app import create_app
 from .adapters.inbound.http.services import Services
+from .adapters.inbound.http.spool import Spool
 from .adapters.inbound.worker.run_worker import RunWorker
 from .adapters.outbound.crypto.key_cipher import AesKeyCipher
 from .adapters.outbound.crypto.passwords import Argon2PasswordHasher
@@ -28,6 +30,7 @@ from .adapters.outbound.rabbitmq.broker import Broker
 from .adapters.outbound.rabbitmq.event_feed import RabbitEventFeed
 from .adapters.outbound.rabbitmq.messenger import RabbitMessenger
 from .adapters.outbound.translate_pdf.pdf_inspector import ProcessPdfInspector
+from .adapters.outbound.translate_pdf.sandbox import landlock_version
 from .adapters.outbound.translate_pdf.translator import ProcessTranslator
 from .application.accounts import Accounts
 from .application.execution import RunExecutor
@@ -35,12 +38,17 @@ from .application.files import Files
 from .application.glossary import Glossary
 from .application.live import LiveRuns
 from .application.llm import LlmConfiguration
+from .application.recovery import RunRecovery
 from .application.runs import Runs
 from .config import Config, ConfigurationError, load_config
 from .logs import configure_logging
 
-_MAX_UPLOADS_IN_MEMORY = 4
+_MAX_UPLOAD_CHECKS = 2
+_MAX_RESULTS_IN_MEMORY = 2
+_MAX_FILES_ON_DISK = 32
 _SHUTDOWN_SECONDS = 5
+
+logger = logging.getLogger(__name__)
 
 
 def main() -> None:
@@ -65,9 +73,12 @@ def run_worker() -> None:
 def _start() -> Config:
     configure_logging()
     try:
-        return load_config()
+        config = load_config()
     except ConfigurationError as error:
         sys.exit(f"Configuration error: {error}")
+    if not landlock_version():
+        logger.warning("PDF processes are not isolated: the kernel has no Landlock")
+    return config
 
 
 @asynccontextmanager
@@ -105,9 +116,17 @@ async def _serve(app: FastAPI, config: Config) -> AsyncIterator[None]:
         glossary=glossary,
         is_healthy=database.is_available,
         max_upload_bytes=config.max_upload_bytes,
-        upload_slots=asyncio.Semaphore(_MAX_UPLOADS_IN_MEMORY),
+        upload_slots=asyncio.Semaphore(_MAX_UPLOAD_CHECKS),
+        result_slots=asyncio.Semaphore(_MAX_RESULTS_IN_MEMORY),
+        spool=Spool(_MAX_FILES_ON_DISK),
     )
-    tasks = (asyncio.create_task(messenger.run()), asyncio.create_task(feed.run()))
+    # The API does this, as it also runs when there is no worker.
+    recovery = RunRecovery(PostgresExecutionStore(database), messenger)
+    tasks = (
+        asyncio.create_task(messenger.run()),
+        asyncio.create_task(feed.run()),
+        asyncio.create_task(recovery.run()),
+    )
     try:
         yield
     finally:
@@ -132,8 +151,8 @@ async def _work(config: Config) -> None:
                 "host": config.db_host,
                 "port": config.db_port,
                 "database": config.db_name,
-                "user": config.db_user,
-                "password": config.db_password,
+                "user": config.sdk_db_user,
+                "password": config.sdk_db_password,
             },
             config.tool_environment,
         ),
@@ -160,7 +179,9 @@ async def _work(config: Config) -> None:
 
 def _cancel_all(tasks: tuple[asyncio.Task[None], ...]) -> None:
     for task in tasks:
-        task.cancel()
+        # A second cancellation would interrupt a worker that gives back its run.
+        if not task.cancelling():
+            task.cancel()
 
 
 def _database(config: Config) -> Database:

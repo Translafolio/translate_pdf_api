@@ -37,7 +37,8 @@ ENV PATH=/app/.venv/bin:$PATH \
   PYTHONUNBUFFERED=1 \
   SERVER_HOST=0.0.0.0
 
-# The image works with a read-only root filesystem. Only /tmp must be writable.
+# The image works with a read-only root filesystem. Only /tmp must be writable. It holds
+# PDFs on their way in and out, so mount a disk there rather than a tmpfs.
 USER 10001:10001
 WORKDIR /app
 EXPOSE 8000

@@ -1,9 +1,10 @@
 """Uploaded PDFs."""
 
 import asyncio
+from pathlib import Path
 from uuid import UUID
 
-from ..domain.file import Download, StoredFile
+from ..domain.file import StoredFile, StreamedDownload
 from .ports import FileStore, PdfInspector
 
 
@@ -15,7 +16,7 @@ class Files:
         self._inspector = inspector
 
     async def upload(
-        self, user_id: UUID, name: str, content: bytes
+        self, user_id: UUID, name: str, content: Path
     ) -> tuple[StoredFile, bool]:
         """Check a PDF completely, then return its file and whether it is new."""
         page_count = await self._inspector.count_pages(content)
@@ -31,9 +32,9 @@ class Files:
         """Return one of the user's files."""
         return self._store.get_file(user_id, file_id)
 
-    def download(self, user_id: UUID, file_id: UUID) -> Download:
+    def download(self, user_id: UUID, file_id: UUID) -> StreamedDownload:
         """Return the original PDF."""
-        return self._store.load_content(user_id, file_id)
+        return self._store.stream_content(user_id, file_id)
 
     def delete(self, user_id: UUID, file_id: UUID) -> None:
         """Delete a file and its runs; shared cached results stay."""

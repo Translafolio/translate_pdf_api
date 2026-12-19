@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 from .messages import InspectionJson
+from .sandbox import isolate
 
 _MIB = 1024 * 1024
 _LIMITS = (
@@ -23,6 +24,7 @@ _LIMITS = (
 
 def main() -> None:
     """Check the PDF completely and write an InspectionJson."""
+    isolate(network=False)
     for limit, value in _LIMITS:
         resource.setrlimit(limit, (value, value))
     # The PDF library may print to standard output, so the answer gets a private copy.

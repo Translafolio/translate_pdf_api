@@ -32,6 +32,7 @@ from translate_pdf.sdk.v1 import (
 from ....domain.llm import LlmStep
 from ....domain.run import OcrEngine, RunError, RunEventType, RunStepName
 from .messages import DatabaseJson, JobJson, ModelJson, UpdateJson
+from .sandbox import isolate
 
 # The same for every file: the SDK stores it where all users' runs can meet.
 _FILE_NAME = "document.pdf"
@@ -100,6 +101,8 @@ class Reporter:
 
 def main() -> None:
     """Translate the PDF and report its progress and result."""
+    # It needs the database and the LLM provider.
+    isolate(network=True)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     # Libraries may print to standard output, so the updates get a private copy.
     reporter = Reporter(os.fdopen(os.dup(1), "w", encoding="utf-8"))
@@ -178,6 +181,8 @@ def _config(job: JobJson) -> SdkConfig:
         target_language=Language(job["target_language"]),
         no_cache=job["no_cache"],
         series=job["series"],
+        # Series are shared, so a guess could apply another user's glossary.
+        guess_series=False,
         pages=None if pages is None else tuple(pages),
     )
 
