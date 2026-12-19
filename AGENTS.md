@@ -57,7 +57,7 @@ users, private files, encrypted LLM credentials, queued runs and their progress.
   user, and every query on these tables filters by that user.
 - Answer 404 for another user's resource, exactly as for one that does not exist.
 - The cache behind files is shared by all users. Never expose or accept SDK IDs, cache keys or content hashes, and never
-  tell a user that content was already stored.
+  tell a user that someone else already stored the same content.
 
 ## Security
 

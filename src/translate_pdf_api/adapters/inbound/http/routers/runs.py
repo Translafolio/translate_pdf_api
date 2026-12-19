@@ -24,6 +24,12 @@ _STREAM_RESPONSE: Responses = {
         "content": {_STREAM_MEDIA_TYPE: {"schema": {"type": "string"}}},
     }
 }
+_EXISTING_RUN_RESPONSE: Responses = {
+    200: {
+        "description": "The same run is already queued or running.",
+        "model": RunBody,
+    }
+}
 _MAX_SEQUENCE = 2**31 - 1
 
 
@@ -31,21 +37,24 @@ _MAX_SEQUENCE = 2**31 - 1
     "/files/{file_id}/runs",
     operation_id="createRun",
     status_code=202,
-    responses=problems(401, 404, 409, 413, 422),
+    responses=_EXISTING_RUN_RESPONSE | problems(401, 404, 409, 413, 422),
 )
 def create_run(
     file_id: UUID,
     body: RunOptionsBody,
+    response: Response,
     session: SessionDependency,
     services: ServicesDependency,
 ) -> RunBody:
-    """Queue the translation of a file."""
-    run = services.runs.start(
+    """Queue the translation of a file, unless the same run is unfinished."""
+    run, is_new = services.runs.start(
         session.user_id,
         file_id,
         body.to_domain(),
         None if body.llm is None else body.llm.to_domain(),
     )
+    if not is_new:
+        response.status_code = 200
     return RunBody.from_domain(run)
 
 

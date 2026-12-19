@@ -13,7 +13,7 @@ from .....domain.errors import ApplicationError, FieldError, ProblemCode
 from ..middleware import content_length
 from ..paging import DEFAULT_LIMIT, Cursor, Limit, split_page
 from ..pdf_response import PDF_MEDIA_TYPE, PDF_RESPONSE, send_pdf
-from ..problems import problems
+from ..problems import Responses, problems
 from ..schemas.file import FileBody, FilePageBody
 from ..services import ServicesDependency, SessionDependency
 
@@ -21,6 +21,9 @@ router = APIRouter(tags=["Files"])
 
 _MAX_NAME_LENGTH = 255
 _MEMORY_BYTES = 1024 * 1024
+_EXISTING_FILE_RESPONSE: Responses = {
+    200: {"description": "Your account already has this PDF.", "model": FileBody}
+}
 
 
 @router.get("/files", operation_id="listFiles", responses=problems(401, 422))
@@ -42,7 +45,7 @@ def list_files(
     "/files",
     operation_id="uploadFile",
     status_code=201,
-    responses=problems(401, 413, 415, 422),
+    responses=_EXISTING_FILE_RESPONSE | problems(401, 413, 415, 422),
     openapi_extra={
         "requestBody": {
             "required": True,
@@ -54,11 +57,12 @@ def list_files(
 )
 async def upload_file(
     request: Request,
+    response: Response,
     session: SessionDependency,
     services: ServicesDependency,
     x_file_name: Annotated[str, Header(min_length=1, max_length=1024)],
 ) -> FileBody:
-    """Check and store a PDF."""
+    """Check and store a PDF, unless the user already has it."""
     media_type = request.headers.get("content-type", "").partition(";")[0].strip()
     if media_type.casefold() != PDF_MEDIA_TYPE:
         raise ApplicationError(
@@ -78,7 +82,9 @@ async def upload_file(
         async with services.upload_slots:
             body.seek(0)
             content = await asyncio.to_thread(body.read)
-            file = await services.files.upload(session.user_id, name, content)
+            file, is_new = await services.files.upload(session.user_id, name, content)
+    if not is_new:
+        response.status_code = 200
     return FileBody.from_domain(file)
 
 

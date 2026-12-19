@@ -18,11 +18,23 @@ class PostgresFileStore:
 
     def add_file(
         self, user_id: UUID, name: str, content: bytes, page_count: int
-    ) -> StoredFile:
-        """Add a file, storing its content only if nobody did before."""
+    ) -> tuple[StoredFile, bool]:
+        """Add a file unless the user has it, and its content unless anyone has it."""
         sha256 = hashlib.sha256(content).digest()
         with self._database.transaction() as cursor:
             _lock_content(cursor, sha256)
+            cursor.execute(
+                """
+                SELECT f.id, f.name, c.size_bytes, c.page_count, f.created_at
+                FROM api.files f JOIN api.file_contents c ON c.sha256 = f.content_sha256
+                WHERE f.owner_id = %s AND f.content_sha256 = %s
+                ORDER BY f.id DESC LIMIT 1
+                """,
+                (user_id, sha256),
+            )
+            existing = cursor.fetchone()
+            if existing is not None:
+                return StoredFile(*existing), False
             cursor.execute(
                 "SELECT 1 FROM api.file_contents WHERE sha256 = %s", (sha256,)
             )
@@ -45,7 +57,7 @@ class PostgresFileStore:
             row = cursor.fetchone()
         if row is None:
             raise RuntimeError("The database did not return the new file")
-        return StoredFile(file_id, name, len(content), page_count, row[0])
+        return StoredFile(file_id, name, len(content), page_count, row[0]), True
 
     def get_file(self, user_id: UUID, file_id: UUID) -> StoredFile:
         """Return one of the user's files."""

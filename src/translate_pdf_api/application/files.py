@@ -14,8 +14,10 @@ class Files:
         self._store = store
         self._inspector = inspector
 
-    async def upload(self, user_id: UUID, name: str, content: bytes) -> StoredFile:
-        """Check a PDF completely, then store it."""
+    async def upload(
+        self, user_id: UUID, name: str, content: bytes
+    ) -> tuple[StoredFile, bool]:
+        """Check a PDF completely, then return its file and whether it is new."""
         page_count = await self._inspector.count_pages(content)
         return await asyncio.to_thread(
             self._store.add_file, user_id, name, content, page_count

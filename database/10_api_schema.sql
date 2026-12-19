@@ -166,13 +166,13 @@ CREATE TABLE api.files (
     content_sha256 BYTEA NOT NULL REFERENCES api.file_contents (sha256),
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
-    CONSTRAINT chk_file_name CHECK (btrim(name) <> '')
+    CONSTRAINT chk_file_name CHECK (btrim(name) <> ''),
+    -- A user has each PDF once. The index also finds contents without any file.
+    CONSTRAINT uq_file_content_owner UNIQUE (content_sha256, owner_id)
 );
 
 -- Version 7 UUIDs sort by creation time, so they order and page the lists.
 CREATE INDEX idx_file_owner ON api.files (owner_id, id DESC);
--- Finds contents that no file refers to any more.
-CREATE INDEX idx_file_content ON api.files (content_sha256);
 
 
 -- =============================================

@@ -232,6 +232,9 @@ paths:
       description: |
         The request body is the PDF itself. It is fully checked before it is stored.
         Password-protected and damaged PDFs are rejected (`invalid_pdf`).
+
+        When your account already has this exact PDF, that file is returned instead, with
+        status 200. It keeps its first name.
       parameters:
         - name: X-File-Name
           in: header
@@ -245,6 +248,11 @@ paths:
           application/pdf:
             schema: { type: string, format: binary }
       responses:
+        "200":
+          description: Your account already has this PDF.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/File" }
         "201":
           description: PDF stored.
           content:
@@ -308,12 +316,21 @@ paths:
         Queues a run and returns at once. Needs LLM settings, saved or in the request
         (`llm_settings_required`). The number of unfinished runs per account is limited
         (`too_many_active_runs`).
+
+        When an unfinished run of this file already has the same options and LLM settings,
+        that run is returned instead, with status 200. This does not apply to a run that is
+        being canceled, or with `no_cache`.
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: "#/components/schemas/RunOptions" }
       responses:
+        "200":
+          description: The same run is already queued or running.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Run" }
         "202":
           description: Run queued.
           content:

@@ -44,12 +44,14 @@ class PostgresRunStore:
         options: RunOptions,
         llm: LlmSettings,
         max_active: int,
-    ) -> Run:
-        """Queue a run, or raise when the user has too many active ones."""
+    ) -> tuple[Run, bool]:
+        """Queue a run, unless an unfinished one already does the same."""
         run_id = uuid7()
+        stored_options = Json(options_to_json(options))
+        stored_llm = Json(llm_to_json(llm))
         with self._database.transaction() as cursor:
-            # Requests of one user take turns, so the limit can't be outrun and the
-            # file can't be deleted meanwhile.
+            # Requests of one user take turns, so two can't queue the same run, the
+            # limit can't be outrun and the file can't be deleted meanwhile.
             cursor.execute(
                 "SELECT 1 FROM api.users WHERE id = %s FOR UPDATE", (user_id,)
             )
@@ -59,6 +61,20 @@ class PostgresRunStore:
             )
             if cursor.fetchone() is None:
                 raise not_found()
+            if not options.no_cache:
+                cursor.execute(
+                    """
+                    SELECT id FROM api.runs
+                    WHERE file_id = %s AND status IN ('queued', 'running')
+                        AND NOT cancel_requested
+                        AND options = %s AND llm_settings = %s
+                    ORDER BY id LIMIT 1
+                    """,
+                    (file_id, stored_options, stored_llm),
+                )
+                existing = cursor.fetchone()
+                if existing is not None:
+                    return _get_run(cursor, user_id, existing[0]), False
             cursor.execute(
                 """
                 SELECT count(*) FROM api.runs r JOIN api.files f ON f.id = r.file_id
@@ -77,15 +93,10 @@ class PostgresRunStore:
                 INSERT INTO api.runs (id, file_id, options, llm_settings)
                 VALUES (%s, %s, %s, %s)
                 """,
-                (
-                    run_id,
-                    file_id,
-                    Json(options_to_json(options)),
-                    Json(llm_to_json(llm)),
-                ),
+                (run_id, file_id, stored_options, stored_llm),
             )
             insert_event(cursor, run_id, EventDetails(RunEventType.RUN_QUEUED))
-            return _get_run(cursor, user_id, run_id)
+            return _get_run(cursor, user_id, run_id), True
 
     def get_run(self, user_id: UUID, run_id: UUID) -> Run:
         """Return one of the user's runs."""

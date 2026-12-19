@@ -127,7 +127,9 @@ class FileStore(Protocol):
 
     def add_file(
         self, user_id: UUID, name: str, content: bytes, page_count: int
-    ) -> StoredFile: ...
+    ) -> tuple[StoredFile, bool]:
+        """Return the user's file with this content and whether it is new."""
+        ...
 
     def get_file(self, user_id: UUID, file_id: UUID) -> StoredFile: ...
 
@@ -169,8 +171,12 @@ class RunStore(Protocol):
         options: RunOptions,
         llm: LlmSettings,
         max_active: int,
-    ) -> Run:
-        """Queue a run, or raise when the user has too many active ones."""
+    ) -> tuple[Run, bool]:
+        """Return a run and whether it is new.
+
+        An unfinished run that does the same is returned instead of a new one. Raises
+        when the user has too many unfinished runs.
+        """
         ...
 
     def get_run(self, user_id: UUID, run_id: UUID) -> Run: ...

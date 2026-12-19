@@ -37,8 +37,8 @@ class Runs:
         file_id: UUID,
         options: RunOptions,
         llm: LlmSettings | None,
-    ) -> Run:
-        """Queue a run and tell the workers."""
+    ) -> tuple[Run, bool]:
+        """Return a queued run, or the unfinished one that does the same, and if it is new."""
         file = self._files.get_file(user_id, file_id)
         self._glossary.check_language("source_language", options.source_language)
         self._glossary.check_language("target_language", options.target_language)
@@ -49,11 +49,12 @@ class Runs:
                 errors=(FieldError("pages", f"The PDF has {file.page_count} pages"),),
             )
         settings = self._llm.settings_for_run(user_id, llm)
-        run = self._store.create_run(
+        run, is_new = self._store.create_run(
             user_id, file_id, options, settings, MAX_ACTIVE_RUNS
         )
-        self._messenger.events_saved()
-        return run
+        if is_new:
+            self._messenger.events_saved()
+        return run, is_new
 
     def list_runs(
         self, user_id: UUID, file_id: UUID | None, limit: int, before: UUID | None
