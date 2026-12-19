@@ -179,9 +179,25 @@ class Run:
 
 
 def step_progress(
-    status: RunStatus, last_events: dict[RunStepName, EventDetails]
+    status: RunStatus,
+    last_events: dict[RunStepName, EventDetails],
+    cache_hit: EventDetails | None,
 ) -> tuple[RunStep, ...]:
-    """Work out each step's state from the last event it reported."""
+    """Work out each step's state from the last event it reported.
+
+    With a full cache hit no step runs, because the work of all three was done before.
+    """
+    if cache_hit is not None:
+        return tuple(
+            RunStep(
+                name,
+                StepStatus.COMPLETED,
+                cache_hit.completed_pages or 0,
+                cache_hit.cached_pages or 0,
+                cache_hit.total_pages,
+            )
+            for name in RunStepName
+        )
     return tuple(
         _step_from_event(name, status, last_events.get(name)) for name in RunStepName
     )

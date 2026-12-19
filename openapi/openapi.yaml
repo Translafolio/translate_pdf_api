@@ -935,7 +935,9 @@ components:
           description: The options used. `llm` always holds the models the run uses.
         steps:
           type: array
-          description: The three steps in order. All stay `pending` on a full cache hit.
+          description: |
+            The three steps in order. When the whole PDF came from your cache, no step runs:
+            all are `completed`, with every page cached.
           items: { $ref: "#/components/schemas/RunStep" }
         cache_hit:
           type: [boolean, "null"]
@@ -977,7 +979,7 @@ components:
             - run_canceled
         step:
           anyOf: [{ $ref: "#/components/schemas/RunStepName" }, { type: "null" }]
-        page: { type: [integer, "null"], description: Set on `page_completed`. }
+        page: { type: [integer, "null"], description: The page's number in the uploaded PDF. Set on `page_completed`. }
         completed_pages: { type: [integer, "null"] }
         cached_pages: { type: [integer, "null"] }
         total_pages: { type: [integer, "null"] }

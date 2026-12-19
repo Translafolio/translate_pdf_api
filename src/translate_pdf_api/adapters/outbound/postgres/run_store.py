@@ -213,14 +213,14 @@ def _get_run(cursor: Cursor, user_id: UUID, run_id: UUID) -> Run:
 
 
 def _load_runs(cursor: Cursor, user_id: UUID, run_ids: list[UUID]) -> list[Run]:
-    """Load the user's runs with the last event of each step, newest first."""
+    """Load the user's runs and the progress of their steps, newest first."""
     cursor.execute(
         """
         SELECT DISTINCT ON (e.run_id, e.step)
                e.run_id, e.type, e.step, e.page, e.completed_pages, e.cached_pages,
                e.total_pages, e.error_code
         FROM api.run_events e
-        WHERE e.run_id = ANY(%s) AND e.step IS NOT NULL
+        WHERE e.run_id = ANY(%s) AND (e.step IS NOT NULL OR e.type = 'cache_hit')
           -- Steps of an attempt that another one replaced don't count.
           AND e.sequence > (
               SELECT COALESCE(MAX(a.sequence), 0) FROM api.run_events a
@@ -231,9 +231,12 @@ def _load_runs(cursor: Cursor, user_id: UUID, run_ids: list[UUID]) -> list[Run]:
         (run_ids,),
     )
     last_events: defaultdict[UUID, dict[RunStepName, EventDetails]] = defaultdict(dict)
+    cache_hits: dict[UUID, EventDetails] = {}
     for row in cursor.fetchall():
         event = event_from_row(row[1:])
-        if event.step is not None:
+        if event.step is None:
+            cache_hits[row[0]] = event
+        else:
             last_events[row[0]][event.step] = event
     cursor.execute(
         """
@@ -251,7 +254,9 @@ def _load_runs(cursor: Cursor, user_id: UUID, run_ids: list[UUID]) -> list[Run]:
             status=RunStatus(row[2]),
             options=options_from_json(row[3]),
             llm=llm_from_json(row[4]),
-            steps=step_progress(RunStatus(row[2]), last_events[row[0]]),
+            steps=step_progress(
+                RunStatus(row[2]), last_events[row[0]], cache_hits.get(row[0])
+            ),
             cache_hit=row[5],
             error=None if row[6] is None else RunError(row[6]),
             created_at=row[7],
