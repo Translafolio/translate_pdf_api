@@ -1,0 +1,9 @@
+# Everything stays out of the build unless it is listed here.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!LICENSE
+!src
+!vendor
+**/__pycache__

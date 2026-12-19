@@ -1,0 +1,143 @@
+"""Uploaded PDFs in PostgreSQL."""
+
+import hashlib
+from uuid import UUID, uuid7
+
+from psycopg2.extensions import cursor as Cursor
+
+from ....domain.errors import ApplicationError, ProblemCode, not_found
+from ....domain.file import Download, StoredFile
+from .database import Database
+
+
+class PostgresFileStore:
+    """Keep private files over contents that are stored once."""
+
+    def __init__(self, database: Database) -> None:
+        self._database = database
+
+    def add_file(
+        self, user_id: UUID, name: str, content: bytes, page_count: int
+    ) -> StoredFile:
+        """Add a file, storing its content only if nobody did before."""
+        sha256 = hashlib.sha256(content).digest()
+        with self._database.transaction() as cursor:
+            _lock_content(cursor, sha256)
+            cursor.execute(
+                "SELECT 1 FROM api.file_contents WHERE sha256 = %s", (sha256,)
+            )
+            if cursor.fetchone() is None:
+                cursor.execute(
+                    """
+                    INSERT INTO api.file_contents (sha256, content, page_count)
+                    VALUES (%s, %s, %s)
+                    """,
+                    (sha256, content, page_count),
+                )
+            file_id = uuid7()
+            cursor.execute(
+                """
+                INSERT INTO api.files (id, owner_id, name, content_sha256)
+                VALUES (%s, %s, %s, %s) RETURNING created_at
+                """,
+                (file_id, user_id, name, sha256),
+            )
+            row = cursor.fetchone()
+        if row is None:
+            raise RuntimeError("The database did not return the new file")
+        return StoredFile(file_id, name, len(content), page_count, row[0])
+
+    def get_file(self, user_id: UUID, file_id: UUID) -> StoredFile:
+        """Return one of the user's files."""
+        with self._database.transaction() as cursor:
+            cursor.execute(
+                """
+                SELECT f.id, f.name, c.size_bytes, c.page_count, f.created_at
+                FROM api.files f JOIN api.file_contents c ON c.sha256 = f.content_sha256
+                WHERE f.owner_id = %s AND f.id = %s
+                """,
+                (user_id, file_id),
+            )
+            row = cursor.fetchone()
+        if row is None:
+            raise not_found()
+        return StoredFile(*row)
+
+    def list_files(
+        self, user_id: UUID, limit: int, before: UUID | None
+    ) -> list[StoredFile]:
+        """Return the user's files, newest first."""
+        with self._database.transaction() as cursor:
+            cursor.execute(
+                """
+                SELECT f.id, f.name, c.size_bytes, c.page_count, f.created_at
+                FROM api.files f JOIN api.file_contents c ON c.sha256 = f.content_sha256
+                WHERE f.owner_id = %(user)s
+                  AND (%(before)s::uuid IS NULL OR f.id < %(before)s::uuid)
+                ORDER BY f.id DESC LIMIT %(limit)s
+                """,
+                {"user": user_id, "before": before, "limit": limit},
+            )
+            return [StoredFile(*row) for row in cursor.fetchall()]
+
+    def load_content(self, user_id: UUID, file_id: UUID) -> Download:
+        """Return the PDF of one of the user's files."""
+        with self._database.transaction() as cursor:
+            cursor.execute(
+                """
+                SELECT f.name, c.content
+                FROM api.files f JOIN api.file_contents c ON c.sha256 = f.content_sha256
+                WHERE f.owner_id = %s AND f.id = %s
+                """,
+                (user_id, file_id),
+            )
+            row = cursor.fetchone()
+        if row is None:
+            raise not_found()
+        return Download(row[0], bytes(row[1]))
+
+    def delete_file(self, user_id: UUID, file_id: UUID) -> None:
+        """Delete a file and its runs, and its content when nobody else uses it."""
+        with self._database.transaction() as cursor:
+            # Runs are created under the same lock, so none can start meanwhile.
+            cursor.execute(
+                "SELECT 1 FROM api.users WHERE id = %s FOR UPDATE", (user_id,)
+            )
+            cursor.execute(
+                """
+                SELECT content_sha256 FROM api.files WHERE owner_id = %s AND id = %s
+                """,
+                (user_id, file_id),
+            )
+            row = cursor.fetchone()
+            if row is None:
+                raise not_found()
+            cursor.execute(
+                """
+                SELECT 1 FROM api.runs
+                WHERE file_id = %s AND status IN ('queued', 'running') LIMIT 1
+                """,
+                (file_id,),
+            )
+            if cursor.fetchone() is not None:
+                raise ApplicationError(
+                    ProblemCode.RUN_ACTIVE, "Cancel the file's active run first"
+                )
+            sha256 = bytes(row[0])
+            _lock_content(cursor, sha256)
+            cursor.execute("DELETE FROM api.files WHERE id = %s", (file_id,))
+            cursor.execute(
+                """
+                DELETE FROM api.file_contents
+                WHERE sha256 = %(sha256)s AND NOT EXISTS (
+                    SELECT 1 FROM api.files WHERE content_sha256 = %(sha256)s
+                )
+                """,
+                {"sha256": sha256},
+            )
+
+
+def _lock_content(cursor: Cursor, sha256: bytes) -> None:
+    """Keep uploads and deletions of the same content apart until the commit."""
+    key = int.from_bytes(sha256[:8], signed=True)
+    cursor.execute("SELECT pg_advisory_xact_lock(%s)", (key,))

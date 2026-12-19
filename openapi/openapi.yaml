@@ -1,0 +1,1012 @@
+openapi: 3.1.0
+info:
+  title: Translate PDF API
+  version: 1.0.0
+  summary: Translate PDFs while keeping their layout.
+  description: |
+    Upload a PDF, start a run, follow its live events and download the translated PDF.
+
+    Files, runs, results, credentials and settings are private to your account. Another
+    account's resource answers 404, exactly like one that does not exist. Series and
+    glossary terms are shared: everyone can add them, and they affect everyone's runs.
+
+    The text and page images of a PDF are sent to the LLM provider you configure.
+
+    Any operation can also answer 500 (`internal_error`) or 503 (`unavailable`), and 404
+    for an ID in the path that is not a UUID.
+
+    Source code: https://github.com/Translafolio/translate_pdf_api
+  license:
+    name: GNU Affero General Public License v3.0
+    identifier: AGPL-3.0-only
+servers:
+  - url: /v1
+security:
+  - bearerAuth: []
+tags:
+  - name: Account
+  - name: LLM
+    description: Credentials, and which model each processing step uses.
+  - name: Files
+  - name: Runs
+  - name: Glossary
+    description: Series and their terms, shared by all users.
+  - name: Service
+
+paths:
+  /users:
+    post:
+      tags: [Account]
+      operationId: createUser
+      summary: Create an account
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SignUp" }
+      responses:
+        "201":
+          description: Account created. Sign in with `POST /sessions`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+
+  /users/me:
+    get:
+      tags: [Account]
+      operationId: getCurrentUser
+      summary: Show the signed-in account
+      responses:
+        "200":
+          description: The account.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /sessions:
+    post:
+      tags: [Account]
+      operationId: createSession
+      summary: Sign in
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Login" }
+      responses:
+        "201":
+          description: Signed in. The token is shown only here.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /sessions/current:
+    delete:
+      tags: [Account]
+      operationId: deleteCurrentSession
+      summary: Sign out
+      responses:
+        "204": { description: The token no longer works. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /llm-credentials:
+    get:
+      tags: [LLM]
+      operationId: listLlmCredentials
+      summary: List your credentials, without their keys
+      responses:
+        "200":
+          description: Your credentials, by name.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/LlmCredential" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [LLM]
+      operationId: createLlmCredential
+      summary: Store a credential
+      description: The key is encrypted and can't be read back.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LlmCredentialInput" }
+      responses:
+        "201":
+          description: Credential stored.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LlmCredential" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+
+  /llm-credentials/{credential_id}:
+    parameters:
+      - $ref: "#/components/parameters/CredentialId"
+    put:
+      tags: [LLM]
+      operationId: replaceLlmCredential
+      summary: Replace a credential
+      description: |
+        Leave `api_key` out to keep the stored key. It is required when the provider or
+        base URL changes, or when TLS verification is turned off (`api_key_required`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LlmCredentialInput" }
+      responses:
+        "200":
+          description: Credential replaced.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LlmCredential" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+    delete:
+      tags: [LLM]
+      operationId: deleteLlmCredential
+      summary: Delete a credential
+      description: |
+        Refused while your LLM settings use it (`credential_in_use`). Queued runs that need
+        it will fail with `credential_unavailable`.
+      responses:
+        "204": { description: Credential and key deleted. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /llm-settings:
+    get:
+      tags: [LLM]
+      operationId: getLlmSettings
+      summary: Show which model each step uses
+      responses:
+        "200":
+          description: Your settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LlmSettings" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [LLM]
+      operationId: replaceLlmSettings
+      summary: Choose the model of each step
+      description: |
+        Simple mode: send only `default`, which every step uses.
+        Advanced mode: also send the steps that should use something else.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LlmSettings" }
+      responses:
+        "200":
+          description: Settings replaced.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LlmSettings" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+
+  /files:
+    get:
+      tags: [Files]
+      operationId: listFiles
+      summary: List your files, newest first
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of files.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilePage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+    post:
+      tags: [Files]
+      operationId: uploadFile
+      summary: Upload a PDF
+      description: |
+        The request body is the PDF itself. It is fully checked before it is stored.
+        Password-protected and damaged PDFs are rejected (`invalid_pdf`).
+      parameters:
+        - name: X-File-Name
+          in: header
+          required: true
+          description: File name, percent-encoded as UTF-8.
+          schema: { type: string, minLength: 1, maxLength: 1024 }
+          example: One%20Piece%201044.pdf
+      requestBody:
+        required: true
+        content:
+          application/pdf:
+            schema: { type: string, format: binary }
+      responses:
+        "201":
+          description: PDF stored.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/File" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+
+  /files/{file_id}:
+    parameters:
+      - $ref: "#/components/parameters/FileId"
+    get:
+      tags: [Files]
+      operationId: getFile
+      summary: Show a file
+      responses:
+        "200":
+          description: The file.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/File" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [Files]
+      operationId: deleteFile
+      summary: Delete a file and its runs
+      description: |
+        Removes the file, its runs and their results from your account. The extracted text,
+        translations and translated PDF stay in the shared cache, where only someone who
+        uploads the same PDF can benefit from them. Refused while a run is queued or running
+        (`run_active`).
+      responses:
+        "204": { description: File deleted. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /files/{file_id}/content:
+    parameters:
+      - $ref: "#/components/parameters/FileId"
+    get:
+      tags: [Files]
+      operationId: downloadFile
+      summary: Download the original PDF
+      responses:
+        "200": { $ref: "#/components/responses/Pdf" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /files/{file_id}/runs:
+    parameters:
+      - $ref: "#/components/parameters/FileId"
+    post:
+      tags: [Runs]
+      operationId: createRun
+      summary: Translate a file
+      description: |
+        Queues a run and returns at once. Needs LLM settings, saved or in the request
+        (`llm_settings_required`). The number of unfinished runs per account is limited
+        (`too_many_active_runs`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RunOptions" }
+      responses:
+        "202":
+          description: Run queued.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Run" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+
+  /runs:
+    get:
+      tags: [Runs]
+      operationId: listRuns
+      summary: List your runs, newest first
+      parameters:
+        - name: file_id
+          in: query
+          description: Only runs of this file.
+          schema: { type: string, format: uuid }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of runs.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RunPage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+
+  /runs/{run_id}:
+    parameters:
+      - $ref: "#/components/parameters/RunId"
+    get:
+      tags: [Runs]
+      operationId: getRun
+      summary: Show a run and the progress of its steps
+      responses:
+        "200":
+          description: The run.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Run" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /runs/{run_id}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/RunId"
+    post:
+      tags: [Runs]
+      operationId: cancelRun
+      summary: Cancel a run
+      description: |
+        A queued run is canceled at once. A running one stops shortly after, with a
+        `run_canceled` event. Pages it already finished stay cached.
+      responses:
+        "202":
+          description: Cancellation accepted.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Run" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /runs/{run_id}/events:
+    parameters:
+      - $ref: "#/components/parameters/RunId"
+    get:
+      tags: [Runs]
+      operationId: listRunEvents
+      summary: List what happened in a run, oldest first
+      description: The history of a run. To follow a run live, use its event stream.
+      parameters:
+        - name: after
+          in: query
+          description: Return only events after this sequence number.
+          schema: { type: integer, minimum: 0, maximum: 2147483647, default: 0 }
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: The next events, or an empty list when there are none yet.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/RunEvent" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+
+  /runs/{run_id}/events/stream:
+    parameters:
+      - $ref: "#/components/parameters/RunId"
+    get:
+      tags: [Runs]
+      operationId: streamRunEvents
+      summary: Follow a run live
+      description: |
+        A stream of server-sent events. It starts with everything that already happened and
+        then sends each event as it happens. Every message has the event's `sequence` as `id`,
+        its `type` as `event`, and a `RunEvent` as JSON in `data`.
+
+        The stream ends after `run_completed`, `run_failed` or `run_canceled`, and when your
+        session ends. After a disconnect, send the last `id` you received in `Last-Event-ID`
+        to continue from there.
+
+        Browsers' `EventSource` can't send the `Authorization` header. Read the stream with
+        `fetch` instead.
+      parameters:
+        - name: Last-Event-ID
+          in: header
+          description: Sequence of the last event you received.
+          schema: { type: integer, minimum: 0, maximum: 2147483647, default: 0 }
+      responses:
+        "200":
+          description: The stream.
+          content:
+            text/event-stream:
+              schema: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /runs/{run_id}/result:
+    parameters:
+      - $ref: "#/components/parameters/RunId"
+    get:
+      tags: [Runs]
+      operationId: downloadRunResult
+      summary: Download the translated PDF
+      description: |
+        Answers 409 until the run completes (`result_not_ready`), and 404 if the stored PDF
+        is gone (`result_unavailable`). Running the file again recreates it. If anyone reruns
+        the same PDF with the same settings and `no_cache`, the newer PDF is returned.
+      responses:
+        "200": { $ref: "#/components/responses/Pdf" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /series:
+    post:
+      tags: [Glossary]
+      operationId: saveSeries
+      summary: Register a series, or add titles to one
+      description: Shared by all users.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Series" }
+      responses:
+        "204": { description: Series saved. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+
+  /glossary-terms:
+    post:
+      tags: [Glossary]
+      operationId: saveGlossaryTerm
+      summary: Save a term and its translations
+      description: |
+        Shared by all users. An unknown series is registered. Later runs of that series no
+        longer match older cached results, so they need new LLM work.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GlossaryTerm" }
+      responses:
+        "204": { description: Term saved. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+
+  /languages:
+    get:
+      tags: [Service]
+      operationId: listLanguages
+      summary: List the supported languages
+      security: []
+      responses:
+        "200":
+          description: Languages, by name.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Language" }
+
+  /health:
+    get:
+      tags: [Service]
+      operationId: getHealth
+      summary: Check that the API and its database work
+      security: []
+      responses:
+        "200":
+          description: Working.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: The token returned by `POST /sessions`.
+
+  parameters:
+    CredentialId:
+      name: credential_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    FileId:
+      name: file_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    RunId:
+      name: run_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Limit:
+      name: limit
+      in: query
+      description: Most items to return.
+      schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+    Cursor:
+      name: cursor
+      in: query
+      description: The `next_cursor` of the previous page.
+      schema: { type: string, format: uuid }
+
+  responses:
+    Pdf:
+      description: The PDF, as a download.
+      headers:
+        Content-Disposition:
+          description: Always `attachment`, with the file name.
+          schema: { type: string }
+        X-Content-Type-Options:
+          schema: { type: string, const: nosniff }
+      content:
+        application/pdf:
+          schema: { type: string, format: binary }
+    Unauthorized:
+      description: "`unauthenticated` or, when signing in, `invalid_login`."
+      content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+    Forbidden:
+      description: "`signup_disabled`."
+      content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+    NotFound:
+      description: "`not_found` or the code named in the operation."
+      content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+    Conflict:
+      description: The current state doesn't allow this. `code` says why.
+      content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+    TooLarge:
+      description: "`file_too_large`, or `request_too_large` for other requests."
+      content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+    UnsupportedMediaType:
+      description: "`unsupported_media_type`."
+      content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+    InvalidRequest:
+      description: "`invalid_request`, or a more specific code."
+      content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+    TooManyRequests:
+      description: "`too_many_attempts`: wait before signing in again. `too_many_streams`: close one first."
+      headers:
+        Retry-After:
+          description: Seconds to wait.
+          schema: { type: integer }
+      content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+    Unavailable:
+      description: "`unavailable`."
+      content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+
+  schemas:
+    Problem:
+      type: object
+      description: An error (RFC 9457). It never holds document text or provider messages.
+      additionalProperties: false
+      required: [title, status, code, errors]
+      properties:
+        title: { type: string, description: A short explanation for people. }
+        status: { type: integer }
+        code: { $ref: "#/components/schemas/ProblemCode" }
+        errors:
+          type: array
+          description: The invalid fields, if that is the cause.
+          items: { $ref: "#/components/schemas/FieldError" }
+    ProblemCode:
+      type: string
+      enum:
+        - unauthenticated
+        - invalid_login
+        - too_many_attempts
+        - signup_disabled
+        - username_taken
+        - email_taken
+        - not_found
+        - invalid_request
+        - credential_name_taken
+        - credential_in_use
+        - api_key_required
+        - endpoint_not_allowed
+        - unknown_credential
+        - llm_settings_required
+        - file_too_large
+        - request_too_large
+        - unsupported_media_type
+        - invalid_pdf
+        - unknown_language
+        - page_out_of_range
+        - run_active
+        - run_finished
+        - too_many_active_runs
+        - too_many_streams
+        - result_not_ready
+        - result_unavailable
+        - unavailable
+        - internal_error
+    FieldError:
+      type: object
+      additionalProperties: false
+      required: [field, message]
+      properties:
+        field: { type: string, examples: [default.model] }
+        message: { type: string }
+
+    SignUp:
+      type: object
+      additionalProperties: false
+      required: [username, email, password]
+      properties:
+        username:
+          type: string
+          description: Not case-sensitive.
+          minLength: 3
+          maxLength: 64
+          pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+        email:
+          type: string
+          description: Only stored for now. No email is sent, and the address is not verified.
+          minLength: 5
+          maxLength: 254
+          pattern: "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+        password: { type: string, format: password, minLength: 12, maxLength: 128 }
+    Login:
+      type: object
+      additionalProperties: false
+      required: [username, password]
+      properties:
+        username: { type: string, minLength: 1, maxLength: 64 }
+        password: { type: string, format: password, minLength: 1, maxLength: 128 }
+    User:
+      type: object
+      additionalProperties: false
+      required: [id, username, email, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        username: { type: string }
+        email: { type: string }
+        created_at: { type: string, format: date-time }
+    Session:
+      type: object
+      additionalProperties: false
+      required: [token, expires_at]
+      properties:
+        token: { type: string }
+        expires_at: { type: string, format: date-time }
+
+    LlmProvider:
+      type: string
+      description: |
+        `openai` also covers any OpenAI-compatible service, through `base_url`.
+        `ollama` always needs a `base_url`.
+      enum:
+        - openai
+        - anthropic
+        - deepseek
+        - openrouter
+        - gemini
+        - mistral
+        - groq
+        - xai
+        - together_ai
+        - fireworks_ai
+        - ollama
+    LlmCredentialInput:
+      type: object
+      additionalProperties: false
+      required: [name, provider]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100, description: Unique in your account. }
+        provider: { $ref: "#/components/schemas/LlmProvider" }
+        base_url:
+          type: [string, "null"]
+          minLength: 8
+          maxLength: 2048
+          default: null
+          description: |
+            Custom endpoint; null uses the provider's own. It must be a public HTTPS address
+            unless the server allows private ones (`endpoint_not_allowed`).
+        verify_tls:
+          type: boolean
+          default: true
+          description: |
+            Set to false to accept an endpoint with an invalid or self-signed certificate.
+            Only possible with a `base_url`. **Your key and the content of your pages can then
+            be intercepted.** Results are cached apart from verified ones.
+        api_key:
+          type: [string, "null"]
+          format: password
+          minLength: 1
+          maxLength: 1000
+          pattern: "^[\\x21-\\x7E]+$"
+          default: null
+          writeOnly: true
+          description: Required for every provider except `ollama`.
+    LlmCredential:
+      type: object
+      additionalProperties: false
+      required: [id, name, provider, base_url, verify_tls, api_key_last_four, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        provider: { $ref: "#/components/schemas/LlmProvider" }
+        base_url: { type: [string, "null"] }
+        verify_tls: { type: boolean }
+        api_key_last_four: { type: [string, "null"], description: Null when there is no key. }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    LlmStepSettings:
+      type: object
+      additionalProperties: false
+      required: [credential_id, model]
+      properties:
+        credential_id: { type: string, format: uuid }
+        model:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: "^[\\x21-\\x7E]+$"
+          description: The provider's name for the model, without a provider prefix.
+          examples: [gpt-4o-mini]
+        context_window_tokens: { type: [integer, "null"], minimum: 1, maximum: 100000000, default: null }
+        max_output_tokens:
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 100000000
+          default: null
+          description: Must be less than `context_window_tokens`.
+    LlmSettings:
+      type: object
+      description: |
+        Steps left out or null use `default`. The models for `layout`, and for `ocr` with the
+        `llm_ocr` engine, must accept images.
+      additionalProperties: false
+      required: [default]
+      properties:
+        default: { $ref: "#/components/schemas/LlmStepSettings" }
+        ocr:
+          description: Reads the pages. Used only by the `llm_ocr` engine.
+          anyOf: [{ $ref: "#/components/schemas/LlmStepSettings" }, { type: "null" }]
+        translation:
+          description: Translates the text.
+          anyOf: [{ $ref: "#/components/schemas/LlmStepSettings" }, { type: "null" }]
+        layout:
+          description: Decides where each translation goes on the page.
+          anyOf: [{ $ref: "#/components/schemas/LlmStepSettings" }, { type: "null" }]
+        font_selection:
+          description: Chooses fonts that match the original.
+          anyOf: [{ $ref: "#/components/schemas/LlmStepSettings" }, { type: "null" }]
+
+    File:
+      type: object
+      additionalProperties: false
+      required: [id, name, size_bytes, page_count, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        size_bytes: { type: integer }
+        page_count: { type: integer }
+        created_at: { type: string, format: date-time }
+    FilePage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/File" } }
+        next_cursor: { type: [string, "null"], format: uuid, description: Null on the last page. }
+
+    RunOptions:
+      type: object
+      additionalProperties: false
+      required: [source_language, target_language]
+      properties:
+        source_language: { type: string, minLength: 2, maxLength: 35, description: A `code` from `GET /languages`., examples: [jpn] }
+        target_language: { type: string, minLength: 2, maxLength: 35, description: A `code` from `GET /languages`., examples: [eng] }
+        document_type:
+          type: string
+          enum: [manga, document]
+          default: manga
+          description: "`manga` for comics; `document` for papers, reports and books."
+        ocr_engine:
+          type: string
+          enum: [rapidocr, llm_ocr, pymupdf, pymupdf4llm, rapidtess]
+          default: rapidocr
+          description: |
+            `rapidocr` runs on the server. `llm_ocr` uses your `ocr` model. `pymupdf` and
+            `pymupdf4llm` read the text a PDF already contains, and need Tesseract on the server
+            for scanned pages, as `rapidtess` does. Without it, such a run fails with
+            `ocr_engine_unavailable`.
+        ocr_quality:
+          type: string
+          enum: [low, medium_low, medium, medium_high, high]
+          default: medium
+          description: Resolution the pages are read at. Higher is slower.
+        pages:
+          type: [array, "null"]
+          items: { type: integer, minimum: 1, maximum: 1500 }
+          minItems: 1
+          maxItems: 1500
+          uniqueItems: true
+          default: null
+          description: Pages to translate; the result holds only those. Null translates all.
+        series:
+          type: [string, "null"]
+          minLength: 1
+          maxLength: 255
+          default: null
+          description: Series whose glossary to use. An unknown one is registered for everyone.
+        no_cache:
+          type: boolean
+          default: false
+          description: Do all the work again instead of reusing earlier results.
+        llm:
+          description: Use these models for this run instead of your saved settings.
+          anyOf: [{ $ref: "#/components/schemas/LlmSettings" }, { type: "null" }]
+          default: null
+    RunStatus:
+      type: string
+      enum: [queued, running, completed, failed, canceled]
+    RunStepName:
+      type: string
+      enum: [ocr, translation, rendering]
+    RunStep:
+      type: object
+      additionalProperties: false
+      required: [name, status, completed_pages, cached_pages, total_pages]
+      properties:
+        name: { $ref: "#/components/schemas/RunStepName" }
+        status:
+          type: string
+          enum: [pending, running, completed, failed, stopped]
+          description: "`stopped`: the run ended before the step did."
+        completed_pages: { type: integer, description: Includes cached pages. }
+        cached_pages: { type: integer }
+        total_pages: { type: [integer, "null"], description: Null until the step starts. }
+    RunError:
+      type: string
+      description: |
+        - `credential_unavailable`: a credential was deleted before the run started
+        - `endpoint_not_allowed`: a base URL now points to a forbidden address
+        - `ocr_engine_unavailable`: the server lacks Tesseract or its data for the source language
+        - `ocr_failed`, `translation_failed`, `rendering_failed`: the step failed
+        - `timed_out`: the run took too long
+        - `worker_lost`: the server stopped during the run, more than once
+        - `internal_error`: anything else
+      enum:
+        - credential_unavailable
+        - endpoint_not_allowed
+        - ocr_engine_unavailable
+        - ocr_failed
+        - translation_failed
+        - rendering_failed
+        - timed_out
+        - worker_lost
+        - internal_error
+    Run:
+      type: object
+      additionalProperties: false
+      required: [id, file_id, status, options, steps, cache_hit, error, created_at, started_at, finished_at]
+      properties:
+        id: { type: string, format: uuid }
+        file_id: { type: string, format: uuid }
+        status: { $ref: "#/components/schemas/RunStatus" }
+        options:
+          $ref: "#/components/schemas/RunOptions"
+          description: The options used. `llm` always holds the models the run uses.
+        steps:
+          type: array
+          description: The three steps in order. All stay `pending` on a full cache hit.
+          items: { $ref: "#/components/schemas/RunStep" }
+        cache_hit:
+          type: [boolean, "null"]
+          description: Whether the whole PDF came from the cache. Null until completed.
+        error:
+          anyOf: [{ $ref: "#/components/schemas/RunError" }, { type: "null" }]
+        created_at: { type: string, format: date-time }
+        started_at: { type: [string, "null"], format: date-time }
+        finished_at: { type: [string, "null"], format: date-time }
+    RunPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Run" } }
+        next_cursor: { type: [string, "null"], format: uuid, description: Null on the last page. }
+    RunEvent:
+      type: object
+      additionalProperties: false
+      required: [sequence, type, step, page, completed_pages, cached_pages, total_pages, error, created_at]
+      properties:
+        sequence: { type: integer, description: Starts at 1 in each run and has no gaps. }
+        type:
+          type: string
+          enum:
+            - run_queued
+            - run_started
+            - run_retried
+            - cache_hit
+            - step_started
+            - page_completed
+            - step_completed
+            - step_failed
+            - run_completed
+            - run_failed
+            - run_canceled
+        step:
+          anyOf: [{ $ref: "#/components/schemas/RunStepName" }, { type: "null" }]
+        page: { type: [integer, "null"], description: Set on `page_completed`. }
+        completed_pages: { type: [integer, "null"] }
+        cached_pages: { type: [integer, "null"] }
+        total_pages: { type: [integer, "null"] }
+        error:
+          anyOf: [{ $ref: "#/components/schemas/RunError" }, { type: "null" }]
+        created_at: { type: string, format: date-time }
+
+    Series:
+      type: object
+      additionalProperties: false
+      required: [title]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 255, examples: [One Piece] }
+        aliases:
+          type: array
+          description: Other titles, added to the ones already known.
+          minItems: 0
+          maxItems: 50
+          items: { type: string, minLength: 1, maxLength: 255 }
+          default: []
+    GlossaryTerm:
+      type: object
+      additionalProperties: false
+      required: [series, source_language, source_term, translations]
+      properties:
+        series: { type: string, minLength: 1, maxLength: 255 }
+        source_language: { type: string, minLength: 2, maxLength: 35 }
+        source_term: { type: string, minLength: 1, maxLength: 255, examples: [エルバフ] }
+        kind:
+          type: string
+          enum: [character, place, organization, technique, item, other]
+          default: other
+        translations:
+          type: object
+          description: Translation for each target language code.
+          minProperties: 1
+          maxProperties: 60
+          additionalProperties: { type: string, minLength: 1, maxLength: 255 }
+          examples: [{ eng: Elbaf }]
+    Language:
+      type: object
+      additionalProperties: false
+      required: [code, name]
+      properties:
+        code: { type: string, examples: [es-MX] }
+        name: { type: string, examples: [Spanish (Mexico)] }
+    Health:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status: { type: string, const: ok }

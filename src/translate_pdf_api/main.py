@@ -1,0 +1,186 @@
+"""Entry points of the API and the worker. Everything is put together here."""
+
+import asyncio
+import os
+import signal
+import sys
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+
+import uvicorn
+from fastapi import FastAPI
+
+from .adapters.inbound.http.app import create_app
+from .adapters.inbound.http.services import Services
+from .adapters.inbound.worker.run_worker import RunWorker
+from .adapters.outbound.crypto.key_cipher import AesKeyCipher
+from .adapters.outbound.crypto.passwords import Argon2PasswordHasher
+from .adapters.outbound.network.endpoint_policy import PublicEndpointPolicy
+from .adapters.outbound.postgres.database import Database
+from .adapters.outbound.postgres.execution_store import PostgresExecutionStore
+from .adapters.outbound.postgres.file_store import PostgresFileStore
+from .adapters.outbound.postgres.llm_store import PostgresLlmStore
+from .adapters.outbound.postgres.outbox import PostgresOutbox
+from .adapters.outbound.postgres.run_store import PostgresRunStore
+from .adapters.outbound.postgres.user_store import PostgresUserStore
+from .adapters.outbound.rabbitmq.broker import Broker
+from .adapters.outbound.rabbitmq.event_feed import RabbitEventFeed
+from .adapters.outbound.rabbitmq.messenger import RabbitMessenger
+from .adapters.outbound.translate_pdf.pdf_inspector import ProcessPdfInspector
+from .adapters.outbound.translate_pdf.translator import ProcessTranslator
+from .application.accounts import Accounts
+from .application.execution import RunExecutor
+from .application.files import Files
+from .application.glossary import Glossary
+from .application.live import LiveRuns
+from .application.llm import LlmConfiguration
+from .application.runs import Runs
+from .config import Config, ConfigurationError, load_config
+from .logs import configure_logging
+
+_MAX_UPLOADS_IN_MEMORY = 4
+_SHUTDOWN_SECONDS = 5
+
+
+def main() -> None:
+    """Start the API."""
+    config = _start()
+    uvicorn.run(
+        create_app(lambda app: _serve(app, config)),
+        host=config.server_host,
+        port=config.server_port,
+        log_config=None,
+        server_header=False,
+        # Open event streams would otherwise keep the server from stopping.
+        timeout_graceful_shutdown=_SHUTDOWN_SECONDS,
+    )
+
+
+def run_worker() -> None:
+    """Start a worker, which executes one run at a time."""
+    asyncio.run(_work(_start()))
+
+
+def _start() -> Config:
+    configure_logging()
+    try:
+        return load_config()
+    except ConfigurationError as error:
+        sys.exit(f"Configuration error: {error}")
+
+
+@asynccontextmanager
+async def _serve(app: FastAPI, config: Config) -> AsyncIterator[None]:
+    # LiteLLM would download its price list while the SDK is loaded. The API itself
+    # makes no LLM requests, and only it loads the SDK into its own process.
+    os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
+    from .adapters.outbound.translate_pdf.library import SdkLibrary
+
+    database = _database(config)
+    broker = _broker(config)
+    messenger = RabbitMessenger(broker, PostgresOutbox(database))
+    feed = RabbitEventFeed(broker)
+    library = SdkLibrary(database)
+    files = PostgresFileStore(database)
+    runs = PostgresRunStore(database)
+    accounts = Accounts(
+        PostgresUserStore(database),
+        Argon2PasswordHasher(),
+        _now,
+        signup_enabled=config.signup_enabled,
+    )
+    llm = LlmConfiguration(
+        PostgresLlmStore(database),
+        AesKeyCipher(config.credentials_key),
+        PublicEndpointPolicy(allow_private=config.allow_private_llm_hosts),
+    )
+    glossary = Glossary(library)
+    app.state.services = Services(
+        accounts=accounts,
+        llm=llm,
+        files=Files(files, ProcessPdfInspector(config.tool_environment)),
+        runs=Runs(runs, files, library, llm, glossary, messenger),
+        live=LiveRuns(runs, accounts, feed),
+        glossary=glossary,
+        is_healthy=database.is_available,
+        max_upload_bytes=config.max_upload_bytes,
+        upload_slots=asyncio.Semaphore(_MAX_UPLOADS_IN_MEMORY),
+    )
+    tasks = (asyncio.create_task(messenger.run()), asyncio.create_task(feed.run()))
+    try:
+        yield
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.wait(tasks)
+        database.close()
+
+
+async def _work(config: Config) -> None:
+    database = _database(config)
+    broker = _broker(config)
+    messenger = RabbitMessenger(broker, PostgresOutbox(database))
+    executor = RunExecutor(
+        PostgresExecutionStore(database),
+        PostgresFileStore(database),
+        PostgresLlmStore(database),
+        AesKeyCipher(config.credentials_key),
+        PublicEndpointPolicy(allow_private=config.allow_private_llm_hosts),
+        ProcessTranslator(
+            {
+                "host": config.db_host,
+                "port": config.db_port,
+                "database": config.db_name,
+                "user": config.db_user,
+                "password": config.db_password,
+            },
+            config.tool_environment,
+        ),
+        messenger,
+    )
+    tasks = (
+        asyncio.create_task(messenger.run()),
+        asyncio.create_task(RunWorker(broker, executor).run()),
+    )
+    loop = asyncio.get_running_loop()
+    for number in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(number, _cancel_all, tasks)
+    # Both run until they are cancelled, so one that ends has crashed.
+    done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    _cancel_all(tasks)
+    await asyncio.wait(tasks)
+    # A cancelled task can leave a thread behind that still uses the database.
+    await loop.shutdown_default_executor()
+    database.close()
+    for task in done:
+        if not task.cancelled():
+            task.result()
+
+
+def _cancel_all(tasks: tuple[asyncio.Task[None], ...]) -> None:
+    for task in tasks:
+        task.cancel()
+
+
+def _database(config: Config) -> Database:
+    return Database(
+        host=config.db_host,
+        port=config.db_port,
+        name=config.db_name,
+        user=config.db_user,
+        password=config.db_password,
+    )
+
+
+def _broker(config: Config) -> Broker:
+    return Broker(
+        host=config.broker_host,
+        port=config.broker_port,
+        user=config.broker_user,
+        password=config.broker_password,
+    )
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)

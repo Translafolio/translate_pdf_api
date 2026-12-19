@@ -1,0 +1,38 @@
+"""Uploaded PDFs."""
+
+import asyncio
+from uuid import UUID
+
+from ..domain.file import Download, StoredFile
+from .ports import FileStore, PdfInspector
+
+
+class Files:
+    """Manage the PDFs of a user."""
+
+    def __init__(self, store: FileStore, inspector: PdfInspector) -> None:
+        self._store = store
+        self._inspector = inspector
+
+    async def upload(self, user_id: UUID, name: str, content: bytes) -> StoredFile:
+        """Check a PDF completely, then store it."""
+        page_count = await self._inspector.count_pages(content)
+        return await asyncio.to_thread(
+            self._store.add_file, user_id, name, content, page_count
+        )
+
+    def list_files(self, user_id: UUID, limit: int, before: UUID | None) -> list[StoredFile]:
+        """Return the user's files, newest first."""
+        return self._store.list_files(user_id, limit, before)
+
+    def get(self, user_id: UUID, file_id: UUID) -> StoredFile:
+        """Return one of the user's files."""
+        return self._store.get_file(user_id, file_id)
+
+    def download(self, user_id: UUID, file_id: UUID) -> Download:
+        """Return the original PDF."""
+        return self._store.load_content(user_id, file_id)
+
+    def delete(self, user_id: UUID, file_id: UUID) -> None:
+        """Delete a file and its runs; shared cached results stay."""
+        self._store.delete_file(user_id, file_id)

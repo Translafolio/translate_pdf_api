@@ -1,0 +1,116 @@
+# Local development only.
+#   Build the SDK:     bash scripts/build_sdk.sh
+#   Start everything:  docker compose up -d --build --wait
+#   Only the servers:  docker compose up -d --wait postgres rabbitmq
+#                      and then: uv run --env-file .env translate-pdf-api
+#                                uv run --env-file .env translate-pdf-worker
+#   More workers:      docker compose up -d --scale worker=3
+#   Stop:              docker compose down
+#   Reset all data:    docker compose down --volumes
+name: translate-pdf-api
+
+# What the API and the worker have in common. Neither gets the database's admin
+# password, and neither can change its own files.
+x-app: &app
+  build: .
+  image: translate-pdf-api:local
+  restart: unless-stopped
+  environment: &app-environment
+    DB_HOST: postgres
+    DB_PORT: 5432
+    POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required}
+    APP_USER: ${APP_USER:?APP_USER is required}
+    APP_PASSWORD: ${APP_PASSWORD:?APP_PASSWORD is required}
+    RABBITMQ_HOST: rabbitmq
+    RABBITMQ_PORT: 5672
+    RABBITMQ_USER: ${RABBITMQ_USER:?RABBITMQ_USER is required}
+    RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD is required}
+    CREDENTIALS_KEY: ${CREDENTIALS_KEY:?CREDENTIALS_KEY is required}
+    ALLOW_PRIVATE_LLM_HOSTS: ${ALLOW_PRIVATE_LLM_HOSTS:-false}
+  init: true
+  read_only: true
+  tmpfs:
+    - /tmp:size=2g,mode=1777
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  pids_limit: 512
+  mem_limit: 4g
+  depends_on:
+    postgres:
+      condition: service_healthy
+    rabbitmq:
+      condition: service_healthy
+
+services:
+  api:
+    <<: *app
+    environment:
+      <<: *app-environment
+      SERVER_PORT: 8000
+      SIGNUP_ENABLED: ${SIGNUP_ENABLED:-true}
+      MAX_UPLOAD_MIB: ${MAX_UPLOAD_MIB:-50}
+    ports:
+      - "127.0.0.1:${SERVER_PORT:-8000}:8000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/v1/health", timeout=5)
+      interval: 10s
+      timeout: 10s
+      retries: 12
+
+  worker:
+    <<: *app
+    command: ["translate-pdf-worker"]
+
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required}
+      POSTGRES_PASSWORD: ${POSTGRES_ROOT_PASSWORD:?POSTGRES_ROOT_PASSWORD is required}
+      APP_USER: ${APP_USER:?APP_USER is required}
+      APP_PASSWORD: ${APP_PASSWORD:?APP_PASSWORD is required}
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8"
+    ports:
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
+    volumes:
+      # Run in this order, only when the volume is empty.
+      - ./database/sdk/00_init.sql:/docker-entrypoint-initdb.d/00_init.sql:ro
+      - ./database/sdk/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      - ./database/sdk/03_data.sql:/docker-entrypoint-initdb.d/03_data.sql:ro
+      - ./database/10_api_schema.sql:/docker-entrypoint-initdb.d/10_api_schema.sql:ro
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      # Over TCP: the server that runs the scripts above only listens on a socket.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  rabbitmq:
+    image: rabbitmq:4.3-alpine
+    restart: unless-stopped
+    # Queues are stored under the node's name, so it must not change.
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?RABBITMQ_USER is required}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD is required}
+    ports:
+      - "127.0.0.1:${RABBITMQ_PORT:-5672}:5672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+
+volumes:
+  postgres_data:
+  rabbitmq_data:

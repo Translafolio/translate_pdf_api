@@ -1,0 +1,322 @@
+"""What the use cases need from the outside."""
+
+import asyncio
+from collections.abc import AsyncGenerator, Callable, Collection, Sequence
+from contextlib import AbstractContextManager
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Protocol
+from uuid import UUID
+
+from ..domain.file import Download, StoredFile
+from ..domain.glossary import GlossaryTerm, Language
+from ..domain.llm import (
+    CredentialInput,
+    EncryptedKey,
+    LlmCredential,
+    LlmSettings,
+    LlmStep,
+    StoredCredential,
+)
+from ..domain.run import EventDetails, Run, RunError, RunEvent, RunOptions
+from ..domain.user import LoginRecord, Session, User
+
+
+class UserStore(Protocol):
+    """Accounts and sessions."""
+
+    def create_user(self, username: str, email: str, password_hash: str) -> User:
+        """Create an account, or raise when the name or email is taken."""
+        ...
+
+    def get_user(self, user_id: UUID) -> User: ...
+
+    def find_login(self, username: str) -> LoginRecord | None: ...
+
+    def record_failed_login(
+        self, user_id: UUID, delay: Callable[[int], timedelta]
+    ) -> None:
+        """Count a failure and block sign-in for the delay it earns."""
+        ...
+
+    def create_session(self, session: Session) -> None:
+        """Save a session and clear the account's failed sign-ins."""
+        ...
+
+    def find_session(self, token_sha256: bytes) -> Session | None:
+        """Return a session that has not expired."""
+        ...
+
+    def delete_session(self, token_sha256: bytes) -> None: ...
+
+
+class PasswordHasher(Protocol):
+    """Slow hashing of passwords."""
+
+    def hash(self, password: str) -> str: ...
+
+    def verify(self, password: str, password_hash: str | None) -> bool:
+        """Check a password, taking as long when there is no account."""
+        ...
+
+
+class LlmStore(Protocol):
+    """Credentials and model settings."""
+
+    def list_credentials(self, user_id: UUID) -> list[LlmCredential]: ...
+
+    def get_credential(self, user_id: UUID, credential_id: UUID) -> LlmCredential: ...
+
+    def create_credential(
+        self,
+        user_id: UUID,
+        credential_id: UUID,
+        value: CredentialInput,
+        key: EncryptedKey | None,
+    ) -> LlmCredential: ...
+
+    def replace_credential(
+        self,
+        user_id: UUID,
+        previous: LlmCredential,
+        value: CredentialInput,
+        key: EncryptedKey | None,
+    ) -> LlmCredential:
+        """Replace a credential. The stored key stays when no key is given."""
+        ...
+
+    def delete_credential(self, user_id: UUID, credential_id: UUID) -> None: ...
+
+    def load_credentials(
+        self, user_id: UUID, credential_ids: Collection[UUID]
+    ) -> dict[UUID, StoredCredential]:
+        """Return those of the credentials that exist and belong to the user."""
+        ...
+
+    def get_settings(self, user_id: UUID) -> LlmSettings | None: ...
+
+    def replace_settings(self, user_id: UUID, settings: LlmSettings) -> None: ...
+
+
+class KeyUnreadable(Exception):
+    """A stored key can't be opened with the server's encryption key."""
+
+
+class KeyCipher(Protocol):
+    """Encryption of API keys, bound to their user and credential."""
+
+    def encrypt(
+        self, api_key: str, user_id: UUID, credential_id: UUID
+    ) -> EncryptedKey: ...
+
+    def decrypt(self, key: EncryptedKey, user_id: UUID, credential_id: UUID) -> str:
+        """Return the key, or raise KeyUnreadable."""
+        ...
+
+
+class EndpointPolicy(Protocol):
+    """Which custom LLM endpoints the server may contact."""
+
+    def allows(self, base_url: str) -> bool:
+        """Check a URL and the addresses it currently leads to."""
+        ...
+
+
+class FileStore(Protocol):
+    """Uploaded PDFs."""
+
+    def add_file(
+        self, user_id: UUID, name: str, content: bytes, page_count: int
+    ) -> StoredFile: ...
+
+    def get_file(self, user_id: UUID, file_id: UUID) -> StoredFile: ...
+
+    def list_files(
+        self, user_id: UUID, limit: int, before: UUID | None
+    ) -> list[StoredFile]: ...
+
+    def load_content(self, user_id: UUID, file_id: UUID) -> Download: ...
+
+    def delete_file(self, user_id: UUID, file_id: UUID) -> None:
+        """Delete a file and its runs, or raise while one is active."""
+        ...
+
+
+class PdfInspector(Protocol):
+    """Safe parsing of untrusted PDFs."""
+
+    async def count_pages(self, content: bytes) -> int:
+        """Return the page count, or raise when the PDF is unusable."""
+        ...
+
+
+@dataclass(frozen=True)
+class FinishedResult:
+    """Where a run's PDF is, and the name of the file it came from."""
+
+    file_name: str
+    target_language: str
+    cache_key: bytes | None
+
+
+class RunStore(Protocol):
+    """Runs and events, as their owner sees them."""
+
+    def create_run(
+        self,
+        user_id: UUID,
+        file_id: UUID,
+        options: RunOptions,
+        llm: LlmSettings,
+        max_active: int,
+    ) -> Run:
+        """Queue a run, or raise when the user has too many active ones."""
+        ...
+
+    def get_run(self, user_id: UUID, run_id: UUID) -> Run: ...
+
+    def list_runs(
+        self, user_id: UUID, file_id: UUID | None, limit: int, before: UUID | None
+    ) -> list[Run]: ...
+
+    def request_cancel(self, user_id: UUID, run_id: UUID) -> Run:
+        """Cancel a queued run, or ask for a running one to be stopped."""
+        ...
+
+    def list_events(
+        self, user_id: UUID, run_id: UUID, after: int, limit: int
+    ) -> list[RunEvent]: ...
+
+    def get_result(self, user_id: UUID, run_id: UUID) -> FinishedResult:
+        """Find the PDF of a completed run, or raise while it isn't one."""
+        ...
+
+
+class ResultStore(Protocol):
+    """Translated PDFs in the SDK's shared cache."""
+
+    def load_pdf(self, cache_key: bytes) -> bytes | None: ...
+
+
+class EventFeed(Protocol):
+    """News about runs, as it happens."""
+
+    def follow(self, run_id: UUID) -> AbstractContextManager[asyncio.Event]:
+        """Return a signal that is set whenever the run has new events."""
+        ...
+
+
+class Catalog(Protocol):
+    """Languages, series and glossaries of the SDK."""
+
+    def languages(self) -> Sequence[Language]: ...
+
+    def save_series(self, title: str, aliases: Sequence[str]) -> None: ...
+
+    def save_term(self, term: GlossaryTerm) -> None: ...
+
+
+class Messenger(Protocol):
+    """Prompt delivery of what was saved. Nothing is lost when it is down.
+
+    Both methods return at once and may be called from any thread.
+    """
+
+    def events_saved(self) -> None:
+        """Send the events that were just saved."""
+        ...
+
+    def cancel_requested(self, run_id: UUID) -> None:
+        """Tell the workers to stop a run."""
+        ...
+
+
+@dataclass(frozen=True)
+class Claim:
+    """A worker's right to execute one attempt of a run."""
+
+    run_id: UUID
+    attempt: int
+    user_id: UUID
+    file_id: UUID
+    options: RunOptions
+    llm: LlmSettings
+
+
+class RunLost(Exception):
+    """Another worker took the run over, or its file was deleted."""
+
+
+class ExecutionStore(Protocol):
+    """Runs, as the worker that executes them sees them.
+
+    Every write raises RunLost when the claim is no longer the current attempt.
+    """
+
+    def claim(self, run_id: UUID, *, redelivered: bool) -> Claim | None:
+        """Start an attempt, or return None when there is nothing to do."""
+        ...
+
+    def add_event(self, claim: Claim, event: EventDetails) -> bool:
+        """Save an event and tell whether the user asked to cancel."""
+        ...
+
+    def complete(
+        self, claim: Claim, cache_key: bytes, sdk_run_id: int | None, *, cache_hit: bool
+    ) -> None: ...
+
+    def fail(self, claim: Claim, error: RunError) -> None: ...
+
+    def cancel(self, claim: Claim) -> None: ...
+
+
+@dataclass(frozen=True)
+class ModelAccess:
+    """Everything needed to call one model. Only ever kept in memory."""
+
+    provider_model: str
+    base_url: str | None
+    verify_tls: bool
+    api_key: str | None
+    context_window_tokens: int | None
+    max_output_tokens: int | None
+
+    def __repr__(self) -> str:
+        """Keep the key out of logs and tracebacks."""
+        return f"ModelAccess({self.provider_model!r})"
+
+
+@dataclass(frozen=True)
+class TranslationFinished:
+    """The last thing a successful translation reports."""
+
+    cache_key: bytes
+    sdk_run_id: int | None
+    cache_hit: bool
+
+
+class TranslationFailed(Exception):
+    """A translation stopped with an error that is safe to show."""
+
+    def __init__(self, error: RunError) -> None:
+        super().__init__(error.value)
+        self.error = error
+
+
+class Translator(Protocol):
+    """The SDK, in a process of its own."""
+
+    def translate(
+        self, content: bytes, options: RunOptions, models: dict[LlmStep, ModelAccess]
+    ) -> AsyncGenerator[EventDetails | TranslationFinished]:
+        """Report progress and then the result, or raise TranslationFailed.
+
+        Closing the iterator early stops the translation.
+        """
+        ...
+
+
+class Clock(Protocol):
+    """The current time."""
+
+    def __call__(self) -> datetime: ...

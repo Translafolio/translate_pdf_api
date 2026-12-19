@@ -1,0 +1,44 @@
+# syntax=docker/dockerfile:1
+
+# One image for the API (the default command) and the worker (translate-pdf-worker).
+
+FROM python:3.14-slim@sha256:f184ac0582d6fbb935f7398493e0e2dc0a378afb0ee0ce9fe9cf42529e419f76 AS build
+
+# psycopg2 is compiled against the system's PostgreSQL client library.
+RUN apt-get update \
+  && apt-get install --yes --no-install-recommends gcc libc6-dev libpq-dev \
+  && rm -rf /var/lib/apt/lists/*
+COPY --from=ghcr.io/astral-sh/uv:0.13.17@sha256:8378047194bd6f361220fb1a9af9cebb3f348ae967f2c7d5997d47fc3dd64fe9 /uv /usr/local/bin/uv
+
+ENV UV_COMPILE_BYTECODE=1 \
+  UV_LINK_MODE=copy \
+  UV_NO_CACHE=1 \
+  UV_PYTHON_DOWNLOADS=never
+
+WORKDIR /app
+COPY pyproject.toml uv.lock README.md LICENSE ./
+# Only while the SDK is a local build; see [tool.uv.sources] in pyproject.toml.
+COPY vendor vendor
+RUN uv sync --locked --no-dev --no-install-project
+COPY src src
+RUN uv sync --locked --no-dev --no-editable
+
+
+FROM python:3.14-slim@sha256:f184ac0582d6fbb935f7398493e0e2dc0a378afb0ee0ce9fe9cf42529e419f76
+
+RUN apt-get update \
+  && apt-get install --yes --no-install-recommends libpq5 \
+  && rm -rf /var/lib/apt/lists/* \
+  && useradd --uid 10001 --user-group --no-create-home --shell /usr/sbin/nologin app
+COPY --from=build /app/.venv /app/.venv
+
+ENV PATH=/app/.venv/bin:$PATH \
+  PYTHONDONTWRITEBYTECODE=1 \
+  PYTHONUNBUFFERED=1 \
+  SERVER_HOST=0.0.0.0
+
+# The image works with a read-only root filesystem. Only /tmp must be writable.
+USER 10001:10001
+WORKDIR /app
+EXPOSE 8000
+CMD ["translate-pdf-api"]

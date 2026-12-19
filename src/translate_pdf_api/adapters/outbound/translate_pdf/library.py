@@ -1,0 +1,71 @@
+"""The SDK's shared data: languages, series, glossaries and translated PDFs."""
+
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+
+from translate_pdf.sdk.v1 import (
+    ConnectionProvider,
+    GlossaryTermKind,
+    TranslationSDK,
+)
+from translate_pdf.sdk.v1 import Language as SdkLanguage
+
+from ....domain.errors import ApplicationError, ProblemCode
+from ....domain.glossary import GlossaryTerm, Language
+
+
+class SdkLibrary:
+    """Read and extend what the SDK keeps for everyone."""
+
+    def __init__(self, database: ConnectionProvider) -> None:
+        self._sdk = TranslationSDK(database)
+        self._languages = tuple(
+            sorted(
+                (Language(value.value, _language_name(value)) for value in SdkLanguage),
+                key=lambda language: language.name,
+            )
+        )
+
+    def languages(self) -> Sequence[Language]:
+        """Return the supported languages, by name."""
+        return self._languages
+
+    def save_series(self, title: str, aliases: Sequence[str]) -> None:
+        """Register a series, or add titles to one."""
+        with _refusals():
+            self._sdk.save_series(title, aliases)
+
+    def save_term(self, term: GlossaryTerm) -> None:
+        """Save a term and its translations."""
+        source_language = SdkLanguage(term.source_language)
+        translations = {
+            SdkLanguage(code): text for code, text in term.translations.items()
+        }
+        kind = GlossaryTermKind[term.kind.name]
+        with _refusals():
+            self._sdk.save_glossary_term(
+                term.series, source_language, term.source_term, translations, kind
+            )
+
+    def load_pdf(self, cache_key: bytes) -> bytes | None:
+        """Return a translated PDF, or None when it is gone."""
+        return self._sdk.load_pdf(cache_key.hex())
+
+
+@contextmanager
+def _refusals() -> Iterator[None]:
+    """Report values that the SDK refuses as an invalid request."""
+    try:
+        yield
+    except ValueError:
+        raise ApplicationError(
+            ProblemCode.INVALID_REQUEST, "A name or term can't be used"
+        ) from None
+
+
+def _language_name(language: SdkLanguage) -> str:
+    """Turn SPANISH_MEXICO into "Spanish (Mexico)"."""
+    name, _, variant = language.name.partition("_")
+    if not variant:
+        return name.capitalize()
+    return f"{name.capitalize()} ({variant.replace('_', ' ').title()})"

@@ -1,0 +1,97 @@
+name: Beta release
+
+# Every merged pull request into develop picks the next beta version from the merged
+# branch type and publishes its image, such as 1.3.0b2, which is also tagged beta.
+# develop never holds a stable version: only main publishes those.
+#
+# GitHub gives the pull requests of forks a read-only token and no secrets, so
+# merging one cannot publish. Start this workflow from the Actions tab instead:
+# it publishes the latest develop.
+on:
+  pull_request:
+    types: [closed]
+    branches:
+      - develop
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: >-
+          Branch of the merged pull request. feature/* and feat/* raise the minor
+          version, anything else the patch version.
+        type: string
+
+permissions:
+  contents: write
+  packages: write
+
+# Runs wait for each other, so two merges cannot pick the same beta number.
+concurrency:
+  group: beta-release
+
+jobs:
+  beta:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.merged == true &&
+      github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The latest develop, not the commit that queued this run, so the
+          # version commit can still be pushed after a second merge.
+          ref: develop
+          fetch-depth: 0
+          # Only the steps that fetch or push get GIT_TOKEN, never the checks.
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.14"
+
+      - name: Run checks
+        uses: ./.github/actions/checks
+
+      - name: Set beta version
+        id: beta
+        env:
+          GIT_TOKEN: ${{ secrets.VERSION_BUMP_TOKEN || github.token }}
+          # The branch type of the merged pull request picks the version bump.
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref || inputs.branch }}
+        run: bash .github/scripts/version.sh beta
+
+      # Nothing is pushed until the image has been built.
+      - name: Build image
+        uses: ./.github/actions/image
+        with:
+          tags: type=raw,value=beta
+
+      # The commit only gets pull request checks when VERSION_BUMP_TOKEN is set:
+      # pushes made with the default token do not start new workflow runs.
+      - name: Push beta version to develop
+        if: steps.beta.outputs.changed == 'true'
+        env:
+          GIT_TOKEN: ${{ secrets.VERSION_BUMP_TOKEN || github.token }}
+        run: bash .github/scripts/version.sh push HEAD:refs/heads/develop
+
+      - name: Publish image
+        uses: ./.github/actions/image
+        with:
+          token: ${{ github.token }}
+          tags: |
+            type=raw,value=${{ steps.beta.outputs.version }}
+            type=raw,value=beta
+
+      # The tag keeps version.sh from using this beta number again.
+      - name: Create GitHub pre-release
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        with:
+          tag_name: v${{ steps.beta.outputs.version }}
+          target_commitish: ${{ steps.beta.outputs.sha }}
+          name: translate-pdf-api ${{ steps.beta.outputs.version }} (beta)
+          body: Beta build of `develop` at ${{ steps.beta.outputs.sha }}.
+          prerelease: true
+          make_latest: false
+          files: openapi/openapi.yaml

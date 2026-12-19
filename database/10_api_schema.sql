@@ -1,0 +1,297 @@
+-- =============================================
+-- translate_pdf_api: PostgreSQL schema
+--
+-- Runs after the SDK's scripts in database/sdk/. Everything the API owns lives
+-- in the api schema, so the SDK's tables and grants in public stay untouched.
+-- =============================================
+
+\getenv app_user APP_USER
+
+BEGIN;
+
+CREATE SCHEMA api;
+
+-- =============================================
+-- USERS AND SESSIONS
+-- =============================================
+
+CREATE TABLE api.users (
+    id UUID PRIMARY KEY DEFAULT uuidv7(),
+    username public.citext NOT NULL,
+    -- Not verified yet. Unique, so that later features can rely on it.
+    email public.citext NOT NULL,
+    password_hash VARCHAR(255) NOT NULL,
+    -- Failed logins since the last success, and when the next try is allowed.
+    failed_logins INTEGER NOT NULL DEFAULT 0,
+    locked_until TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT uq_user_username UNIQUE (username),
+    CONSTRAINT uq_user_email UNIQUE (email),
+    CONSTRAINT chk_user_email CHECK (
+        char_length(email::text) BETWEEN 5 AND 254
+        AND email::text ~ '^[^[:space:]@]+@[^[:space:]@]+[.][^[:space:]@]+$'
+    ),
+    CONSTRAINT chk_user_username
+        CHECK (username::text ~ '^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$'),
+    CONSTRAINT chk_user_failed_logins CHECK (failed_logins >= 0)
+);
+
+-- The token itself is never stored, only its SHA-256.
+CREATE TABLE api.sessions (
+    token_sha256 BYTEA PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES api.users (id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    expires_at TIMESTAMPTZ NOT NULL,
+
+    CONSTRAINT chk_session_token_len CHECK (octet_length(token_sha256) = 32),
+    CONSTRAINT chk_session_expiry CHECK (expires_at > created_at)
+);
+
+CREATE INDEX idx_session_user ON api.sessions (user_id);
+-- Expired sessions are deleted in bulk.
+CREATE INDEX idx_session_expiry ON api.sessions (expires_at);
+
+
+-- =============================================
+-- LLM CREDENTIALS AND SETTINGS
+-- =============================================
+
+CREATE TYPE api.llm_provider AS ENUM (
+    'openai', -- Also any OpenAI-compatible endpoint, through base_url
+    'anthropic',
+    'deepseek',
+    'openrouter',
+    'gemini',
+    'mistral',
+    'groq',
+    'xai',
+    'together_ai',
+    'fireworks_ai',
+    'ollama'
+);
+
+CREATE TABLE api.llm_credentials (
+    id UUID PRIMARY KEY DEFAULT uuidv7(),
+    user_id UUID NOT NULL REFERENCES api.users (id) ON DELETE CASCADE,
+    name VARCHAR(100) NOT NULL,
+    provider api.llm_provider NOT NULL,
+    -- NULL uses the provider's own endpoint.
+    base_url VARCHAR(2048),
+    verify_tls BOOLEAN NOT NULL DEFAULT TRUE,
+    -- AES-256-GCM. NULL for an endpoint that needs no key, such as Ollama.
+    api_key_ciphertext BYTEA,
+    api_key_nonce BYTEA,
+    api_key_last_four VARCHAR(4),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT uq_llm_credential_name UNIQUE (user_id, name),
+    -- Lets llm_settings require a credential of the same user.
+    CONSTRAINT uq_llm_credential_owner UNIQUE (id, user_id),
+    CONSTRAINT chk_llm_credential_name CHECK (btrim(name) <> ''),
+    CONSTRAINT chk_llm_credential_tls CHECK (verify_tls OR base_url IS NOT NULL),
+    -- Ollama has no endpoint of its own to fall back to.
+    CONSTRAINT chk_llm_credential_ollama
+        CHECK (provider <> 'ollama' OR base_url IS NOT NULL),
+    CONSTRAINT chk_llm_credential_key CHECK (
+        num_nulls(api_key_ciphertext, api_key_nonce, api_key_last_four) IN (0, 3)
+    ),
+    CONSTRAINT chk_llm_credential_ciphertext_len
+        CHECK (octet_length(api_key_ciphertext) BETWEEN 17 AND 1016),
+    CONSTRAINT chk_llm_credential_nonce_len CHECK (octet_length(api_key_nonce) = 12)
+);
+
+CREATE TRIGGER trg_llm_credentials_updated_at
+    BEFORE UPDATE ON api.llm_credentials
+    FOR EACH ROW
+    WHEN (OLD.* IS DISTINCT FROM NEW.*)
+    EXECUTE FUNCTION public.set_updated_at();
+
+CREATE TYPE api.llm_step AS ENUM (
+    'default', -- Every step without a row of its own
+    'ocr',
+    'translation',
+    'layout',
+    'font_selection'
+);
+
+CREATE TABLE api.llm_settings (
+    user_id UUID NOT NULL REFERENCES api.users (id) ON DELETE CASCADE,
+    step api.llm_step NOT NULL,
+    credential_id UUID NOT NULL,
+    model VARCHAR(100) NOT NULL,
+    context_window_tokens INTEGER,
+    max_output_tokens INTEGER,
+
+    PRIMARY KEY (user_id, step),
+    CONSTRAINT fk_llm_setting_credential
+        FOREIGN KEY (credential_id, user_id)
+        REFERENCES api.llm_credentials (id, user_id),
+    CONSTRAINT chk_llm_setting_model CHECK (btrim(model) <> ''),
+    CONSTRAINT chk_llm_setting_context CHECK (context_window_tokens BETWEEN 1 AND 100000000),
+    CONSTRAINT chk_llm_setting_output CHECK (max_output_tokens BETWEEN 1 AND 100000000),
+    CONSTRAINT chk_llm_setting_room CHECK (context_window_tokens > max_output_tokens)
+);
+
+CREATE INDEX idx_llm_setting_credential ON api.llm_settings (credential_id);
+
+
+-- =============================================
+-- FILES
+-- file_contents is shared: equal PDFs are stored once. files is private: each
+-- upload belongs to one user, who can't tell whether the content was shared.
+-- =============================================
+
+CREATE TABLE api.file_contents (
+    sha256 BYTEA PRIMARY KEY,
+    content BYTEA NOT NULL,
+    size_bytes INTEGER NOT NULL GENERATED ALWAYS AS (octet_length(content)) STORED,
+    page_count INTEGER NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT chk_file_content_sha256_len CHECK (octet_length(sha256) = 32),
+    CONSTRAINT chk_file_content_header
+        CHECK (substring(content FROM 1 FOR 5) = decode('255044462d', 'hex')),
+    CONSTRAINT chk_file_content_pages CHECK (page_count BETWEEN 1 AND 1500)
+);
+
+-- PDFs are already compressed, so compressing them again only costs time.
+ALTER TABLE api.file_contents ALTER COLUMN content SET STORAGE EXTERNAL;
+
+CREATE TABLE api.files (
+    id UUID PRIMARY KEY DEFAULT uuidv7(),
+    owner_id UUID NOT NULL REFERENCES api.users (id) ON DELETE CASCADE,
+    name VARCHAR(255) NOT NULL,
+    content_sha256 BYTEA NOT NULL REFERENCES api.file_contents (sha256),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT chk_file_name CHECK (btrim(name) <> '')
+);
+
+-- Version 7 UUIDs sort by creation time, so they order and page the lists.
+CREATE INDEX idx_file_owner ON api.files (owner_id, id DESC);
+-- Finds contents that no file refers to any more.
+CREATE INDEX idx_file_content ON api.files (content_sha256);
+
+
+-- =============================================
+-- RUNS AND EVENTS
+-- RabbitMQ carries jobs and live events, and these tables are what it is fed
+-- from. The owner of a run is the owner of its file.
+-- =============================================
+
+CREATE TYPE api.run_status AS ENUM (
+    'queued',
+    'running',
+    'completed',
+    'failed',
+    'canceled'
+);
+
+CREATE TABLE api.runs (
+    id UUID PRIMARY KEY DEFAULT uuidv7(),
+    file_id UUID NOT NULL REFERENCES api.files (id) ON DELETE CASCADE,
+    status api.run_status NOT NULL DEFAULT 'queued',
+    -- Languages, OCR engine, pages and the like.
+    options JSONB NOT NULL,
+    -- Model and credential ID of each step at the time of the request, no keys.
+    llm_settings JSONB NOT NULL,
+    -- How often a worker started the run. A worker may only write while this is
+    -- still the attempt it started, so one that was replaced can do no harm.
+    attempts SMALLINT NOT NULL DEFAULT 0,
+    cancel_requested BOOLEAN NOT NULL DEFAULT FALSE,
+    -- What the SDK produced. The result is read from its shared PDF cache.
+    sdk_run_id BIGINT REFERENCES public.processing_runs (id) ON DELETE SET NULL,
+    result_cache_key BYTEA REFERENCES public.text2pdf_cache (cache_key) ON DELETE SET NULL,
+    cache_hit BOOLEAN,
+    error_code VARCHAR(50),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    started_at TIMESTAMPTZ,
+    finished_at TIMESTAMPTZ,
+
+    CONSTRAINT chk_run_options CHECK (jsonb_typeof(options) = 'object'),
+    CONSTRAINT chk_run_llm_settings CHECK (jsonb_typeof(llm_settings) = 'object'),
+    CONSTRAINT chk_run_attempts CHECK (attempts >= 0),
+    CONSTRAINT chk_run_finished CHECK (
+        (status IN ('completed', 'failed', 'canceled')) = (finished_at IS NOT NULL)
+    ),
+    CONSTRAINT chk_run_error CHECK ((status = 'failed') = (error_code IS NOT NULL)),
+    CONSTRAINT chk_run_cache_hit CHECK ((status = 'completed') = (cache_hit IS NOT NULL))
+);
+
+CREATE INDEX idx_run_file ON api.runs (file_id, id DESC);
+-- Needed by the foreign keys when the SDK's rows are deleted.
+CREATE INDEX idx_run_sdk_run ON api.runs (sdk_run_id) WHERE sdk_run_id IS NOT NULL;
+CREATE INDEX idx_run_result ON api.runs (result_cache_key) WHERE result_cache_key IS NOT NULL;
+
+CREATE TYPE api.run_event_type AS ENUM (
+    'run_queued',
+    'run_started',
+    'run_retried',
+    'cache_hit',
+    'step_started',
+    'page_completed',
+    'step_completed',
+    'step_failed',
+    'run_completed',
+    'run_failed',
+    'run_canceled'
+);
+
+CREATE TYPE api.run_step AS ENUM ('ocr', 'translation', 'rendering');
+
+-- Append-only, apart from published_at. Sequences start at 1 in each run and
+-- have no gaps. Events are saved first and then sent to RabbitMQ, so none is lost.
+CREATE TABLE api.run_events (
+    run_id UUID NOT NULL REFERENCES api.runs (id) ON DELETE CASCADE,
+    sequence INTEGER NOT NULL,
+    type api.run_event_type NOT NULL,
+    step api.run_step,
+    page INTEGER,
+    completed_pages INTEGER,
+    cached_pages INTEGER,
+    total_pages INTEGER,
+    error_code VARCHAR(50),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    published_at TIMESTAMPTZ,
+
+    PRIMARY KEY (run_id, sequence),
+    CONSTRAINT chk_run_event_sequence CHECK (sequence > 0),
+    CONSTRAINT chk_run_event_step CHECK (
+        (type IN ('step_started', 'page_completed', 'step_completed', 'step_failed'))
+        = (step IS NOT NULL)
+    ),
+    CONSTRAINT chk_run_event_page
+        CHECK ((type = 'page_completed') = (page IS NOT NULL) AND page > 0),
+    CONSTRAINT chk_run_event_counts CHECK (
+        cached_pages >= 0
+        AND completed_pages >= cached_pages
+        AND total_pages >= completed_pages
+    )
+);
+
+-- Events that still have to be sent.
+CREATE INDEX idx_run_event_unpublished
+    ON api.run_events (created_at) WHERE published_at IS NULL;
+
+
+-- =============================================
+-- APPLICATION PRIVILEGES
+-- =============================================
+
+GRANT USAGE ON SCHEMA api TO :"app_user";
+
+GRANT SELECT, INSERT, UPDATE ON api.users, api.runs TO :"app_user";
+
+GRANT SELECT, INSERT, DELETE
+    ON api.sessions, api.file_contents, api.files
+    TO :"app_user";
+
+GRANT SELECT, INSERT, UPDATE, DELETE
+    ON api.llm_credentials, api.llm_settings
+    TO :"app_user";
+
+GRANT SELECT, INSERT, UPDATE (published_at) ON api.run_events TO :"app_user";
+
+COMMIT;

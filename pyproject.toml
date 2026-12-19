@@ -1,0 +1,50 @@
+[project]
+name = "translate-pdf-api"
+version = "0.1.0"
+description = "HTTP API that translates PDFs with the Translate PDF SDK, with per-user files, encrypted LLM credentials and run progress."
+readme = "README.md"
+license = "AGPL-3.0-only"
+license-files = ["LICENSE"]
+authors = [
+    { name = "Jhonatan Nunez" }
+]
+# The SDK does not support 3.15 yet.
+requires-python = ">=3.14,<3.15"
+dependencies = [
+    "aio-pika>=10.2.7",
+    "argon2-cffi>=25.1.0",
+    "cryptography>=51.0.1",
+    "fastapi>=0.168.3",
+    "psycopg2>=2.9.13",
+    "translate-pdf",
+    "uvicorn>=0.58.0",
+]
+
+[project.scripts]
+translate-pdf-api = "translate_pdf_api.main:main"
+translate-pdf-worker = "translate_pdf_api.main:run_worker"
+
+[build-system]
+requires = ["uv_build>=0.13.17,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "mypy>=2.4.0",
+    "pyyaml>=6.0.5",
+    "ruff>=0.17.1",
+    "types-psycopg2>=2.9.21.20261030",
+    "types-pyyaml>=6.0.12.20261217",
+]
+
+# Local development build of the SDK, made by scripts/build_sdk.sh. Replace it
+# with the release wheel's URL and SHA-256 once SDK 1.3.0 is published.
+[tool.uv.sources]
+translate-pdf = { path = "vendor/translate_pdf-1.3.0.dev0-py3-none-any.whl" }
+
+[tool.ruff.lint]
+# S is the Bandit security rule set.
+extend-select = ["B", "BLE", "I", "S", "UP"]
+
+[tool.mypy]
+strict = true

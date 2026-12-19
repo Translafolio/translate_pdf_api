@@ -1,0 +1,38 @@
+name: Pull request build
+
+on:
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.14"
+
+      - name: Run checks
+        uses: ./.github/actions/checks
+
+      - name: Check project version differs from main
+        if: ${{ !cancelled() }}
+        env:
+          GIT_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/version.sh differs-from-main
+
+      - name: Build image
+        uses: ./.github/actions/image
+        with:
+          tags: type=sha,prefix=sha-

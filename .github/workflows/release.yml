@@ -1,0 +1,79 @@
+name: Build and release
+
+# A run that failed partway can be re-run, or started again from the Actions tab:
+# it releases the latest main and reuses the version commit and tag already there.
+# Only a merged pull request into main releases; closing one unmerged does not.
+on:
+  pull_request:
+    types: [closed]
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+
+# Releases run one at a time, so two cannot change main together.
+concurrency:
+  group: release
+
+jobs:
+  release:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    steps:
+      # Set the VERSION_BUMP_TOKEN secret to a personal access token when main is
+      # protected, so the stable version commit can be pushed to it. Only the steps
+      # that fetch or push get it, as GIT_TOKEN, never the checks.
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The latest main, not the commit that started this run: a re-run then
+          # finds a version commit that an earlier attempt already pushed.
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.14"
+
+      - name: Run checks
+        uses: ./.github/actions/checks
+
+      - name: Set stable version
+        id: stable
+        env:
+          GIT_TOKEN: ${{ secrets.VERSION_BUMP_TOKEN || github.token }}
+        run: bash .github/scripts/version.sh stable
+
+      # Nothing is pushed until the image has been built.
+      - name: Build image
+        uses: ./.github/actions/image
+        with:
+          tags: type=raw,value=latest
+
+      - name: Push stable version to main
+        if: steps.stable.outputs.changed == 'true'
+        env:
+          GIT_TOKEN: ${{ secrets.VERSION_BUMP_TOKEN || github.token }}
+        run: bash .github/scripts/version.sh push HEAD:refs/heads/main
+
+      - name: Publish image
+        uses: ./.github/actions/image
+        with:
+          token: ${{ github.token }}
+          tags: |
+            type=raw,value=${{ steps.stable.outputs.version }}
+            type=raw,value=latest
+
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        with:
+          tag_name: ${{ steps.stable.outputs.tag }}
+          target_commitish: ${{ steps.stable.outputs.sha }}
+          name: translate-pdf-api ${{ steps.stable.outputs.version }}
+          generate_release_notes: true
+          files: openapi/openapi.yaml

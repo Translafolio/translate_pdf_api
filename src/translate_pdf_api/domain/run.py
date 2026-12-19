@@ -1,0 +1,202 @@
+"""Translation runs, their progress and their events."""
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from enum import StrEnum
+from uuid import UUID
+
+from .llm import LlmSettings
+
+MAX_ACTIVE_RUNS = 3
+MAX_RUN_ATTEMPTS = 2
+RUN_TIME_LIMIT = timedelta(hours=4)
+
+
+class DocumentType(StrEnum):
+    """What a PDF holds, which decides how it is read and laid out."""
+
+    MANGA = "manga"
+    DOCUMENT = "document"
+
+
+class OcrEngine(StrEnum):
+    """How the text of a page is read."""
+
+    RAPIDOCR = "rapidocr"
+    LLM_OCR = "llm_ocr"
+    PYMUPDF = "pymupdf"
+    PYMUPDF4LLM = "pymupdf4llm"
+    RAPIDTESS = "rapidtess"
+
+
+class OcrQuality(StrEnum):
+    """Resolution pages are read at."""
+
+    LOW = "low"
+    MEDIUM_LOW = "medium_low"
+    MEDIUM = "medium"
+    MEDIUM_HIGH = "medium_high"
+    HIGH = "high"
+
+
+@dataclass(frozen=True)
+class RunOptions:
+    """What to do in a run, apart from the models."""
+
+    source_language: str
+    target_language: str
+    document_type: DocumentType = DocumentType.MANGA
+    ocr_engine: OcrEngine = OcrEngine.RAPIDOCR
+    ocr_quality: OcrQuality = OcrQuality.MEDIUM
+    pages: tuple[int, ...] | None = None
+    series: str | None = None
+    no_cache: bool = False
+
+
+class RunStatus(StrEnum):
+    """State of a run."""
+
+    QUEUED = "queued"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELED = "canceled"
+
+
+class RunStepName(StrEnum):
+    """Processing steps, in order."""
+
+    OCR = "ocr"
+    TRANSLATION = "translation"
+    RENDERING = "rendering"
+
+
+class StepStatus(StrEnum):
+    """State of a step."""
+
+    PENDING = "pending"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    STOPPED = "stopped"
+
+
+class RunError(StrEnum):
+    """Why a run failed."""
+
+    CREDENTIAL_UNAVAILABLE = "credential_unavailable"
+    ENDPOINT_NOT_ALLOWED = "endpoint_not_allowed"
+    OCR_ENGINE_UNAVAILABLE = "ocr_engine_unavailable"
+    OCR_FAILED = "ocr_failed"
+    TRANSLATION_FAILED = "translation_failed"
+    RENDERING_FAILED = "rendering_failed"
+    TIMED_OUT = "timed_out"
+    WORKER_LOST = "worker_lost"
+    INTERNAL_ERROR = "internal_error"
+
+
+class RunEventType(StrEnum):
+    """What happened in a run."""
+
+    RUN_QUEUED = "run_queued"
+    RUN_STARTED = "run_started"
+    RUN_RETRIED = "run_retried"
+    CACHE_HIT = "cache_hit"
+    STEP_STARTED = "step_started"
+    PAGE_COMPLETED = "page_completed"
+    STEP_COMPLETED = "step_completed"
+    STEP_FAILED = "step_failed"
+    RUN_COMPLETED = "run_completed"
+    RUN_FAILED = "run_failed"
+    RUN_CANCELED = "run_canceled"
+
+    @property
+    def ends_run(self) -> bool:
+        """Tell whether no event can follow this one."""
+        return self in {
+            RunEventType.RUN_COMPLETED,
+            RunEventType.RUN_FAILED,
+            RunEventType.RUN_CANCELED,
+        }
+
+
+@dataclass(frozen=True)
+class EventDetails:
+    """An event before it is saved, when it has no sequence yet."""
+
+    type: RunEventType
+    step: RunStepName | None = None
+    page: int | None = None
+    completed_pages: int | None = None
+    cached_pages: int | None = None
+    total_pages: int | None = None
+    error: RunError | None = None
+
+
+@dataclass(frozen=True)
+class RunEvent:
+    """A saved event."""
+
+    run_id: UUID
+    sequence: int
+    details: EventDetails
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class RunStep:
+    """Progress of one step."""
+
+    name: RunStepName
+    status: StepStatus = StepStatus.PENDING
+    completed_pages: int = 0
+    cached_pages: int = 0
+    total_pages: int | None = None
+
+
+@dataclass(frozen=True)
+class Run:
+    """A run and its progress."""
+
+    id: UUID
+    file_id: UUID
+    status: RunStatus
+    options: RunOptions
+    llm: LlmSettings
+    steps: tuple[RunStep, ...]
+    cache_hit: bool | None
+    error: RunError | None
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+
+
+def step_progress(
+    status: RunStatus, last_events: dict[RunStepName, EventDetails]
+) -> tuple[RunStep, ...]:
+    """Work out each step's state from the last event it reported."""
+    return tuple(
+        _step_from_event(name, status, last_events.get(name)) for name in RunStepName
+    )
+
+
+def _step_from_event(
+    name: RunStepName, run_status: RunStatus, event: EventDetails | None
+) -> RunStep:
+    if event is None:
+        return RunStep(name)
+    if event.type is RunEventType.STEP_COMPLETED:
+        status = StepStatus.COMPLETED
+    elif event.type is RunEventType.STEP_FAILED:
+        status = StepStatus.FAILED
+    elif run_status is RunStatus.RUNNING:
+        status = StepStatus.RUNNING
+    else:
+        status = StepStatus.STOPPED
+    return RunStep(
+        name,
+        status,
+        event.completed_pages or 0,
+        event.cached_pages or 0,
+        event.total_pages,
+    )

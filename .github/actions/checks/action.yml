@@ -1,0 +1,45 @@
+name: Checks
+description: Secret scan, Ruff, mypy and the API contract
+
+# Runs in the calling job, on the commit that job builds. The caller checks out with
+# fetch-depth 0, for the secret scan, and sets up uv first.
+runs:
+  using: composite
+  steps:
+    - name: Scan repository for leaked secrets
+      shell: bash
+      run: |
+        docker run --rm \
+          --volume "$GITHUB_WORKSPACE:/repo" \
+          --workdir /repo \
+          ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+          git --redact --exit-code 1
+
+    - name: Install project and development dependencies
+      id: dependencies
+      shell: bash
+      run: uv sync --locked --group dev
+
+    - name: Check Ruff
+      if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+      shell: bash
+      run: uv run --locked ruff check .
+
+    - name: Check mypy
+      if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+      shell: bash
+      run: uv run --locked mypy src scripts
+
+    - name: Check the API contract
+      if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+      shell: bash
+      run: uv run --locked python scripts/check_contract.py
+
+    # Runs every script on an empty database, as PostgreSQL does on its first start.
+    - name: Check the database scripts
+      if: ${{ !cancelled() }}
+      shell: bash
+      run: |
+        cp .env.example .env
+        trap 'docker compose down --volumes; rm .env' EXIT
+        CREDENTIALS_KEY=unused docker compose up --detach --wait postgres
