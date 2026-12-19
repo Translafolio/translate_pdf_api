@@ -160,6 +160,7 @@ async def _work(config: Config) -> None:
                 "password": config.sdk_db_password,
             },
             config.tool_environment,
+            allow_private_hosts=config.allow_private_llm_hosts,
         ),
         messenger,
     )

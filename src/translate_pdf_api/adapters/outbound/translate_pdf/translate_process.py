@@ -31,6 +31,7 @@ from translate_pdf.sdk.v1 import (
 
 from ....domain.llm import LlmStep
 from ....domain.run import OcrEngine, RunError, RunEventType, RunStepName
+from .connection_guard import ConnectionGuard
 from .messages import DatabaseJson, JobJson, ModelJson, UpdateJson
 from .sandbox import isolate
 
@@ -109,6 +110,9 @@ def main() -> None:
     os.dup2(2, 1)
     job: JobJson = json.loads(sys.stdin.buffer.readline())
     content = sys.stdin.buffer.read()
+    guard = ConnectionGuard()
+    if not job["allow_private_hosts"]:
+        guard.install()
     try:
         sdk = TranslationSDK(_database(job["database"]), _config(job))
     except ValueError as error:
@@ -132,6 +136,8 @@ def main() -> None:
     except Exception as error:
         # Provider errors can hold document text, so only their kind is passed on.
         step_error = reporter.step_error or RunError.INTERNAL_ERROR
+        if guard.refused:
+            step_error = RunError.ENDPOINT_NOT_ALLOWED
         kind = reporter.step_error_kind or type(error).__name__
         reporter.write({"failure": {"error": step_error.value, "kind": kind}})
         raise SystemExit(1) from error

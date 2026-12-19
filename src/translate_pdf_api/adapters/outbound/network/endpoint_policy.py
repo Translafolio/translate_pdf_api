@@ -1,8 +1,9 @@
 """Check which addresses a custom LLM endpoint leads to."""
 
-import ipaddress
 import socket
 from urllib.parse import urlsplit
+
+from ....domain.network import is_public_address
 
 
 class PublicEndpointPolicy:
@@ -32,7 +33,7 @@ class PublicEndpointPolicy:
         addresses = _resolve(host, port or 443)
         if not addresses:
             return False
-        if all(_is_public(address) for address in addresses):
+        if all(is_public_address(address) for address in addresses):
             return url.scheme == "https"
         return self._allow_private
 
@@ -43,15 +44,3 @@ def _resolve(host: str, port: int) -> set[str]:
     except (OSError, UnicodeError):
         return set()
     return {str(entry[4][0]) for entry in found}
-
-
-def _is_public(value: str) -> bool:
-    address = ipaddress.ip_address(value.partition("%")[0])
-    if isinstance(address, ipaddress.IPv6Address):
-        # These forms carry an IPv4 address that may be private.
-        embedded = address.ipv4_mapped or address.sixtofour
-        if embedded is not None:
-            address = embedded
-        elif address in ipaddress.ip_network("64:ff9b::/96"):
-            address = ipaddress.IPv4Address(int(address) & 0xFFFFFFFF)
-    return address.is_global and not address.is_multicast

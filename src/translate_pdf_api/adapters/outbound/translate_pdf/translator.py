@@ -33,9 +33,14 @@ class ProcessTranslator:
     """
 
     def __init__(
-        self, database: DatabaseJson, tool_environment: Mapping[str, str]
+        self,
+        database: DatabaseJson,
+        tool_environment: Mapping[str, str],
+        *,
+        allow_private_hosts: bool,
     ) -> None:
         self._database = database
+        self._allow_private_hosts = allow_private_hosts
         self._environment = dict(tool_environment)
 
     async def translate(
@@ -87,6 +92,7 @@ class ProcessTranslator:
         return {
             "database": self._database,
             "cache_scope": str(user_id),
+            "allow_private_hosts": self._allow_private_hosts,
             "models": {
                 step.value: {
                     "model": model.provider_model,

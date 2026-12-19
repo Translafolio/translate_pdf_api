@@ -29,6 +29,7 @@ class JobJson(TypedDict):
 
     database: DatabaseJson
     cache_scope: str
+    allow_private_hosts: bool
     models: dict[str, ModelJson]
     source_language: str
     target_language: str

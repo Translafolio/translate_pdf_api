@@ -30,6 +30,7 @@ def _job(series: str | None) -> JobJson:
             "password": "",
         },
         "cache_scope": "user",
+        "allow_private_hosts": False,
         "models": {step.value: model for step in LlmStep},
         "source_language": "eng",
         "target_language": "es-MX",
