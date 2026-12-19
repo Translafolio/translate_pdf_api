@@ -49,7 +49,8 @@ users, private files, encrypted LLM credentials, queued runs and their progress.
 - Always set the SDK's layout model. Otherwise it falls back to a local Ollama model.
 - Give the SDK a fixed file name, so users' file names never reach its shared tables.
 - Keep settings that a run does not use at fixed values, so they cause no cache misses.
-- `scripts/build_sdk.sh` builds the wheel from a local SDK checkout and copies its SQL files.
+- Always follow the SDK's `main` branch, which holds its latest release. Never write an SDK version or commit by hand.
+- `uv sync --upgrade-package translate-pdf` moves to the latest `main`. If its SQL scripts changed, copy them as well.
 
 ## Ownership and cache
 
@@ -73,7 +74,8 @@ users, private files, encrypted LLM credentials, queued runs and their progress.
 
 ## Database SQL
 
-- `database/sdk/` holds read-only copies of the SDK's scripts. Change them in the SDK, then run `scripts/build_sdk.sh`.
+- `database/sdk/` holds read-only copies of the SDK's scripts. Change them in the SDK, and copy `00_init.sql`,
+  `01_schema.sql` and `03_data.sql` from its `database/` folder on `main` once they are released.
 - `database/10_api_schema.sql` creates everything the API owns, in the `api` schema. Never alter the SDK's tables.
 - Treat these scripts as fresh-database bootstrap files executed in filename order by PostgreSQL Compose initialization;
   they do not upgrade existing databases. Do not add numbered migration files.

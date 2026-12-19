@@ -37,10 +37,10 @@ dev = [
     "types-pyyaml>=6.0.12.20261217",
 ]
 
-# Local development build of the SDK, made by scripts/build_sdk.sh. Replace it
-# with the release wheel's URL and SHA-256 once SDK 1.3.0 is published.
+# The SDK's main branch holds its latest release. To move to a newer one:
+# uv sync --upgrade-package translate-pdf
 [tool.uv.sources]
-translate-pdf = { path = "vendor/translate_pdf-1.3.0.dev0-py3-none-any.whl" }
+translate-pdf = { git = "https://github.com/Translafolio/translate_pdf.git", branch = "main" }
 
 [tool.ruff.lint]
 # S is the Bandit security rule set.

@@ -1834,8 +1834,8 @@ wheels = [
 
 [[package]]
 name = "translate-pdf"
-version = "1.3.0.dev0"
-source = { path = "vendor/translate_pdf-1.3.0.dev0-py3-none-any.whl" }
+version = "1.2.6"
+source = { git = "https://github.com/Translafolio/translate_pdf.git?branch=main#246d7e0f5833e0188363f7ec69baf79b48e35115" }
 dependencies = [
     { name = "litellm" },
     { name = "numpy" },
@@ -1846,22 +1846,6 @@ dependencies = [
     { name = "pymupdf4llm" },
     { name = "python-dotenv" },
     { name = "rapidocr" },
-]
-wheels = [
-    { filename = "translate_pdf-1.3.0.dev0-py3-none-any.whl", hash = "sha256:be2b575d4a7d51fb78bf265b29daa34a262c3103ff27867b90db1b9e4806ea98" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "litellm", specifier = "==1.113.3" },
-    { name = "numpy", specifier = ">=1.19.5,<3" },
-    { name = "opencv-python-headless", specifier = ">=4.5.1.48" },
-    { name = "pillow", specifier = ">=13.0.0" },
-    { name = "psycopg2", specifier = ">=2.9.13" },
-    { name = "pymupdf", specifier = ">=2.0" },
-    { name = "pymupdf4llm", specifier = "==2.2" },
-    { name = "python-dotenv", specifier = ">=1.2.4" },
-    { name = "rapidocr", specifier = ">=3.9.1" },
 ]
 
 [[package]]
@@ -1894,7 +1878,7 @@ requires-dist = [
     { name = "cryptography", specifier = ">=51.0.1" },
     { name = "fastapi", specifier = ">=0.168.3" },
     { name = "psycopg2", specifier = ">=2.9.13" },
-    { name = "translate-pdf", path = "vendor/translate_pdf-1.3.0.dev0-py3-none-any.whl" },
+    { name = "translate-pdf", git = "https://github.com/Translafolio/translate_pdf.git?branch=main" },
     { name = "uvicorn", specifier = ">=0.58.0" },
 ]
 

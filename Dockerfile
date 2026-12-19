@@ -4,9 +4,10 @@
 
 FROM python:3.14-slim@sha256:f184ac0582d6fbb935f7398493e0e2dc0a378afb0ee0ce9fe9cf42529e419f76 AS build
 
-# psycopg2 is compiled against the system's PostgreSQL client library.
+# psycopg2 is compiled against the system's PostgreSQL client library. uv gets the SDK
+# with git.
 RUN apt-get update \
-  && apt-get install --yes --no-install-recommends gcc libc6-dev libpq-dev \
+  && apt-get install --yes --no-install-recommends gcc git libc6-dev libpq-dev \
   && rm -rf /var/lib/apt/lists/*
 COPY --from=ghcr.io/astral-sh/uv:0.13.17@sha256:8378047194bd6f361220fb1a9af9cebb3f348ae967f2c7d5997d47fc3dd64fe9 /uv /usr/local/bin/uv
 
@@ -17,8 +18,6 @@ ENV UV_COMPILE_BYTECODE=1 \
 
 WORKDIR /app
 COPY pyproject.toml uv.lock README.md LICENSE ./
-# Only while the SDK is a local build; see [tool.uv.sources] in pyproject.toml.
-COPY vendor vendor
 RUN uv sync --locked --no-dev --no-install-project
 COPY src src
 RUN uv sync --locked --no-dev --no-editable

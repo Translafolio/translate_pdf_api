@@ -1,5 +1,5 @@
 # Local development only.
-#   Build the SDK:     bash scripts/build_sdk.sh
+#   Update the SDK:    uv sync --upgrade-package translate-pdf
 #   Start everything:  docker compose up -d --build --wait
 #   Only the servers:  docker compose up -d --wait postgres rabbitmq
 #                      and then: uv run --env-file .env translate-pdf-api

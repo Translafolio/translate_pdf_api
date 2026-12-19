@@ -12,9 +12,6 @@ dist/
 # Secrets and local settings
 .env
 
-# SDK wheel built by scripts/build_sdk.sh
-vendor/
-
 # Editors
 .vscode/
 .idea/
