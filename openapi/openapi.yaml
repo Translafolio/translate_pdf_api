@@ -69,6 +69,31 @@ paths:
               schema: { $ref: "#/components/schemas/User" }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
+  /users/me/delete:
+    post:
+      tags: [Account]
+      operationId: deleteCurrentUser
+      summary: Delete the signed-in account
+      description: |
+        Deletes the account with its sessions, credentials, settings, files, runs and results,
+        and everything in your cache. **This can't be undone.** Series and glossary terms
+        stay, because they are shared and not linked to an account.
+
+        Send your password again. Wrong ones count as failed sign-ins. Refused while a run is
+        queued or running (`run_active`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AccountDeletion" }
+      responses:
+        "204": { description: Account deleted. Its tokens no longer work. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
   /sessions:
     post:
       tags: [Account]
@@ -285,8 +310,8 @@ paths:
       description: |
         Removes the file, its runs and their results from your account. The extracted text,
         translations and translated PDF stay in your cache, which only your own runs use, in
-        case you upload the same PDF again. Refused while a run is queued or running
-        (`run_active`).
+        case you upload the same PDF again. Deleting your account removes them. Refused while
+        a run is queued or running (`run_active`).
       responses:
         "204": { description: File deleted. }
         "401": { $ref: "#/components/responses/Unauthorized" }
@@ -588,7 +613,7 @@ components:
         application/pdf:
           schema: { type: string, format: binary }
     Unauthorized:
-      description: "`unauthenticated` or, when signing in, `invalid_login`."
+      description: "`unauthenticated`, or `invalid_login` for a wrong username or password."
       content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
     Forbidden:
       description: "`signup_disabled`."
@@ -609,7 +634,7 @@ components:
       description: "`invalid_request`, or a more specific code."
       content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
     TooManyRequests:
-      description: "`too_many_attempts`: wait before signing in again. `too_many_streams`: close one first."
+      description: "`too_many_attempts`: wait before sending a password again. `too_many_streams`: close one first."
       headers:
         Retry-After:
           description: Seconds to wait.
@@ -696,6 +721,12 @@ components:
       required: [username, password]
       properties:
         username: { type: string, minLength: 1, maxLength: 64 }
+        password: { type: string, format: password, minLength: 1, maxLength: 128 }
+    AccountDeletion:
+      type: object
+      additionalProperties: false
+      required: [password]
+      properties:
         password: { type: string, format: password, minLength: 1, maxLength: 128 }
     User:
       type: object

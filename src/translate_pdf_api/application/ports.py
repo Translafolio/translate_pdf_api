@@ -50,6 +50,10 @@ class UserStore(Protocol):
 
     def delete_session(self, token_sha256: bytes) -> None: ...
 
+    def delete_user(self, user_id: UUID) -> None:
+        """Delete an account and all it owns, or raise while a run is active."""
+        ...
+
 
 class PasswordHasher(Protocol):
     """Slow hashing of passwords."""

@@ -51,6 +51,21 @@ class LoginBody(Schema):
     ]
 
 
+class AccountDeletionBody(Schema):
+    """The password that confirms the deletion of an account."""
+
+    password: Annotated[
+        str,
+        Field(
+            min_length=1,
+            max_length=128,
+            repr=False,
+            json_schema_extra={"format": "password"},
+        ),
+        NO_CONTROL_CHARACTERS,
+    ]
+
+
 class UserBody(Schema):
     """An account, as its owner sees it."""
 

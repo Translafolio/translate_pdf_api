@@ -3,7 +3,13 @@
 from fastapi import APIRouter
 
 from ..problems import problems
-from ..schemas.account import LoginBody, SessionBody, SignUpBody, UserBody
+from ..schemas.account import (
+    AccountDeletionBody,
+    LoginBody,
+    SessionBody,
+    SignUpBody,
+    UserBody,
+)
 from ..services import ServicesDependency, SessionDependency
 
 router = APIRouter(tags=["Account"])
@@ -27,6 +33,19 @@ def get_current_user(
 ) -> UserBody:
     """Show the signed-in account."""
     return UserBody.from_domain(services.accounts.get_user(session.user_id))
+
+
+@router.post(
+    "/users/me/delete",
+    operation_id="deleteCurrentUser",
+    status_code=204,
+    responses=problems(401, 409, 413, 422, 429),
+)
+def delete_current_user(
+    body: AccountDeletionBody, session: SessionDependency, services: ServicesDependency
+) -> None:
+    """Delete the signed-in account and all it owns."""
+    services.accounts.delete(session.user_id, body.password)
 
 
 @router.post(

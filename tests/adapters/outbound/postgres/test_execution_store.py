@@ -12,6 +12,7 @@ import tempfile
 import unittest
 from datetime import timedelta
 from pathlib import Path
+from unittest.mock import Mock
 from uuid import UUID, uuid4
 
 from translate_pdf_api.adapters.outbound.postgres.database import Database
@@ -46,7 +47,7 @@ class PostgresExecutionStoreTest(unittest.TestCase):
         self.store = PostgresExecutionStore(self.database)
         self.runs = PostgresRunStore(self.database)
         name = f"test-{uuid4().hex[:12]}"
-        users = PostgresUserStore(self.database)
+        users = PostgresUserStore(self.database, Mock())
         self.user_id = users.create_user(name, f"{name}@example.com", "unused").id
         with tempfile.NamedTemporaryFile() as content:
             content.write(b"%PDF-" + name.encode())

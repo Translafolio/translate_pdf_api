@@ -5,17 +5,23 @@ from datetime import timedelta
 from uuid import UUID, uuid7
 
 from psycopg2.errors import UniqueViolation
+from psycopg2.extensions import connection as Connection
 
 from ....domain.errors import ApplicationError, ProblemCode, not_found
 from ....domain.user import LoginRecord, Session, User
+from .content_lock import lock_all_contents
 from .database import Database
 
 
 class PostgresUserStore:
     """Keep accounts, failed sign-ins and sessions."""
 
-    def __init__(self, database: Database) -> None:
+    def __init__(
+        self, database: Database, delete_cache: Callable[[Connection, UUID], None]
+    ) -> None:
         self._database = database
+        # Deletes what the SDK stored for a user, in the given transaction.
+        self._delete_cache = delete_cache
 
     def create_user(self, username: str, email: str, password_hash: str) -> User:
         """Create an account, or raise when the name or email is taken."""
@@ -128,4 +134,43 @@ class PostgresUserStore:
         with self._database.transaction() as cursor:
             cursor.execute(
                 "DELETE FROM api.sessions WHERE token_sha256 = %s", (token_sha256,)
+            )
+
+    def delete_user(self, user_id: UUID) -> None:
+        """Delete an account and all it owns, or raise while a run is active."""
+        with (
+            self._database.connection() as connection,
+            connection.cursor() as cursor,
+        ):
+            # Runs and files are added under a lock on this row, so none can appear.
+            cursor.execute(
+                "SELECT 1 FROM api.users WHERE id = %s FOR UPDATE", (user_id,)
+            )
+            cursor.execute(
+                """
+                SELECT 1 FROM api.runs r JOIN api.files f ON f.id = r.file_id
+                WHERE f.owner_id = %s AND r.status IN ('queued', 'running') LIMIT 1
+                """,
+                (user_id,),
+            )
+            if cursor.fetchone() is not None:
+                raise ApplicationError(
+                    ProblemCode.RUN_ACTIVE, "Cancel your active runs first"
+                )
+            cursor.execute(
+                "SELECT content_sha256 FROM api.files WHERE owner_id = %s", (user_id,)
+            )
+            contents = [row[0] for row in cursor.fetchall()]
+            # Sessions, credentials, settings, files, runs and events go with it.
+            cursor.execute("DELETE FROM api.users WHERE id = %s", (user_id,))
+            self._delete_cache(connection, user_id)
+            lock_all_contents(cursor)
+            cursor.execute(
+                """
+                DELETE FROM api.file_contents c
+                WHERE c.sha256 = ANY(%s::bytea[]) AND NOT EXISTS (
+                    SELECT 1 FROM api.files f WHERE f.content_sha256 = c.sha256
+                )
+                """,
+                (contents,),
             )

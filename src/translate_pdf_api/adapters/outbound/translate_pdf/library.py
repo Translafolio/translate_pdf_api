@@ -2,7 +2,9 @@
 
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from uuid import UUID
 
+from psycopg2.extensions import connection as Connection
 from translate_pdf.sdk.v1 import (
     ConnectionProvider,
     GlossaryTermKind,
@@ -50,6 +52,23 @@ class SdkLibrary:
     def load_pdf(self, cache_key: bytes) -> bytes | None:
         """Return a translated PDF, or None when it is gone."""
         return self._sdk.load_pdf(cache_key.hex())
+
+
+class _OpenTransaction:
+    """Let the SDK work in a transaction that its caller commits."""
+
+    def __init__(self, connection: Connection) -> None:
+        self._connection = connection
+
+    @contextmanager
+    def connection(self) -> Iterator[Connection]:
+        """Lend the connection and leave its transaction open."""
+        yield self._connection
+
+
+def delete_user_cache(connection: Connection, user_id: UUID) -> None:
+    """Delete all that runs of a user stored, as part of an open transaction."""
+    TranslationSDK(_OpenTransaction(connection)).delete_cache_scope(str(user_id))
 
 
 @contextmanager

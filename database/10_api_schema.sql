@@ -302,6 +302,10 @@ GRANT USAGE ON SCHEMA api TO :"app_user";
 
 GRANT SELECT, INSERT, UPDATE ON api.users, api.runs TO :"app_user";
 
+-- Everything else that belongs to a user is deleted by foreign key cascades, which
+-- run as the table owner. So no DELETE grant is needed on runs and events.
+GRANT DELETE ON api.users TO :"app_user";
+
 GRANT SELECT, INSERT, DELETE
     ON api.sessions, api.file_contents, api.files
     TO :"app_user";

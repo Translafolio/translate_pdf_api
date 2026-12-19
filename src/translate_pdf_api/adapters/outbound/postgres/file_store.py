@@ -5,11 +5,10 @@ from collections.abc import Iterator
 from pathlib import Path
 from uuid import UUID, uuid7
 
-from psycopg2.extensions import cursor as Cursor
-
 from ....domain.errors import ApplicationError, ProblemCode, not_found
 from ....domain.file import StoredFile, StreamedDownload
 from .content_copy import ContentCopy
+from .content_lock import lock_content
 from .database import Database
 
 # PDFs are read in pieces of this size, so that large ones never fill the memory.
@@ -30,7 +29,14 @@ class PostgresFileStore:
             sha256 = hashlib.file_digest(source, "sha256").digest()
         size_bytes = content.stat().st_size
         with self._database.transaction() as cursor:
-            _lock_content(cursor, sha256)
+            # Deletions lock the account before the content, so this does as well.
+            cursor.execute(
+                "SELECT 1 FROM api.users WHERE id = %s FOR KEY SHARE", (user_id,)
+            )
+            if cursor.fetchone() is None:
+                # The account was deleted during the upload.
+                raise ApplicationError(ProblemCode.UNAUTHENTICATED, "Sign in first")
+            lock_content(cursor, sha256)
             cursor.execute(
                 """
                 SELECT f.id, f.name, c.size_bytes, c.page_count, f.created_at
@@ -175,7 +181,7 @@ class PostgresFileStore:
                     ProblemCode.RUN_ACTIVE, "Cancel the file's active run first"
                 )
             sha256 = bytes(row[0])
-            _lock_content(cursor, sha256)
+            lock_content(cursor, sha256)
             cursor.execute("DELETE FROM api.files WHERE id = %s", (file_id,))
             cursor.execute(
                 """
@@ -186,9 +192,3 @@ class PostgresFileStore:
                 """,
                 {"sha256": sha256},
             )
-
-
-def _lock_content(cursor: Cursor, sha256: bytes) -> None:
-    """Keep uploads and deletions of the same content apart until the commit."""
-    key = int.from_bytes(sha256[:8], signed=True)
-    cursor.execute("SELECT pg_advisory_xact_lock(%s)", (key,))

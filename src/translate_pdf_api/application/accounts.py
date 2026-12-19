@@ -6,12 +6,18 @@ import secrets
 from uuid import UUID
 
 from ..domain.errors import ApplicationError, ProblemCode
-from ..domain.user import SESSION_LIFETIME, Session, User, login_delay
+from ..domain.user import (
+    SESSION_LIFETIME,
+    LoginRecord,
+    Session,
+    User,
+    login_delay,
+)
 from .ports import Clock, PasswordHasher, UserStore
 
 
 class Accounts:
-    """Sign up, sign in and sign out."""
+    """Sign up, sign in, sign out and delete accounts."""
 
     def __init__(
         self,
@@ -36,25 +42,10 @@ class Accounts:
 
     def sign_in(self, username: str, password: str) -> tuple[str, Session]:
         """Return a new token and its session."""
-        login = self._users.find_login(username)
-        now = self._clock()
-        if login is not None and login.locked_until and login.locked_until > now:
-            raise ApplicationError(
-                ProblemCode.TOO_MANY_ATTEMPTS,
-                "Too many failed attempts; try again later",
-                retry_after_seconds=math.ceil((login.locked_until - now).total_seconds()),
-            )
-        matches = self._passwords.verify(
-            password, None if login is None else login.password_hash
-        )
-        if login is None or not matches:
-            if login is not None:
-                self._users.record_failed_login(login.user_id, login_delay)
-            raise ApplicationError(
-                ProblemCode.INVALID_LOGIN, "The username or password is wrong"
-            )
+        login = self._check_login(username, password)
         token = secrets.token_urlsafe(32)
-        session = Session(login.user_id, _hash_token(token), now + SESSION_LIFETIME)
+        expires_at = self._clock() + SESSION_LIFETIME
+        session = Session(login.user_id, _hash_token(token), expires_at)
         self._users.create_session(session)
         return token, session
 
@@ -76,6 +67,35 @@ class Accounts:
     def get_user(self, user_id: UUID) -> User:
         """Return the account."""
         return self._users.get_user(user_id)
+
+    def delete(self, user_id: UUID, password: str) -> None:
+        """Delete an account and all it owns.
+
+        The password is needed again, as a stolen token must not be enough for this.
+        """
+        self._check_login(self._users.get_user(user_id).username, password)
+        self._users.delete_user(user_id)
+
+    def _check_login(self, username: str, password: str) -> LoginRecord:
+        """Return the account, or count a failure and raise."""
+        login = self._users.find_login(username)
+        now = self._clock()
+        if login is not None and login.locked_until and login.locked_until > now:
+            raise ApplicationError(
+                ProblemCode.TOO_MANY_ATTEMPTS,
+                "Too many failed attempts; try again later",
+                retry_after_seconds=math.ceil((login.locked_until - now).total_seconds()),
+            )
+        matches = self._passwords.verify(
+            password, None if login is None else login.password_hash
+        )
+        if login is None or not matches:
+            if login is not None:
+                self._users.record_failed_login(login.user_id, login_delay)
+            raise ApplicationError(
+                ProblemCode.INVALID_LOGIN, "The username or password is wrong"
+            )
+        return login
 
 
 def unauthenticated() -> ApplicationError:

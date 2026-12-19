@@ -90,7 +90,7 @@ async def _serve(app: FastAPI, config: Config) -> AsyncIterator[None]:
     # LiteLLM would download its price list while the SDK is loaded. The API itself
     # makes no LLM requests, and only it loads the SDK into its own process.
     os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
-    from .adapters.outbound.translate_pdf.library import SdkLibrary
+    from .adapters.outbound.translate_pdf.library import SdkLibrary, delete_user_cache
 
     database = _database(config)
     broker = _broker(config)
@@ -100,7 +100,7 @@ async def _serve(app: FastAPI, config: Config) -> AsyncIterator[None]:
     files = PostgresFileStore(database)
     runs = PostgresRunStore(database)
     accounts = Accounts(
-        PostgresUserStore(database),
+        PostgresUserStore(database, delete_user_cache),
         Argon2PasswordHasher(),
         _now,
         signup_enabled=config.signup_enabled,
