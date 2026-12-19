@@ -149,7 +149,7 @@ async def download_run_result(
 ) -> Response:
     """Download the translated PDF."""
     with ExitStack() as resources:
-        resources.enter_context(services.spool.reserve())
+        resources.enter_context(services.spool.reserve(session.user_id))
         # The SDK returns the whole PDF. It waits on disk while the client reads it.
         async with services.result_slots:
             result = await asyncio.to_thread(

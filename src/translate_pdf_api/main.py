@@ -46,6 +46,7 @@ from .logs import configure_logging
 _MAX_UPLOAD_CHECKS = 2
 _MAX_RESULTS_IN_MEMORY = 2
 _MAX_FILES_ON_DISK = 32
+_MAX_FILES_ON_DISK_PER_USER = 4
 _SHUTDOWN_SECONDS = 5
 
 logger = logging.getLogger(__name__)
@@ -118,7 +119,7 @@ async def _serve(app: FastAPI, config: Config) -> AsyncIterator[None]:
         max_upload_bytes=config.max_upload_bytes,
         upload_slots=asyncio.Semaphore(_MAX_UPLOAD_CHECKS),
         result_slots=asyncio.Semaphore(_MAX_RESULTS_IN_MEMORY),
-        spool=Spool(_MAX_FILES_ON_DISK),
+        spool=Spool(_MAX_FILES_ON_DISK, _MAX_FILES_ON_DISK_PER_USER),
     )
     # The API does this, as it also runs when there is no worker.
     recovery = RunRecovery(PostgresExecutionStore(database), messenger)

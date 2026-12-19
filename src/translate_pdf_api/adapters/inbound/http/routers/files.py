@@ -72,7 +72,10 @@ async def upload_file(
     if (content_length(request.headers) or 0) > services.max_upload_bytes:
         raise _too_large(services.max_upload_bytes)
     # The PDF stays on disk, as several large ones would not fit in memory.
-    with services.spool.reserve(), NamedTemporaryFile(suffix=".pdf") as body:
+    with (
+        services.spool.reserve(session.user_id),
+        NamedTemporaryFile(suffix=".pdf") as body,
+    ):
         size = 0
         async for chunk in request.stream():
             size += len(chunk)
