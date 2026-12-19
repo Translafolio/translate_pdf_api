@@ -37,5 +37,5 @@ class Files:
         return self._store.stream_content(user_id, file_id)
 
     def delete(self, user_id: UUID, file_id: UUID) -> None:
-        """Delete a file and its runs; shared cached results stay."""
+        """Delete a file and its runs; cached results stay for later runs."""
         self._store.delete_file(user_id, file_id)

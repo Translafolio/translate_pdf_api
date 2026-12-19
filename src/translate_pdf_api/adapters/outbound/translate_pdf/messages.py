@@ -28,6 +28,7 @@ class JobJson(TypedDict):
     """The first line that a translation process reads. The PDF follows it."""
 
     database: DatabaseJson
+    cache_scope: str
     models: dict[str, ModelJson]
     source_language: str
     target_language: str

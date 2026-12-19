@@ -8,6 +8,7 @@ import signal
 import sys
 from collections.abc import AsyncGenerator, Mapping
 from tempfile import TemporaryDirectory
+from uuid import UUID
 
 from ....application.ports import ModelAccess, TranslationFailed, TranslationFinished
 from ....domain.llm import LlmStep
@@ -38,10 +39,14 @@ class ProcessTranslator:
         self._environment = dict(tool_environment)
 
     async def translate(
-        self, content: bytes, options: RunOptions, models: dict[LlmStep, ModelAccess]
+        self,
+        user_id: UUID,
+        content: bytes,
+        options: RunOptions,
+        models: dict[LlmStep, ModelAccess],
     ) -> AsyncGenerator[EventDetails | TranslationFinished]:
         """Report progress and then the result, or raise TranslationFailed."""
-        job = json.dumps(self._job(options, models)).encode("utf-8") + b"\n"
+        job = json.dumps(self._job(user_id, options, models)).encode("utf-8") + b"\n"
         with TemporaryDirectory(prefix="translate-pdf-api-") as directory:
             process = await asyncio.create_subprocess_exec(
                 sys.executable,
@@ -77,10 +82,11 @@ class ProcessTranslator:
                 await process.wait()
 
     def _job(
-        self, options: RunOptions, models: dict[LlmStep, ModelAccess]
+        self, user_id: UUID, options: RunOptions, models: dict[LlmStep, ModelAccess]
     ) -> JobJson:
         return {
             "database": self._database,
+            "cache_scope": str(user_id),
             "models": {
                 step.value: {
                     "model": model.provider_model,

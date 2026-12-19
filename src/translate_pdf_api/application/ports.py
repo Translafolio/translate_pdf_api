@@ -346,10 +346,15 @@ class Translator(Protocol):
     """The SDK, in a process of its own."""
 
     def translate(
-        self, content: bytes, options: RunOptions, models: dict[LlmStep, ModelAccess]
+        self,
+        user_id: UUID,
+        content: bytes,
+        options: RunOptions,
+        models: dict[LlmStep, ModelAccess],
     ) -> AsyncGenerator[EventDetails | TranslationFinished]:
         """Report progress and then the result, or raise TranslationFailed.
 
+        Only results of the same user's earlier runs are reused.
         Closing the iterator early stops the translation.
         """
         ...

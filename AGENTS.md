@@ -56,8 +56,9 @@ users, private files, encrypted LLM credentials, queued runs and their progress.
 - Files, runs, events, results, credentials and settings are private to one user. Every use case receives the current
   user, and every query on these tables filters by that user.
 - Answer 404 for another user's resource, exactly as for one that does not exist.
-- The cache behind files is shared by all users. Never expose or accept SDK IDs, cache keys or content hashes, and never
-  tell a user that someone else already stored the same content.
+- The SDK's cache is separate for each user. Always set its `cache_scope` to the user of the run.
+- Uploaded PDFs with the same content are stored once for all users. Never expose or accept SDK IDs, cache keys or
+  content hashes, and never tell a user that someone else already stored the same content.
 
 ## Security
 

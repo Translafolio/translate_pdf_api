@@ -29,6 +29,7 @@ def _job(series: str | None) -> JobJson:
             "user": "user",
             "password": "",
         },
+        "cache_scope": "user",
         "models": {step.value: model for step in LlmStep},
         "source_language": "eng",
         "target_language": "es-MX",

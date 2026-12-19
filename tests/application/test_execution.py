@@ -5,7 +5,7 @@ import unittest
 from collections.abc import AsyncGenerator
 from datetime import timedelta
 from unittest.mock import Mock, patch
-from uuid import uuid7
+from uuid import UUID, uuid7
 
 from translate_pdf_api.application import execution
 from translate_pdf_api.application.execution import RunExecutor
@@ -31,7 +31,11 @@ class FakeTranslator:
         self.stopped = False
 
     async def translate(
-        self, content: bytes, options: RunOptions, models: dict[LlmStep, ModelAccess]
+        self,
+        user_id: UUID,
+        content: bytes,
+        options: RunOptions,
+        models: dict[LlmStep, ModelAccess],
     ) -> AsyncGenerator[EventDetails | TranslationFinished]:
         """Finish after the given time."""
         try:

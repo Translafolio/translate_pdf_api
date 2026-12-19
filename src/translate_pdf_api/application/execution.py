@@ -136,7 +136,9 @@ class RunExecutor:
         source = await asyncio.to_thread(
             self._files.load_content, claim.user_id, claim.file_id
         )
-        updates = self._translator.translate(source, claim.options, models)
+        updates = self._translator.translate(
+            claim.user_id, source, claim.options, models
+        )
         async with aclosing(updates):
             async for update in updates:
                 if isinstance(update, TranslationFinished):

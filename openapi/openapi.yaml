@@ -284,8 +284,8 @@ paths:
       summary: Delete a file and its runs
       description: |
         Removes the file, its runs and their results from your account. The extracted text,
-        translations and translated PDF stay in the shared cache, where only someone who
-        uploads the same PDF can benefit from them. Refused while a run is queued or running
+        translations and translated PDF stay in your cache, which only your own runs use, in
+        case you upload the same PDF again. Refused while a run is queued or running
         (`run_active`).
       responses:
         "204": { description: File deleted. }
@@ -468,8 +468,8 @@ paths:
       summary: Download the translated PDF
       description: |
         Answers 409 until the run completes (`result_not_ready`), and 404 if the stored PDF
-        is gone (`result_unavailable`). Running the file again recreates it. If anyone reruns
-        the same PDF with the same settings and `no_cache`, the newer PDF is returned.
+        is gone (`result_unavailable`). Running the file again recreates it. If you rerun the
+        same PDF with the same settings and `no_cache`, the newer PDF is returned.
       responses:
         "200": { $ref: "#/components/responses/Pdf" }
         "401": { $ref: "#/components/responses/Unauthorized" }
