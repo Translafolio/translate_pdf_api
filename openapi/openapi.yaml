@@ -13,7 +13,9 @@ info:
     The text and page images of a PDF are sent to the LLM provider you configure.
 
     Any operation can also answer 500 (`internal_error`) or 503 (`unavailable`), and 404
-    for an ID in the path that is not a UUID.
+    for an ID in the path that is not a UUID. A method that a path does not have answers
+    405 (`invalid_request`). An operation that needs a token checks it before the body, so
+    without one it answers 401, whatever was sent.
 
     Source code: https://github.com/Translafolio/translate_pdf_api
   license:

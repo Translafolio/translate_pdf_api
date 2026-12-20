@@ -11,6 +11,7 @@ from fastapi import APIRouter, Header, Request, Response
 
 from .....domain.errors import ApplicationError, FieldError, ProblemCode
 from .....domain.file import file_name_problem
+from ..authenticated_route import AuthenticatedRoute
 from ..middleware import content_length
 from ..paging import DEFAULT_LIMIT, Cursor, Limit, split_page
 from ..pdf_response import PDF_MEDIA_TYPE, PDF_RESPONSE, PdfResponse
@@ -18,7 +19,7 @@ from ..problems import Responses, problems
 from ..schemas.file import FileBody, FilePageBody
 from ..services import ServicesDependency, SessionDependency
 
-router = APIRouter(tags=["Files"])
+router = APIRouter(tags=["Files"], route_class=AuthenticatedRoute)
 
 _EXISTING_FILE_RESPONSE: Responses = {
     200: {"description": "Your account already has this PDF.", "model": FileBody}
