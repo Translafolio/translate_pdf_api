@@ -99,6 +99,10 @@ paths:
       tags: [Account]
       operationId: createSession
       summary: Sign in
+      description: |
+        After 5 wrong passwords in a row, sign-in is blocked for a while
+        (`too_many_attempts`), longer after each further one. A username without an account
+        answers the same way, so this does not tell which names exist.
       security: []
       requestBody:
         required: true

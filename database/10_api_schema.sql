@@ -31,9 +31,6 @@ CREATE TABLE api.users (
     -- Not verified yet. Unique, so that later features can rely on it.
     email public.citext NOT NULL,
     password_hash VARCHAR(255) NOT NULL,
-    -- Failed logins since the last success, and when the next try is allowed.
-    failed_logins INTEGER NOT NULL DEFAULT 0,
-    locked_until TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT uq_user_username UNIQUE (username),
@@ -43,9 +40,29 @@ CREATE TABLE api.users (
         AND email::text ~ '^[^[:space:]@]+@[^[:space:]@]+[.][^[:space:]@]+$'
     ),
     CONSTRAINT chk_user_username
-        CHECK (username::text ~ '^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$'),
-    CONSTRAINT chk_user_failed_logins CHECK (failed_logins >= 0)
+        CHECK (username::text ~ '^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$')
 );
+
+-- The key of a name's failed sign-ins, lowercased as citext compares names.
+CREATE FUNCTION api.login_key(username TEXT) RETURNS BYTEA
+    LANGUAGE sql STABLE
+    RETURN sha256(convert_to(lower(username), 'UTF8'));
+
+-- Failed sign-ins since the last success, and when the next try is allowed. Names
+-- without an account are counted too, or only real ones would ever be blocked.
+CREATE TABLE api.login_failures (
+    -- SHA-256 of the lowercased username, as people sometimes type a password there.
+    username_sha256 BYTEA PRIMARY KEY,
+    failures INTEGER NOT NULL DEFAULT 0,
+    locked_until TIMESTAMPTZ,
+    failed_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT chk_login_failure_name_len CHECK (octet_length(username_sha256) = 32),
+    CONSTRAINT chk_login_failures CHECK (failures >= 0)
+);
+
+-- Finds the failures that are old enough to forget.
+CREATE INDEX idx_login_failure_age ON api.login_failures (failed_at);
 
 -- The token itself is never stored, only its SHA-256.
 CREATE TABLE api.sessions (
@@ -314,7 +331,7 @@ GRANT SELECT, INSERT, DELETE
     TO :"app_user";
 
 GRANT SELECT, INSERT, UPDATE, DELETE
-    ON api.llm_credentials, api.llm_settings
+    ON api.llm_credentials, api.llm_settings, api.login_failures
     TO :"app_user";
 
 GRANT SELECT, INSERT, UPDATE (published_at) ON api.run_events TO :"app_user";

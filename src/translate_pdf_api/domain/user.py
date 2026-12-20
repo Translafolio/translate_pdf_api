@@ -7,6 +7,8 @@ from uuid import UUID
 SESSION_LIFETIME = timedelta(days=7)
 FREE_LOGIN_ATTEMPTS = 5
 MAX_LOGIN_DELAY = timedelta(minutes=15)
+# Failed sign-ins of a name are forgotten this long after the last one.
+LOGIN_FAILURE_MEMORY = timedelta(days=1)
 
 
 @dataclass(frozen=True)
@@ -25,7 +27,6 @@ class LoginRecord:
 
     user_id: UUID
     password_hash: str
-    locked_until: datetime | None
 
 
 @dataclass(frozen=True)

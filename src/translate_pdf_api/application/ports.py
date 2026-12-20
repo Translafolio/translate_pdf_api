@@ -34,10 +34,24 @@ class UserStore(Protocol):
 
     def find_login(self, username: str) -> LoginRecord | None: ...
 
-    def record_failed_login(
-        self, user_id: UUID, delay: Callable[[int], timedelta]
-    ) -> None:
-        """Count a failure and block sign-in for the delay it earns."""
+    def login_blocked_until(self, username: str) -> datetime | None:
+        """Return until when sign-in is blocked for this name, if it is now."""
+        ...
+
+    def record_login_attempt(
+        self,
+        username: str,
+        *,
+        failed: bool,
+        delay: Callable[[int], timedelta],
+        memory: timedelta,
+    ) -> datetime | None:
+        """Settle a checked password, as one step that others can't slip into.
+
+        When sign-in is blocked by now, return until when, and count nothing. Else count
+        a failure and block for the delay it earns. Failures older than ``memory`` are
+        forgotten.
+        """
         ...
 
     def create_session(self, session: Session) -> None:

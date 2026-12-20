@@ -3,10 +3,12 @@
 import hashlib
 import math
 import secrets
+from datetime import datetime
 from uuid import UUID
 
 from ..domain.errors import ApplicationError, ProblemCode
 from ..domain.user import (
+    LOGIN_FAILURE_MEMORY,
     SESSION_LIFETIME,
     LoginRecord,
     Session,
@@ -77,25 +79,41 @@ class Accounts:
         self._users.delete_user(user_id)
 
     def _check_login(self, username: str, password: str) -> LoginRecord:
-        """Return the account, or count a failure and raise."""
+        """Return the account, or count a failure and raise.
+
+        A name without an account is treated the same, so it can't be told apart.
+        """
+        # Spares the slow check of a password while sign-in is blocked anyway.
+        self._refuse_while_blocked(self._users.login_blocked_until(username))
         login = self._users.find_login(username)
-        now = self._clock()
-        if login is not None and login.locked_until and login.locked_until > now:
-            raise ApplicationError(
-                ProblemCode.TOO_MANY_ATTEMPTS,
-                "Too many failed attempts; try again later",
-                retry_after_seconds=math.ceil((login.locked_until - now).total_seconds()),
-            )
         matches = self._passwords.verify(
             password, None if login is None else login.password_hash
         )
+        # Passwords sent at once have all passed the first check, so the outcome
+        # counts only if no block has started while this one was checked.
+        self._refuse_while_blocked(
+            self._users.record_login_attempt(
+                username,
+                failed=login is None or not matches,
+                delay=login_delay,
+                memory=LOGIN_FAILURE_MEMORY,
+            )
+        )
         if login is None or not matches:
-            if login is not None:
-                self._users.record_failed_login(login.user_id, login_delay)
             raise ApplicationError(
                 ProblemCode.INVALID_LOGIN, "The username or password is wrong"
             )
         return login
+
+    def _refuse_while_blocked(self, blocked_until: datetime | None) -> None:
+        if blocked_until is None:
+            return
+        remaining = (blocked_until - self._clock()).total_seconds()
+        raise ApplicationError(
+            ProblemCode.TOO_MANY_ATTEMPTS,
+            "Too many failed attempts; try again later",
+            retry_after_seconds=max(1, math.ceil(remaining)),
+        )
 
 
 def unauthenticated() -> ApplicationError:

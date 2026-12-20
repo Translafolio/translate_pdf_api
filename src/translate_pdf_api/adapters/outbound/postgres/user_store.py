@@ -1,11 +1,12 @@
 """Accounts and sessions in PostgreSQL."""
 
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import datetime, timedelta
 from uuid import UUID, uuid7
 
 from psycopg2.errors import UniqueViolation
 from psycopg2.extensions import connection as Connection
+from psycopg2.extensions import cursor as Cursor
 
 from ....domain.errors import ApplicationError, ProblemCode, not_found
 from ....domain.user import LoginRecord, Session, User
@@ -36,6 +37,8 @@ class PostgresUserStore:
                     (uuid7(), username, email, password_hash),
                 )
                 row = cursor.fetchone()
+                # Failures from before the account existed are not its own.
+                _clear_failures(cursor, username)
         except UniqueViolation as error:
             if error.diag.constraint_name == "uq_user_email":
                 raise ApplicationError(
@@ -64,36 +67,82 @@ class PostgresUserStore:
         """Return what is needed to check a sign-in."""
         with self._database.transaction() as cursor:
             cursor.execute(
-                """
-                SELECT id, password_hash, locked_until
-                FROM api.users WHERE username = %s
-                """,
+                "SELECT id, password_hash FROM api.users WHERE username = %s",
                 (username,),
             )
             row = cursor.fetchone()
         return None if row is None else LoginRecord(*row)
 
-    def record_failed_login(
-        self, user_id: UUID, delay: Callable[[int], timedelta]
-    ) -> None:
-        """Count a failure and block sign-in for the delay it earns."""
+    def login_blocked_until(self, username: str) -> datetime | None:
+        """Return until when sign-in is blocked for this name, if it is now."""
         with self._database.transaction() as cursor:
             cursor.execute(
                 """
-                UPDATE api.users SET failed_logins = failed_logins + 1
-                WHERE id = %s RETURNING failed_logins
+                SELECT locked_until FROM api.login_failures
+                WHERE username_sha256 = api.login_key(%s)
+                    AND locked_until > CURRENT_TIMESTAMP
                 """,
-                (user_id,),
+                (username,),
             )
             row = cursor.fetchone()
-            if row is not None:
+        return None if row is None else row[0]
+
+    def record_login_attempt(
+        self,
+        username: str,
+        *,
+        failed: bool,
+        delay: Callable[[int], timedelta],
+        memory: timedelta,
+    ) -> datetime | None:
+        """Settle a checked password while holding the name's row."""
+        if failed:
+            with self._database.transaction() as cursor:
                 cursor.execute(
                     """
-                    UPDATE api.users SET locked_until = CURRENT_TIMESTAMP + %s
-                    WHERE id = %s
+                    DELETE FROM api.login_failures
+                    WHERE failed_at < CURRENT_TIMESTAMP - %s
                     """,
-                    (delay(row[0]), user_id),
+                    (memory,),
                 )
+        with self._database.transaction() as cursor:
+            if failed:
+                # Makes sure there is a row to lock, also for the first failure.
+                cursor.execute(
+                    """
+                    INSERT INTO api.login_failures (username_sha256)
+                    VALUES (api.login_key(%s)) ON CONFLICT DO NOTHING
+                    """,
+                    (username,),
+                )
+            cursor.execute(
+                """
+                SELECT failures, locked_until, locked_until > CURRENT_TIMESTAMP
+                FROM api.login_failures WHERE username_sha256 = api.login_key(%s)
+                FOR UPDATE
+                """,
+                (username,),
+            )
+            row: tuple[int, datetime | None, bool | None] | None = cursor.fetchone()
+            if row is None:
+                return None
+            failures, locked_until, blocked = row
+            if blocked:
+                return locked_until
+            if failed:
+                cursor.execute(
+                    """
+                    UPDATE api.login_failures SET
+                        failures = failures + 1,
+                        -- No block is stored for no delay: a request that waited for
+                        -- this row began earlier, and would take it for one.
+                        locked_until = CURRENT_TIMESTAMP + NULLIF(%s, INTERVAL '0'),
+                        failed_at = CURRENT_TIMESTAMP
+                    WHERE username_sha256 = api.login_key(%s)
+                    """,
+                    (delay(failures + 1), username),
+                )
+        return None
 
     def create_session(self, session: Session) -> None:
         """Save a session and clear the account's failed sign-ins."""
@@ -109,12 +158,11 @@ class PostgresUserStore:
                 (session.token_sha256, session.user_id, session.expires_at),
             )
             cursor.execute(
-                """
-                UPDATE api.users SET failed_logins = 0, locked_until = NULL
-                WHERE id = %s AND failed_logins > 0
-                """,
-                (session.user_id,),
+                "SELECT username FROM api.users WHERE id = %s", (session.user_id,)
             )
+            row = cursor.fetchone()
+            if row is not None:
+                _clear_failures(cursor, row[0])
 
     def find_session(self, token_sha256: bytes) -> Session | None:
         """Return a session that has not expired."""
@@ -157,6 +205,10 @@ class PostgresUserStore:
                 raise ApplicationError(
                     ProblemCode.RUN_ACTIVE, "Cancel your active runs first"
                 )
+            cursor.execute("SELECT username FROM api.users WHERE id = %s", (user_id,))
+            row = cursor.fetchone()
+            if row is not None:
+                _clear_failures(cursor, row[0])
             cursor.execute(
                 "SELECT content_sha256 FROM api.files WHERE owner_id = %s", (user_id,)
             )
@@ -174,3 +226,10 @@ class PostgresUserStore:
                 """,
                 (contents,),
             )
+
+
+def _clear_failures(cursor: Cursor, username: str) -> None:
+    cursor.execute(
+        "DELETE FROM api.login_failures WHERE username_sha256 = api.login_key(%s)",
+        (username,),
+    )
