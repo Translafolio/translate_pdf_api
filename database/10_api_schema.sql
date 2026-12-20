@@ -176,7 +176,10 @@ CREATE TABLE api.files (
     content_sha256 BYTEA NOT NULL REFERENCES api.file_contents (sha256),
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
-    CONSTRAINT chk_file_name CHECK (btrim(name) <> ''),
+    CONSTRAINT chk_file_name CHECK (btrim(name, ' .') <> ''),
+    -- Characters that reorder the text can disguise an extension.
+    CONSTRAINT chk_file_name_direction
+        CHECK (name !~ '[\u202A-\u202E\u2066-\u2069]'),
     -- A user has each PDF once. The index also finds contents without any file.
     CONSTRAINT uq_file_content_owner UNIQUE (content_sha256, owner_id)
 );

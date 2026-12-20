@@ -1,9 +1,38 @@
 """Uploaded PDFs."""
 
+import unicodedata
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
+
+MAX_NAME_LENGTH = 255
+
+# Embeddings, overrides and isolates can reorder a name and so disguise its extension.
+# The plain direction marks of right-to-left text can't, and stay allowed.
+_DIRECTION_CONTROLS = frozenset(
+    "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
+)
+# Letters, numbers, punctuation and symbols. The rest is invisible on its own.
+_VISIBLE_CATEGORIES = frozenset("LNPS")
+
+
+def file_name_problem(name: str) -> str | None:
+    """Say why a file name can't be used, or return None when it can."""
+    if not 1 <= len(name) <= MAX_NAME_LENGTH:
+        return f"Use 1 to {MAX_NAME_LENGTH} characters"
+    if any(
+        character in "/\\" or unicodedata.category(character) == "Cc"
+        for character in name
+    ):
+        return "Slashes and control characters are not allowed"
+    if not _DIRECTION_CONTROLS.isdisjoint(name):
+        return "Characters that reorder the text are not allowed"
+    if not name.strip(" .") or not any(
+        unicodedata.category(character)[0] in _VISIBLE_CATEGORIES for character in name
+    ):
+        return "The name needs a visible character other than dots"
+    return None
 
 
 @dataclass(frozen=True)

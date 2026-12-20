@@ -264,7 +264,10 @@ paths:
         - name: X-File-Name
           in: header
           required: true
-          description: File name, percent-encoded as UTF-8.
+          description: |
+            File name, percent-encoded as UTF-8. It can't hold slashes, control characters
+            or bidirectional embedding, override and isolate characters, and it can't be
+            only dots or invisible characters.
           schema: { type: string, minLength: 1, maxLength: 1024 }
           example: One%20Piece%201044.pdf
       requestBody:

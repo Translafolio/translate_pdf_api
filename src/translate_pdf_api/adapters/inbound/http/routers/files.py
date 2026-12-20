@@ -1,7 +1,6 @@
 """Routes for uploaded PDFs."""
 
 import asyncio
-import unicodedata
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Annotated
@@ -11,6 +10,7 @@ from uuid import UUID
 from fastapi import APIRouter, Header, Request, Response
 
 from .....domain.errors import ApplicationError, FieldError, ProblemCode
+from .....domain.file import file_name_problem
 from ..middleware import content_length
 from ..paging import DEFAULT_LIMIT, Cursor, Limit, split_page
 from ..pdf_response import PDF_MEDIA_TYPE, PDF_RESPONSE, PdfResponse
@@ -20,7 +20,6 @@ from ..services import ServicesDependency, SessionDependency
 
 router = APIRouter(tags=["Files"])
 
-_MAX_NAME_LENGTH = 255
 _EXISTING_FILE_RESPONSE: Responses = {
     200: {"description": "Your account already has this PDF.", "model": FileBody}
 }
@@ -131,13 +130,9 @@ def _read_name(value: str) -> str:
         name = unquote_to_bytes(value).decode("utf-8").strip()
     except UnicodeError:
         raise _invalid_name("Percent-encode the name as UTF-8") from None
-    if not 1 <= len(name) <= _MAX_NAME_LENGTH:
-        raise _invalid_name(f"Use 1 to {_MAX_NAME_LENGTH} characters")
-    if any(
-        character in "/\\" or unicodedata.category(character) == "Cc"
-        for character in name
-    ):
-        raise _invalid_name("Slashes and control characters are not allowed")
+    problem = file_name_problem(name)
+    if problem is not None:
+        raise _invalid_name(problem)
     return name
 
 
