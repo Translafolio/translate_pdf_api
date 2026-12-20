@@ -35,6 +35,7 @@ from .adapters.outbound.translate_pdf.pdf_inspector import ProcessPdfInspector
 from .adapters.outbound.translate_pdf.sandbox import landlock_version
 from .adapters.outbound.translate_pdf.translator import ProcessTranslator
 from .application.accounts import Accounts
+from .application.cache_cleanup import CacheCleanup
 from .application.execution import RunExecutor
 from .application.files import Files
 from .application.glossary import Glossary
@@ -136,6 +137,8 @@ async def _serve(app: FastAPI, config: Config) -> AsyncIterator[None]:
         asyncio.create_task(messenger.run()),
         asyncio.create_task(feed.run()),
         asyncio.create_task(recovery.run()),
+        # Here as well, since only this process loads the SDK.
+        asyncio.create_task(CacheCleanup(library).run()),
     )
     try:
         with own_temporary_directory():

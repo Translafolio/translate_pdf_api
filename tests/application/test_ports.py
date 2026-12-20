@@ -51,6 +51,7 @@ _METHODS = {
         "get_result",
     ],
     "ResultStore": ["load_pdf"],
+    "ResultCleaner": ["delete_unused"],
     "EventFeed": ["follow"],
     "Catalog": ["languages", "save_series", "save_term"],
     "Messenger": ["events_saved", "cancel_requested"],

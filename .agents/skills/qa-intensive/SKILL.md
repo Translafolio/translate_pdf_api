@@ -99,7 +99,7 @@ Needs the test servers:
 
 ```bash
 docker compose -p translate-pdf-api-tests --env-file tests/test.env up -d --wait postgres rabbitmq
-uv run --env-file tests/test.env pytest --cov
+uv run pytest --cov
 docker compose -p translate-pdf-api-tests --env-file tests/test.env down --volumes
 ```
 

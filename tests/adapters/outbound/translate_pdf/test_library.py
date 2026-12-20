@@ -1,6 +1,7 @@
 """The SDK's shared data, on a real database."""
 
 from collections.abc import Callable
+from datetime import timedelta
 from unittest.mock import patch
 from uuid import uuid7
 
@@ -10,7 +11,7 @@ from translate_pdf_api.adapters.outbound.translate_pdf.library import (
     SdkLibrary,
     delete_user_cache,
 )
-from translate_pdf_api.application.ports import Catalog, ResultStore
+from translate_pdf_api.application.ports import Catalog, ResultCleaner, ResultStore
 from translate_pdf_api.domain.errors import ApplicationError, ProblemCode
 from translate_pdf_api.domain.glossary import GlossaryTerm, Language, TermKind
 
@@ -75,6 +76,28 @@ class LibraryTest(DatabaseTestCase):
 
         self.assertIsNone(self.library.load_pdf(key))
 
+    def test_delete_unused(self) -> None:
+        """Only results unused for longer than asked, of any user."""
+        old, recent = self.cache_pdf(b"%PDF-old"), self.cache_pdf(b"%PDF-recent")
+        with self.admin() as cursor:
+            # Without triggers, so that the time of last use stays as set.
+            cursor.execute("SET LOCAL session_replication_role = replica")
+            cursor.execute(
+                """
+                UPDATE public.documents d SET updated_at = now() - interval '100 days'
+                FROM public.processing_runs r JOIN public.text2pdf_cache c
+                    ON c.run_id = r.id
+                WHERE r.document_id = d.id AND c.cache_key = %s
+                """,
+                (old,),
+            )
+
+        deleted = self.library.delete_unused(timedelta(days=90))
+
+        self.assertEqual(deleted, 1)
+        self.assertIsNone(self.library.load_pdf(old))
+        self.assertEqual(self.library.load_pdf(recent), b"%PDF-recent")
+
     def test_refused_values(self) -> None:
         """A value the SDK refuses is an invalid request."""
         term = GlossaryTerm("S", "eng", "word", TermKind.OTHER, {"es-MX": "a"})
@@ -104,3 +127,4 @@ class LibraryPortTest(ModelTestCase):
         """Catalog and results."""
         self.assert_implements(SdkLibrary, Catalog)
         self.assert_implements(SdkLibrary, ResultStore)
+        self.assert_implements(SdkLibrary, ResultCleaner)

@@ -247,6 +247,17 @@ class ResultStore(Protocol):
     def load_pdf(self, cache_key: bytes) -> bytes | None: ...
 
 
+class ResultCleaner(Protocol):
+    """Removal of what the SDK's cache keeps longer than needed."""
+
+    def delete_unused(self, unused_for: timedelta) -> int:
+        """Delete the results of every user that were unused for this long.
+
+        Return how many documents were deleted.
+        """
+        ...
+
+
 class EventFeed(Protocol):
     """News about runs, as it happens."""
 

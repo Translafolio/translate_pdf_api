@@ -37,6 +37,7 @@ class RunModelsTest(ModelTestCase):
         self.assertEqual(run.HEARTBEAT_INTERVAL, timedelta(seconds=20))
         self.assertEqual(run.WORKER_LOST_AFTER, timedelta(minutes=2))
         self.assertEqual(run.RESEND_JOB_AFTER, timedelta(minutes=10))
+        self.assertEqual(run.UNUSED_RESULT_LIFETIME, timedelta(days=90))
 
     def test_enums(self) -> None:
         """Stored, sent and received under these values."""

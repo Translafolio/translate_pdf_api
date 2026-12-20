@@ -509,6 +509,9 @@ paths:
         Answers 409 until the run completes (`result_not_ready`), and 404 if the stored PDF
         is gone (`result_unavailable`). Running the file again recreates it. If you rerun the
         same PDF with the same settings and `no_cache`, the newer PDF is returned.
+
+        A translated PDF is deleted after 90 days without use. Downloading it, or running
+        the same PDF with the same settings, counts as use.
       responses:
         "200": { $ref: "#/components/responses/Pdf" }
         "401": { $ref: "#/components/responses/Unauthorized" }
