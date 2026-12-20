@@ -1,15 +1,41 @@
 """Settings of the SDK in a translation process."""
 
+import json
+import os
+import resource
+import sys
 import unittest
+from io import BytesIO, StringIO
+from unittest.mock import Mock, patch
 
+from translate_pdf.sdk import v1
+from translate_pdf.sdk.v1 import (
+    LlmOcrConfig,
+    OcrEngineUnavailableError,
+    RunEvent,
+    RunEventKind,
+    RunStep,
+)
+
+from translate_pdf_api.adapters.outbound.translate_pdf import (
+    connection_guard,
+    log_forwarder,
+    sandbox,
+    translate_process,
+)
 from translate_pdf_api.adapters.outbound.translate_pdf.messages import (
     JobJson,
     ModelJson,
+    UpdateJson,
 )
 from translate_pdf_api.adapters.outbound.translate_pdf.translate_process import (
+    Reporter,
     _config,
 )
 from translate_pdf_api.domain.llm import LlmStep
+from translate_pdf_api.domain.run import RunError
+
+from ....support.scripts import run_as_script
 
 
 def _job(series: str | None) -> JobJson:
@@ -53,3 +79,258 @@ class ConfigTest(unittest.TestCase):
                 config = _config(_job(series))
                 self.assertFalse(config.guess_series)
                 self.assertEqual(config.series, series)
+
+
+def _event(
+    kind: RunEventKind, step: RunStep | None = None, error_type: str | None = None
+) -> RunEvent:
+    return RunEvent(kind, step=step, error_type=error_type)
+
+
+class ReporterTest(unittest.TestCase):
+    """What the SDK's events become."""
+
+    def setUp(self) -> None:
+        """Write to memory."""
+        self.output = StringIO()
+        self.reporter = Reporter(self.output)
+
+    def _written(self) -> list[UpdateJson]:
+        return [json.loads(line) for line in self.output.getvalue().splitlines()]
+
+    def test_events(self) -> None:
+        """Each kind and step under the API's names."""
+        for kind, type_ in (
+            (RunEventKind.CACHE_HIT, "cache_hit"),
+            (RunEventKind.STEP_STARTED, "step_started"),
+            (RunEventKind.PAGE_COMPLETED, "page_completed"),
+            (RunEventKind.STEP_COMPLETED, "step_completed"),
+        ):
+            with self.subTest(kind=kind):
+                self.output.truncate(0)
+                self.output.seek(0)
+                step = None if kind is RunEventKind.CACHE_HIT else RunStep.RENDERING
+
+                self.reporter.on_event(_event(kind, step))
+
+                event = self._written()[0].get("event")
+                if event is None:
+                    self.fail("No event")
+                self.assertEqual(
+                    (event["type"], event["step"], event["error"]),
+                    (type_, None if step is None else "rendering", None),
+                )
+        self.assertIsNone(self.reporter.step_error)
+
+    def test_start_of_the_run(self) -> None:
+        """The server reports that itself."""
+        ignored = set(RunEventKind) - set(translate_process._EVENT_TYPES)
+        for kind in ignored:
+            self.reporter.on_event(_event(kind))
+
+        self.assertTrue(ignored)
+        self.assertEqual(self.output.getvalue(), "")
+
+    def test_failed_steps(self) -> None:
+        """The error says which step, and if an OCR engine is missing."""
+        missing = OcrEngineUnavailableError.__name__
+        cases = (
+            (RunStep.OCR, "ValueError", RunError.OCR_FAILED),
+            (RunStep.OCR, missing, RunError.OCR_ENGINE_UNAVAILABLE),
+            (RunStep.TRANSLATION, "ValueError", RunError.TRANSLATION_FAILED),
+            (RunStep.RENDERING, "ValueError", RunError.RENDERING_FAILED),
+        )
+        for step, kind, error in cases:
+            with self.subTest(step=step, kind=kind):
+                self.reporter.on_event(_event(RunEventKind.STEP_FAILED, step, kind))
+
+                self.assertEqual(
+                    (self.reporter.step_error, self.reporter.step_error_kind),
+                    (error, kind),
+                )
+
+
+class ModelConfigTest(unittest.TestCase):
+    """Settings of the models and the database."""
+
+    def test_models_and_options(self) -> None:
+        """Every setting of the job reaches the SDK."""
+        job = _job(None)
+        job["models"] = {
+            step.value: {
+                "model": f"openai/{step.value}",
+                "base_url": "https://llm.example.com",
+                "verify_tls": False,
+                "api_key": "key",
+                "context_window_tokens": 100,
+                "max_output_tokens": 10,
+            }
+            for step in LlmStep
+        }
+        job["ocr_engine"], job["pages"], job["no_cache"] = "llm_ocr", [1, 3], True
+
+        config = _config(job)
+
+        for name, model in (
+            ("ocr", config.ocr.llm_ocr),
+            ("translation", config.translation),
+            ("layout", config.text2pdf.layout),
+            ("font_selection", config.text2pdf.font_selection),
+        ):
+            with self.subTest(step=name):
+                if model is None:
+                    self.fail("No model")
+                self.assertEqual(model.model, f"openai/{name}")
+                self.assertEqual(
+                    (model.api_base, model.verify_tls, model.follow_redirects),
+                    ("https://llm.example.com", False, False),
+                )
+        self.assertEqual(config.pages, (1, 3))
+        self.assertEqual((config.cache_scope, config.no_cache), ("user", True))
+
+    def test_unused_ocr_model(self) -> None:
+        """Left at its default, and a provider's own endpoint may redirect."""
+        config = _config(_job(None))
+
+        self.assertEqual(config.ocr.llm_ocr, LlmOcrConfig())
+        layout = config.text2pdf.layout
+        if layout is None:
+            self.fail("No layout model")
+        self.assertTrue(layout.follow_redirects)
+
+    def test_database(self) -> None:
+        """With a name that tells what connects."""
+        config = translate_process._database(_job(None)["database"])
+
+        self.assertEqual(
+            (config.host, config.port, config.database, config.user),
+            ("host", 5432, "name", "user"),
+        )
+        self.assertEqual(config.application_name, "translate_pdf_api run")
+
+
+class MainTest(unittest.TestCase):
+    """The process from its job to its result."""
+
+    def setUp(self) -> None:
+        """Keep what the process does to itself away from the tests."""
+        self.output = StringIO()
+        self.job = _job(None)
+        self.stdin = Mock()
+        self.stdin.buffer = BytesIO(json.dumps(self.job).encode() + b"\n%PDF-content")
+        self.isolate = self._replace(translate_process, "isolate")
+        self.setrlimit = self._replace(resource, "setrlimit")
+        self._replace(os, "dup", Mock(return_value=99))
+        self.fdopen = self._replace(os, "fdopen", Mock(return_value=self.output))
+        self.dup2 = self._replace(os, "dup2")
+        self._replace(sys, "stdin", self.stdin)
+        self.forwarder = self._replace(translate_process, "LogForwarder")
+        self.guard = self._replace(translate_process, "ConnectionGuard").return_value
+        self.guard.refused = False
+        self.sdk = self._replace(translate_process, "TranslationSDK")
+        result = self.sdk.return_value.translate.return_value
+        result.cache_key, result.run_id, result.cache_hit = "ab", 5, False
+
+    def _replace(self, target: object, name: str, new: Mock | None = None) -> Mock:
+        mock = Mock() if new is None else new
+        replaced = patch.object(target, name, mock)
+        replaced.start()
+        self.addCleanup(replaced.stop)
+        return mock
+
+    def _written(self) -> list[UpdateJson]:
+        return [json.loads(line) for line in self.output.getvalue().splitlines()]
+
+    def test_result(self) -> None:
+        """Isolated, without core dumps, and with a fixed file name."""
+        translate_process.main()
+
+        self.assertEqual(
+            self._written(),
+            [{"result": {"cache_key": "ab", "sdk_run_id": 5, "cache_hit": False}}],
+        )
+        self.isolate.assert_called_once_with(network=True)
+        self.setrlimit.assert_called_once_with(resource.RLIMIT_CORE, (0, 0))
+        self.dup2.assert_called_once_with(2, 1)
+        self.fdopen.assert_called_once_with(99, "w", encoding="utf-8")
+        self.forwarder.return_value.install.assert_called_once_with()
+        self.guard.install.assert_called_once_with()
+        call = self.sdk.return_value.translate.call_args
+        self.assertEqual(call.args, (b"%PDF-content",))
+        self.assertEqual(call.kwargs["file_name"], "document.pdf")
+
+    def test_private_hosts_allowed(self) -> None:
+        """No guard then."""
+        self.job["allow_private_hosts"] = True
+        self.stdin.buffer = BytesIO(json.dumps(self.job).encode() + b"\n")
+
+        translate_process.main()
+
+        self.guard.install.assert_not_called()
+
+    def test_refused_url(self) -> None:
+        """A URL the SDK does not accept."""
+        self.sdk.side_effect = ValueError("secret url")
+
+        translate_process.main()
+
+        self.assertEqual(
+            self._written(),
+            [{"failure": {"error": "endpoint_not_allowed", "kind": "ValueError"}}],
+        )
+
+    def test_failures(self) -> None:
+        """Only the kind of an error is passed on."""
+        translate = self.sdk.return_value.translate
+
+        def failed_step(*_: object, **__: object) -> None:
+            reporter_event = translate.call_args.kwargs["on_event"]
+            reporter_event(
+                _event(RunEventKind.STEP_FAILED, RunStep.OCR, "ReadError")
+            )
+            raise RuntimeError("secret")
+
+        cases = (
+            (RuntimeError("secret"), False, ("internal_error", "RuntimeError")),
+            (RuntimeError("secret"), True, ("endpoint_not_allowed", "RuntimeError")),
+            (failed_step, False, ("ocr_failed", "ReadError")),
+        )
+        for failure, refused, expected in cases:
+            with self.subTest(expected=expected):
+                translate.side_effect = failure
+                self.guard.refused = refused
+                self.stdin.buffer = BytesIO(json.dumps(self.job).encode() + b"\n")
+                self.output.truncate(0)
+                self.output.seek(0)
+
+                with self.assertRaises(SystemExit) as caught:
+                    translate_process.main()
+
+                self.assertEqual(caught.exception.code, 1)
+                self.assertEqual(
+                    self._written()[-1],
+                    {"failure": {"error": expected[0], "kind": expected[1]}},
+                )
+                self.assertNotIn("secret", self.output.getvalue())
+
+    def test_worker_gone(self) -> None:
+        """Nobody waits for the result."""
+        self.sdk.return_value.translate.side_effect = BrokenPipeError
+
+        with self.assertRaises(SystemExit) as caught:
+            translate_process.main()
+
+        self.assertEqual(caught.exception.code, 1)
+        self.assertEqual(self.output.getvalue(), "")
+
+    def test_as_a_script(self) -> None:
+        """``python -m`` runs a job."""
+        with (
+            patch.object(sandbox, "isolate"),
+            patch.object(connection_guard, "ConnectionGuard"),
+            patch.object(log_forwarder, "LogForwarder"),
+            patch.object(v1, "TranslationSDK", self.sdk),
+        ):
+            run_as_script(translate_process.__name__)
+
+        self.assertIn("result", self._written()[0])

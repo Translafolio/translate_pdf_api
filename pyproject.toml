@@ -30,7 +30,10 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "httpx2>=2.18.1",
     "mypy>=2.4.0",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
     "pyyaml>=6.0.5",
     "ruff>=0.17.1",
     "types-psycopg2>=2.9.21.20261030",
@@ -48,3 +51,15 @@ extend-select = ["B", "BLE", "I", "S", "UP"]
 
 [tool.mypy]
 strict = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.coverage.run]
+branch = true
+source = ["translate_pdf_api", "scripts"]
+
+[tool.coverage.report]
+fail_under = 100
+show_missing = true
+skip_covered = true

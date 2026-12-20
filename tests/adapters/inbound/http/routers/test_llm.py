@@ -1,0 +1,122 @@
+"""Routes for credentials and settings."""
+
+from uuid import uuid7
+
+from translate_pdf_api.domain.llm import CredentialInput, LlmProvider
+
+from .....support.api import AUTHORIZATION, ApiTestCase
+from .....support.factories import credential, llm_settings
+
+_INPUT = {"name": "main", "provider": "openai", "api_key": "key"}
+_VALUE = CredentialInput("main", LlmProvider.OPENAI, None, True, "key")
+
+
+class CredentialRoutesTest(ApiTestCase):
+    """A user with one credential."""
+
+    def setUp(self) -> None:
+        """What the use case returns."""
+        super().setUp()
+        self.credential = credential()
+        self.body = {
+            "id": str(self.credential.id),
+            "name": "main",
+            "provider": "openai",
+            "base_url": None,
+            "verify_tls": True,
+            "api_key_last_four": "1234",
+            "created_at": "2026-01-02T03:04:05Z",
+            "updated_at": "2026-01-02T03:04:05Z",
+        }
+
+    def test_list(self) -> None:
+        """Without any key."""
+        self.llm.list_credentials.return_value = [self.credential]
+
+        response = self.client.get("/v1/llm-credentials", headers=AUTHORIZATION)
+
+        self.assertEqual(response.json(), [self.body])
+        self.llm.list_credentials.assert_called_once_with(self.session.user_id)
+
+    def test_create(self) -> None:
+        """The key goes in, and only its hint comes back."""
+        self.llm.create_credential.return_value = self.credential
+
+        response = self.client.post(
+            "/v1/llm-credentials", json=_INPUT, headers=AUTHORIZATION
+        )
+
+        self.assertEqual((response.status_code, response.json()), (201, self.body))
+        self.llm.create_credential.assert_called_once_with(self.session.user_id, _VALUE)
+
+    def test_replace(self) -> None:
+        """For the ID of the path."""
+        self.llm.replace_credential.return_value = self.credential
+
+        response = self.client.put(
+            f"/v1/llm-credentials/{self.credential.id}",
+            json=_INPUT,
+            headers=AUTHORIZATION,
+        )
+
+        self.assertEqual((response.status_code, response.json()), (200, self.body))
+        self.llm.replace_credential.assert_called_once_with(
+            self.session.user_id, self.credential.id, _VALUE
+        )
+
+    def test_delete(self) -> None:
+        """Nothing comes back."""
+        credential_id = uuid7()
+
+        response = self.client.delete(
+            f"/v1/llm-credentials/{credential_id}", headers=AUTHORIZATION
+        )
+
+        self.assertEqual(response.status_code, 204)
+        self.llm.delete_credential.assert_called_once_with(
+            self.session.user_id, credential_id
+        )
+
+
+class SettingsRoutesTest(ApiTestCase):
+    """The models of the steps."""
+
+    def setUp(self) -> None:
+        """One model for every step."""
+        super().setUp()
+        self.settings = llm_settings()
+        step = {
+            "credential_id": str(self.settings.default.credential_id),
+            "model": "model",
+            "context_window_tokens": None,
+            "max_output_tokens": None,
+        }
+        self.body = {
+            "default": step,
+            "ocr": None,
+            "translation": None,
+            "layout": None,
+            "font_selection": None,
+        }
+
+    def test_get(self) -> None:
+        """The saved settings."""
+        self.llm.get_settings.return_value = self.settings
+
+        response = self.client.get("/v1/llm-settings", headers=AUTHORIZATION)
+
+        self.assertEqual(response.json(), self.body)
+        self.llm.get_settings.assert_called_once_with(self.session.user_id)
+
+    def test_replace(self) -> None:
+        """The settings of the body."""
+        self.llm.replace_settings.return_value = self.settings
+
+        response = self.client.put(
+            "/v1/llm-settings", json=self.body, headers=AUTHORIZATION
+        )
+
+        self.assertEqual((response.status_code, response.json()), (200, self.body))
+        self.llm.replace_settings.assert_called_once_with(
+            self.session.user_id, self.settings
+        )

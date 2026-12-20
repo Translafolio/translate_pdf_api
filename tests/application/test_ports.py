@@ -1,0 +1,176 @@
+"""The ports, which every adapter has to follow."""
+
+from uuid import UUID
+
+from translate_pdf_api.application import ports
+from translate_pdf_api.domain.llm import LlmSettings
+from translate_pdf_api.domain.run import RunError, RunEventType, RunOptions
+
+from ..support.models import ModelTestCase, signatures_of
+
+_METHODS = {
+    "UserStore": [
+        "create_user",
+        "get_user",
+        "find_login",
+        "login_blocked_until",
+        "record_login_attempt",
+        "create_session",
+        "find_session",
+        "delete_session",
+        "delete_user",
+    ],
+    "PasswordHasher": ["hash", "verify"],
+    "LlmStore": [
+        "list_credentials",
+        "get_credential",
+        "create_credential",
+        "replace_credential",
+        "delete_credential",
+        "load_credentials",
+        "get_settings",
+        "replace_settings",
+    ],
+    "KeyCipher": ["encrypt", "decrypt"],
+    "EndpointPolicy": ["allows"],
+    "FileStore": [
+        "add_file",
+        "get_file",
+        "list_files",
+        "load_content",
+        "stream_content",
+        "delete_file",
+    ],
+    "PdfInspector": ["count_pages"],
+    "RunStore": [
+        "create_run",
+        "get_run",
+        "list_runs",
+        "request_cancel",
+        "list_events",
+        "get_result",
+    ],
+    "ResultStore": ["load_pdf"],
+    "EventFeed": ["follow"],
+    "Catalog": ["languages", "save_series", "save_term"],
+    "Messenger": ["events_saved", "cancel_requested"],
+    "Outbox": ["pending", "mark_published"],
+    "JobQueue": ["consume"],
+    "ExecutionStore": [
+        "claim",
+        "heartbeat",
+        "release",
+        "add_event",
+        "complete",
+        "fail",
+        "cancel",
+    ],
+    "RecoveryStore": ["recover"],
+    "Translator": ["translate"],
+    "Clock": ["__call__"],
+}
+
+# What a use case hands to an adapter, or gets back, beyond the domain.
+_PARAMETERS = {
+    ("FileStore", "add_file"): ["user_id", "name", "content", "page_count", "quota"],
+    ("LlmStore", "replace_credential"): ["user_id", "previous", "value", "key"],
+    ("UserStore", "record_login_attempt"): ["username", "failed", "delay", "memory"],
+    ("RunStore", "create_run"): [
+        "user_id",
+        "file_id",
+        "options",
+        "llm",
+        "max_active",
+    ],
+    ("ExecutionStore", "complete"): ["claim", "cache_key", "sdk_run_id", "cache_hit"],
+    ("Translator", "translate"): ["user_id", "content", "options", "models"],
+}
+
+
+class PortsTest(ModelTestCase):
+    """A change here changes a contract between layers."""
+
+    def test_ports_and_their_methods(self) -> None:
+        """No port or method appears or goes away unnoticed."""
+        found = {
+            name: list(signatures_of(value))
+            for name, value in vars(ports).items()
+            if isinstance(value, type)
+            and value.__module__ == ports.__name__
+            and value.__dict__.get("_is_protocol", False)
+        }
+
+        self.assertEqual(found, _METHODS)
+
+    def test_parameters(self) -> None:
+        """The order and names of the longer calls."""
+        for (port, method), names in _PARAMETERS.items():
+            with self.subTest(port=port, method=method):
+                signature = signatures_of(getattr(ports, port))[method]
+                found = [
+                    part.split(":")[0].strip()
+                    for part in signature[1 : signature.index(") ->")].split(", ")
+                    if ":" in part
+                ]
+                self.assertEqual(found, names)
+
+    def test_user_scoped_methods(self) -> None:
+        """Private data is only reachable together with its user."""
+        for port in (ports.LlmStore, ports.FileStore, ports.RunStore):
+            for name, signature in signatures_of(port).items():
+                with self.subTest(port=port.__name__, method=name):
+                    self.assertTrue(signature.startswith("(self, user_id: "))
+
+    def test_models(self) -> None:
+        """The values that cross the ports."""
+        self.assert_dataclass(
+            ports.FinishedResult,
+            {"file_name": str, "target_language": str, "cache_key": bytes | None},
+        )
+        self.assert_dataclass(
+            ports.UnsentEvent,
+            {"run_id": UUID, "sequence": int, "type": RunEventType},
+        )
+        self.assert_dataclass(
+            ports.Claim,
+            {
+                "run_id": UUID,
+                "attempt": int,
+                "user_id": UUID,
+                "file_id": UUID,
+                "options": RunOptions,
+                "llm": LlmSettings,
+            },
+        )
+        self.assert_dataclass(ports.Recovered, {"runs": int, "jobs": int})
+        self.assert_dataclass(
+            ports.ModelAccess,
+            {
+                "provider_model": str,
+                "base_url": str | None,
+                "verify_tls": bool,
+                "api_key": str | None,
+                "context_window_tokens": int | None,
+                "max_output_tokens": int | None,
+            },
+        )
+        self.assert_dataclass(
+            ports.TranslationFinished,
+            {"cache_key": bytes, "sdk_run_id": int | None, "cache_hit": bool},
+        )
+
+    def test_model_access_hides_its_key(self) -> None:
+        """Logs and tracebacks only name the model."""
+        access = ports.ModelAccess("openai/model", None, True, "secret", None, None)
+
+        self.assertEqual(repr(access), "ModelAccess('openai/model')")
+
+    def test_errors(self) -> None:
+        """The exceptions of the ports."""
+        failure = ports.TranslationFailed(RunError.TIMED_OUT)
+
+        self.assertEqual((failure.error, str(failure)), (RunError.TIMED_OUT, "timed_out"))
+        for error in (ports.KeyUnreadable, ports.RunLost, ports.TranslationFailed):
+            with self.subTest(error=error.__name__):
+                self.assertTrue(issubclass(error, Exception))
+

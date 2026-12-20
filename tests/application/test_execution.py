@@ -3,6 +3,7 @@
 import asyncio
 import unittest
 from collections.abc import AsyncGenerator
+from dataclasses import replace
 from datetime import timedelta
 from unittest.mock import Mock, patch
 from uuid import UUID, uuid7
@@ -11,15 +12,39 @@ from translate_pdf_api.application import execution
 from translate_pdf_api.application.execution import RunExecutor
 from translate_pdf_api.application.ports import (
     Claim,
+    EndpointPolicy,
     ExecutionStore,
+    FileStore,
+    KeyCipher,
+    KeyUnreadable,
+    LlmStore,
+    Messenger,
     ModelAccess,
     RunLost,
+    TranslationFailed,
     TranslationFinished,
 )
 from translate_pdf_api.domain.errors import ApplicationError, ProblemCode
-from translate_pdf_api.domain.llm import LlmSettings, LlmStep, LlmStepSettings
-from translate_pdf_api.domain.run import EventDetails, RunOptions
+from translate_pdf_api.domain.llm import (
+    EncryptedKey,
+    LlmProvider,
+    LlmSettings,
+    LlmStep,
+    LlmStepSettings,
+    StoredCredential,
+)
+from translate_pdf_api.domain.run import (
+    EventDetails,
+    RunError,
+    RunEventType,
+    RunOptions,
+    RunStepName,
+)
 
+from ..support import factories
+
+_KEY = EncryptedKey(b"ciphertext", b"nonce", "1234")
+_FINISHED = TranslationFinished(b"key", 7, True)
 _UNAVAILABLE = ApplicationError(ProblemCode.UNAVAILABLE, "Try again later")
 
 
@@ -44,6 +69,36 @@ class FakeTranslator:
             self.stopped = True
             raise
         yield TranslationFinished(b"key", None, False)
+
+
+class ScriptedTranslator:
+    """Report the given updates, and remember the models."""
+
+    def __init__(
+        self,
+        *updates: EventDetails | TranslationFinished,
+        failure: Exception | None = None,
+        seconds: float = 0,
+    ) -> None:
+        self._updates = updates
+        self._failure = failure
+        self._seconds = seconds
+        self.models: dict[LlmStep, ModelAccess] = {}
+
+    async def translate(
+        self,
+        user_id: UUID,
+        content: bytes,
+        options: RunOptions,
+        models: dict[LlmStep, ModelAccess],
+    ) -> AsyncGenerator[EventDetails | TranslationFinished]:
+        """Wait, then report or fail."""
+        self.models = models
+        await asyncio.sleep(self._seconds)
+        for update in self._updates:
+            yield update
+        if self._failure is not None:
+            raise self._failure
 
 
 def _claim() -> Claim:
@@ -122,3 +177,208 @@ class RunExecutorTest(unittest.IsolatedAsyncioTestCase):
                 self.runs.release.side_effect = error
                 await self._executor(FakeTranslator(0)).release(self.claim)
                 self.runs.release.assert_called_with(self.claim)
+
+
+class RunExecutorOutcomeTest(unittest.IsolatedAsyncioTestCase):
+    """How a run can end."""
+
+    def setUp(self) -> None:
+        """A claim with one model, and everything outside replaced."""
+        self.runs = Mock(spec=ExecutionStore)
+        self.runs.add_event.return_value = False
+        self.files = Mock(spec=FileStore)
+        self.llm = Mock(spec=LlmStore)
+        self.cipher = Mock(spec=KeyCipher)
+        self.endpoints = Mock(spec=EndpointPolicy)
+        self.messenger = Mock(spec=Messenger)
+        self.translator = ScriptedTranslator(_FINISHED)
+        self.claim = _claim()
+        self.endpoints.allows.return_value = True
+        self.cipher.decrypt.return_value = "plain"
+        self._credential(base_url="https://llm.example.com")
+
+    def _credential(
+        self,
+        *,
+        provider: LlmProvider = LlmProvider.OPENAI,
+        base_url: str | None = None,
+        key: EncryptedKey | None = _KEY,
+    ) -> None:
+        credential_id = self.claim.llm.default.credential_id
+        stored = StoredCredential(
+            replace(
+                factories.credential(provider=provider, base_url=base_url),
+                id=credential_id,
+            ),
+            key,
+        )
+        self.llm.load_credentials.return_value = {credential_id: stored}
+
+    def _executor(self) -> RunExecutor:
+        return RunExecutor(
+            self.runs,
+            self.files,
+            self.llm,
+            self.cipher,
+            self.endpoints,
+            self.translator,
+            self.messenger,
+        )
+
+    def _assert_failed(self, error: RunError) -> None:
+        self.runs.fail.assert_called_once_with(self.claim, error)
+        self.runs.complete.assert_not_called()
+
+    async def test_claim(self) -> None:
+        """The claim of the store, whose new event is sent."""
+        run_id = uuid7()
+
+        result = await self._executor().claim(run_id)
+
+        self.assertIs(result, self.runs.claim.return_value)
+        self.runs.claim.assert_called_once_with(run_id)
+        self.messenger.events_saved.assert_called_once_with()
+
+    async def test_saves_events_and_completes(self) -> None:
+        """Each update is saved before it is sent."""
+        progress = EventDetails(RunEventType.STEP_STARTED, RunStepName.OCR)
+        self.translator = ScriptedTranslator(progress, _FINISHED)
+
+        await self._executor().execute(self.claim)
+
+        self.runs.add_event.assert_called_once_with(self.claim, progress)
+        self.runs.complete.assert_called_once_with(
+            self.claim, b"key", 7, cache_hit=True
+        )
+        self.assertEqual(self.messenger.events_saved.call_count, 2)
+        self.files.load_content.assert_called_once_with(
+            self.claim.user_id, self.claim.file_id
+        )
+
+    async def test_models_of_every_step(self) -> None:
+        """Keys are decrypted for this user and credential."""
+        await self._executor().execute(self.claim)
+
+        credential_id = self.claim.llm.default.credential_id
+        access = ModelAccess(
+            "openai/model", "https://llm.example.com", True, "plain", None, None
+        )
+        self.assertEqual(self.translator.models, {step: access for step in LlmStep})
+        self.cipher.decrypt.assert_called_once_with(
+            _KEY, self.claim.user_id, credential_id
+        )
+        self.endpoints.allows.assert_called_once_with("https://llm.example.com")
+
+    async def test_ollama_without_a_key(self) -> None:
+        """Its chat endpoint has a prefix of its own."""
+        self._credential(provider=LlmProvider.OLLAMA, key=None)
+
+        await self._executor().execute(self.claim)
+
+        model = self.translator.models[LlmStep.OCR]
+        self.assertEqual(
+            (model.provider_model, model.api_key), ("ollama_chat/model", None)
+        )
+        self.cipher.decrypt.assert_not_called()
+
+    async def test_cancel_noticed_with_an_event(self) -> None:
+        """The translation stops and the run is canceled."""
+        self.runs.add_event.return_value = True
+        self.translator = ScriptedTranslator(
+            EventDetails(RunEventType.CACHE_HIT), _FINISHED
+        )
+
+        await self._executor().execute(self.claim)
+
+        self.runs.cancel.assert_called_once_with(self.claim)
+        self.runs.complete.assert_not_called()
+
+    async def test_translation_without_a_result(self) -> None:
+        """A translator that just stops is an error."""
+        self.translator = ScriptedTranslator()
+
+        await self._executor().execute(self.claim)
+
+        self._assert_failed(RunError.INTERNAL_ERROR)
+
+    async def test_translation_failed(self) -> None:
+        """The safe error of the translator."""
+        self.translator = ScriptedTranslator(
+            failure=TranslationFailed(RunError.OCR_FAILED)
+        )
+
+        await self._executor().execute(self.claim)
+
+        self._assert_failed(RunError.OCR_FAILED)
+
+    async def test_crash(self) -> None:
+        """Anything unexpected fails the run."""
+        self.files.load_content.side_effect = RuntimeError("boom")
+
+        with self.assertLogs(execution.logger, "ERROR"):
+            await self._executor().execute(self.claim)
+
+        self._assert_failed(RunError.INTERNAL_ERROR)
+
+    async def test_time_limit(self) -> None:
+        """A run that takes too long times out."""
+        self.translator = ScriptedTranslator(seconds=30)
+
+        with patch.object(execution, "RUN_TIME_LIMIT", timedelta(milliseconds=20)):
+            await self._executor().execute(self.claim)
+
+        self._assert_failed(RunError.TIMED_OUT)
+
+    async def test_database_unavailable(self) -> None:
+        """The caller has to try again later."""
+        self.files.load_content.side_effect = _UNAVAILABLE
+
+        with self.assertRaises(ApplicationError):
+            await self._executor().execute(self.claim)
+
+        self.runs.fail.assert_not_called()
+
+    async def test_run_taken_over(self) -> None:
+        """A lost run is neither failed nor canceled."""
+        self.runs.complete.side_effect = RunLost
+
+        await self._executor().execute(self.claim)
+
+        self.runs.fail.assert_not_called()
+
+    async def test_lost_while_failing_or_canceling(self) -> None:
+        """Both are only logged."""
+        self.runs.fail.side_effect = RunLost
+        self.runs.cancel.side_effect = RunLost
+        self.translator = ScriptedTranslator()
+
+        with self.assertLogs(execution.logger, "WARNING"):
+            await self._executor().execute(self.claim)
+            await self._executor().cancel(self.claim)
+
+    async def test_unavailable_credential(self) -> None:
+        """A deleted credential ends the run."""
+        self.llm.load_credentials.return_value = {}
+
+        await self._executor().execute(self.claim)
+
+        self._assert_failed(RunError.CREDENTIAL_UNAVAILABLE)
+        self.cipher.decrypt.assert_not_called()
+
+    async def test_endpoint_no_longer_allowed(self) -> None:
+        """Checked again before the key is decrypted."""
+        self.endpoints.allows.return_value = False
+
+        await self._executor().execute(self.claim)
+
+        self._assert_failed(RunError.ENDPOINT_NOT_ALLOWED)
+        self.cipher.decrypt.assert_not_called()
+
+    async def test_unreadable_key(self) -> None:
+        """Another encryption key can't open it."""
+        self.cipher.decrypt.side_effect = KeyUnreadable
+
+        with self.assertLogs(execution.logger, "ERROR"):
+            await self._executor().execute(self.claim)
+
+        self._assert_failed(RunError.CREDENTIAL_UNAVAILABLE)
