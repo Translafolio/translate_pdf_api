@@ -147,7 +147,7 @@ CREATE TABLE api.llm_settings (
     user_id UUID NOT NULL REFERENCES api.users (id) ON DELETE CASCADE,
     step api.llm_step NOT NULL,
     credential_id UUID NOT NULL,
-    model VARCHAR(100) NOT NULL,
+    model VARCHAR(80) NOT NULL,
     context_window_tokens INTEGER,
     max_output_tokens INTEGER,
 
