@@ -1,7 +1,7 @@
 """What the use cases need from the outside."""
 
 import asyncio
-from collections.abc import AsyncGenerator, Callable, Collection, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Collection, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -19,7 +19,14 @@ from ..domain.llm import (
     LlmStep,
     StoredCredential,
 )
-from ..domain.run import EventDetails, Run, RunError, RunEvent, RunOptions
+from ..domain.run import (
+    EventDetails,
+    Run,
+    RunError,
+    RunEvent,
+    RunEventType,
+    RunOptions,
+)
 from ..domain.user import LoginRecord, Session, User
 
 
@@ -270,6 +277,43 @@ class Messenger(Protocol):
 
     def cancel_requested(self, run_id: UUID) -> None:
         """Tell the workers to stop a run."""
+        ...
+
+
+@dataclass(frozen=True)
+class UnsentEvent:
+    """What a message says about an event. Clients get the rest from the API."""
+
+    run_id: UUID
+    sequence: int
+    type: RunEventType
+
+
+class Outbox(Protocol):
+    """Saved events that still have to be sent."""
+
+    def pending(self) -> list[UnsentEvent]:
+        """Return the oldest unsent events, or an empty list when all were sent."""
+        ...
+
+    def mark_published(self, events: Sequence[UnsentEvent]) -> None:
+        """Remember that events were sent."""
+        ...
+
+
+class JobQueue(Protocol):
+    """Runs that wait for a worker, and requests to stop one."""
+
+    async def consume(
+        self,
+        process: Callable[[UUID], Awaitable[bool]],
+        cancel: Callable[[UUID], None],
+    ) -> None:
+        """Hand out jobs one at a time, for as long as the process lives.
+
+        A job is confirmed once it was processed, or delivered again when that returns
+        False. Every worker is told about every run that is to be canceled.
+        """
         ...
 
 

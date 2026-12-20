@@ -5,8 +5,8 @@ from uuid import UUID
 
 from aio_pika.abc import AbstractConnection, AbstractExchange
 
+from ....application.ports import Outbox
 from ....domain.errors import ApplicationError
-from ..postgres.outbox import PostgresOutbox
 from .broker import (
     CANCEL_ROUTING_KEY,
     Broker,
@@ -22,7 +22,7 @@ _SWEEP_SECONDS = 30
 class RabbitMessenger:
     """Send events that were saved, until RabbitMQ has confirmed each of them."""
 
-    def __init__(self, broker: Broker, outbox: PostgresOutbox) -> None:
+    def __init__(self, broker: Broker, outbox: Outbox) -> None:
         self._broker = broker
         self._outbox = outbox
         self._loop: asyncio.AbstractEventLoop | None = None

@@ -29,6 +29,7 @@ from .adapters.outbound.postgres.run_store import PostgresRunStore
 from .adapters.outbound.postgres.user_store import PostgresUserStore
 from .adapters.outbound.rabbitmq.broker import Broker
 from .adapters.outbound.rabbitmq.event_feed import RabbitEventFeed
+from .adapters.outbound.rabbitmq.job_queue import RabbitJobQueue
 from .adapters.outbound.rabbitmq.messenger import RabbitMessenger
 from .adapters.outbound.translate_pdf.pdf_inspector import ProcessPdfInspector
 from .adapters.outbound.translate_pdf.sandbox import landlock_version
@@ -171,7 +172,7 @@ async def _work(config: Config) -> None:
     )
     tasks = (
         asyncio.create_task(messenger.run()),
-        asyncio.create_task(RunWorker(broker, executor).run()),
+        asyncio.create_task(RunWorker(RabbitJobQueue(broker), executor).run()),
     )
     loop = asyncio.get_running_loop()
     for number in (signal.SIGINT, signal.SIGTERM):
