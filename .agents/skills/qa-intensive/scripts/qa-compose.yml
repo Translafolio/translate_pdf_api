@@ -1,0 +1,6 @@
+# Its own image tag, so a QA build never replaces the user's image.
+services:
+  api:
+    image: translate-pdf-api:qa
+  worker:
+    image: translate-pdf-api:qa
