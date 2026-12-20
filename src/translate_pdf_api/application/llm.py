@@ -42,15 +42,20 @@ class LlmConfiguration:
         """Replace a credential, keeping its key when none is given."""
         previous = self._store.get_credential(user_id, credential_id)
         self._check(value)
-        if value.api_key is None:
-            if previous.requires_new_key(value):
-                raise _key_required("This change needs the API key again")
-            if previous.api_key_last_four is None and (
-                value.provider is not LlmProvider.OLLAMA
-            ):
-                raise _key_required("This provider needs an API key")
         key = self._encrypt(value, user_id, credential_id)
-        return self._store.replace_credential(user_id, previous, value, key)
+        while True:
+            if value.api_key is None:
+                if previous.requires_new_key(value):
+                    raise _key_required("This change needs the API key again")
+                if previous.api_key_last_four is None and (
+                    value.provider is not LlmProvider.OLLAMA
+                ):
+                    raise _key_required("This provider needs an API key")
+            replaced = self._store.replace_credential(user_id, previous, value, key)
+            if replaced is not None:
+                return replaced
+            # The endpoint changed or the credential went away meanwhile: look again.
+            previous = self._store.get_credential(user_id, credential_id)
 
     def delete_credential(self, user_id: UUID, credential_id: UUID) -> None:
         """Delete a credential that the settings don't use."""

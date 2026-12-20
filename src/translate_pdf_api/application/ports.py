@@ -100,8 +100,11 @@ class LlmStore(Protocol):
         previous: LlmCredential,
         value: CredentialInput,
         key: EncryptedKey | None,
-    ) -> LlmCredential:
-        """Replace a credential. The stored key stays when no key is given."""
+    ) -> LlmCredential | None:
+        """Replace a credential. The stored key stays when no key is given.
+
+        Return None when its endpoint is no longer that of ``previous``.
+        """
         ...
 
     def delete_credential(self, user_id: UUID, credential_id: UUID) -> None: ...
