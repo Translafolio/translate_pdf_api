@@ -260,7 +260,8 @@ paths:
       summary: Upload a PDF
       description: |
         The request body is the PDF itself. It is fully checked before it is stored.
-        Password-protected and damaged PDFs are rejected (`invalid_pdf`).
+        Password-protected and damaged PDFs are rejected (`invalid_pdf`), and so are PDFs
+        that contain JavaScript.
 
         When your account already has this exact PDF, that file is returned instead, with
         status 200. It keeps its first name.

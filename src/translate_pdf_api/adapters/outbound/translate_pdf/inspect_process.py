@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 from .messages import InspectionJson
+from .pdf_javascript import has_javascript
 from .sandbox import isolate
 
 _MIB = 1024 * 1024
@@ -35,8 +36,11 @@ def main() -> None:
     from translate_pdf.shared.pdf.utils.validation import validate_pdf
 
     found: InspectionJson
+    path = Path(sys.argv[1])
     try:
-        found = {"page_count": validate_pdf(Path(sys.argv[1])), "problem": None}
+        found = {"page_count": validate_pdf(path), "problem": None}
+        if has_javascript(path):
+            found = {"page_count": None, "problem": "PDFs with JavaScript are not accepted"}
     except PdfValidationError as error:
         # The SDK's own fixed messages, which never hold document data.
         found = {"page_count": None, "problem": str(error)}
