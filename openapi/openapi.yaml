@@ -260,6 +260,9 @@ paths:
 
         When your account already has this exact PDF, that file is returned instead, with
         status 200. It keeps its first name.
+
+        Refused when your files would take up more space than the server allows, or when
+        you have 10,000 of them (`storage_full`). Delete some first.
       parameters:
         - name: X-File-Name
           in: header
@@ -287,6 +290,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/File" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Conflict" }
         "413": { $ref: "#/components/responses/TooLarge" }
         "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "422": { $ref: "#/components/responses/InvalidRequest" }
@@ -680,6 +684,7 @@ components:
         - llm_settings_required
         - file_too_large
         - request_too_large
+        - storage_full
         - unsupported_media_type
         - invalid_pdf
         - unknown_language

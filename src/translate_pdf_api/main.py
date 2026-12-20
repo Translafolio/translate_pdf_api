@@ -42,6 +42,7 @@ from .application.llm import LlmConfiguration
 from .application.recovery import RunRecovery
 from .application.runs import Runs
 from .config import Config, ConfigurationError, load_config
+from .domain.file import StorageQuota
 from .logs import configure_logging
 
 _MAX_UPLOAD_CHECKS = 2
@@ -114,7 +115,11 @@ async def _serve(app: FastAPI, config: Config) -> AsyncIterator[None]:
     app.state.services = Services(
         accounts=accounts,
         llm=llm,
-        files=Files(files, ProcessPdfInspector(config.tool_environment)),
+        files=Files(
+            files,
+            ProcessPdfInspector(config.tool_environment),
+            StorageQuota(config.max_user_storage_bytes),
+        ),
         runs=Runs(runs, files, library, llm, glossary, messenger),
         live=LiveRuns(runs, accounts, feed),
         glossary=glossary,

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
+MAX_FILES = 10_000
 MAX_NAME_LENGTH = 255
 
 # Embeddings, overrides and isolates can reorder a name and so disguise its extension.
@@ -44,6 +45,18 @@ class StoredFile:
     size_bytes: int
     page_count: int
     created_at: datetime
+
+
+@dataclass(frozen=True)
+class StorageQuota:
+    """What the files of one user may add up to."""
+
+    max_bytes: int
+    max_files: int = MAX_FILES
+
+    def has_room(self, files: int, used_bytes: int, new_bytes: int) -> bool:
+        """Tell whether one more file fits next to the existing ones."""
+        return files < self.max_files and used_bytes + new_bytes <= self.max_bytes
 
 
 @dataclass(frozen=True)

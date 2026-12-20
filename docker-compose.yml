@@ -54,6 +54,7 @@ services:
       SERVER_PORT: 8000
       SIGNUP_ENABLED: ${SIGNUP_ENABLED:-true}
       MAX_UPLOAD_MIB: ${MAX_UPLOAD_MIB:-50}
+      MAX_USER_STORAGE_MIB: ${MAX_USER_STORAGE_MIB:-1024}
     ports:
       - "127.0.0.1:${SERVER_PORT:-8000}:8000"
     healthcheck:

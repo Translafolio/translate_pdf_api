@@ -44,7 +44,7 @@ def list_files(
     "/files",
     operation_id="uploadFile",
     status_code=201,
-    responses=_EXISTING_FILE_RESPONSE | problems(401, 413, 415, 422),
+    responses=_EXISTING_FILE_RESPONSE | problems(401, 409, 413, 415, 422),
     openapi_extra={
         "requestBody": {
             "required": True,

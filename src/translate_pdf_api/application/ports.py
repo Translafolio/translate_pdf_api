@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Protocol
 from uuid import UUID
 
-from ..domain.file import StoredFile, StreamedDownload
+from ..domain.file import StorageQuota, StoredFile, StreamedDownload
 from ..domain.glossary import GlossaryTerm, Language
 from ..domain.llm import (
     CredentialInput,
@@ -131,9 +131,17 @@ class FileStore(Protocol):
     """Uploaded PDFs."""
 
     def add_file(
-        self, user_id: UUID, name: str, content: Path, page_count: int
+        self,
+        user_id: UUID,
+        name: str,
+        content: Path,
+        page_count: int,
+        quota: StorageQuota,
     ) -> tuple[StoredFile, bool]:
-        """Return the user's file with this content and whether it is new."""
+        """Return the user's file with this content and whether it is new.
+
+        Raises when a new file would exceed the quota.
+        """
         ...
 
     def get_file(self, user_id: UUID, file_id: UUID) -> StoredFile: ...
