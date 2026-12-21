@@ -1,0 +1,35 @@
+info:
+  name: "T0012-16 Broken cross reference table (422)"
+  type: http
+  seq: 16
+
+http:
+  method: POST
+  url: "{{base_url}}/files"
+  headers:
+    - name: "X-File-Name"
+      value: "broken_xref.pdf"
+    - name: "Content-Type"
+      value: "application/pdf"
+  body:
+    type: file
+    data:
+      - filePath: "fixtures/broken_xref.pdf"
+        contentType: "application/pdf"
+        selected: true
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "422"
+    - expression: res.body.code
+      operator: eq
+      value: "invalid_pdf"
+
+settings:
+  encodeUrl: false
+  timeout: 120000
+  followRedirects: false
+  maxRedirects: 0

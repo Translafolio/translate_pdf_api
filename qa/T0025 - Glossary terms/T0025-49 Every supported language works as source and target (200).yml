@@ -1,0 +1,47 @@
+info:
+  name: "T0025-49 Every supported language works as source and target (200)"
+  type: http
+  seq: 49
+
+http:
+  method: GET
+  url: "{{base_url}}/languages"
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        const base = bru.getEnvVar("base_url");
+        const call = async (method, path, o = {}) => {
+          const headers = { ...(o.headers || {}) };
+          if (o.token) headers.authorization = "Bearer " + o.token;
+          if (o.json !== undefined) headers["content-type"] = "application/json";
+          const data = o.json !== undefined ? JSON.stringify(o.json) : o.data;
+          try {
+            const r = await bru.sendRequest({ method, url: base + path, headers, data, timeout: o.timeout || 30000 });
+            return { status: r.status, body: r.data };
+          } catch (e) {
+            return { status: e.status || 0 };
+          }
+        };
+        const count = (list, status) => list.filter((r) => r.status === status).length;
+        const token = bru.getVar("token");
+        const failed = [];
+        for (const { code } of res.getBody()) {
+          const json = { series: "QA-languages", source_language: code, source_term: "QA-" + code, translations: { [code]: "a" } };
+          const r = await call("POST", "/glossary-terms", { token, json });
+          if (r.status !== 204) failed.push(code + ":" + r.status);
+        }
+        bru.setVar("failed", failed.join(","));
+    - type: tests
+      code: "test(\"all 204\", () => expect(bru.getVar(\"failed\")).to.equal(\"\"));"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

@@ -1,0 +1,61 @@
+info:
+  name: "T0002-23 Lockout after 5 failures, then recovery (200)"
+  type: http
+  seq: 23
+
+http:
+  method: GET
+  url: "{{base_url}}/health"
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        const base = bru.getEnvVar("base_url");
+        const call = async (method, path, o = {}) => {
+          const headers = { ...(o.headers || {}) };
+          if (o.token) headers.authorization = "Bearer " + o.token;
+          if (o.json !== undefined) headers["content-type"] = "application/json";
+          const data = o.json !== undefined ? JSON.stringify(o.json) : o.data;
+          try {
+            const r = await bru.sendRequest({ method, url: base + path, headers, data, timeout: o.timeout || 30000 });
+            return { status: r.status, body: r.data };
+          } catch (e) {
+            return { status: e.status || 0 };
+          }
+        };
+        const count = (list, status) => list.filter((r) => r.status === status).length;
+        const password = bru.getEnvVar("password");
+        const fresh = async (tag) => {
+          const u = "qa-lock-" + tag + "-" + Date.now();
+          await call("POST", "/users", { json: { username: u, email: u + "@example.com", password } });
+          return u;
+        };
+        const attempt = (username, pass) => call("POST", "/sessions", { json: { username, password: pass } });
+        const u = await fresh("seq");
+        const seen = [];
+        for (let i = 0; i < 5; i++) seen.push((await attempt(u, "wrong-" + i)).status);
+        const sixth = await attempt(u, "wrong-6");
+        const rightWhileLocked = await attempt(u, password);
+        await bru.sleep(1500);
+        const afterWait = await attempt(u, password);
+        const wrongAfterReset = await attempt(u, "wrong");
+        const rightAfterReset = await attempt(u, password);
+        bru.setVar("lock", JSON.stringify([seen.join(","), sixth.status, rightWhileLocked.status, afterWait.status, wrongAfterReset.status, rightAfterReset.status]));
+    - type: tests
+      code: |-
+        test("5 x 401, then 429 even for the right password, then the counter resets", () => {
+          expect(JSON.parse(bru.getVar("lock"))).to.eql(["401,401,401,401,401", 429, 429, 201, 401, 201]);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0
+
+docs: "The delay after the 5th failure is 1 s and doubles with each further failure, up to 15 min."

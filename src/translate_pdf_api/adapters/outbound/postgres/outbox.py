@@ -1,23 +1,14 @@
 """Saved events that still have to be sent."""
 
-from dataclasses import dataclass
-from uuid import UUID
+from collections.abc import Sequence
 
 from psycopg2.extras import execute_values
 
+from ....application.ports import UnsentEvent
 from ....domain.run import RunEventType
 from .database import Database
 
 _BATCH_SIZE = 200
-
-
-@dataclass(frozen=True)
-class UnsentEvent:
-    """What a message says about an event. Clients get the rest from the API."""
-
-    run_id: UUID
-    sequence: int
-    type: RunEventType
 
 
 class PostgresOutbox:
@@ -42,7 +33,7 @@ class PostgresOutbox:
                 for row in cursor.fetchall()
             ]
 
-    def mark_published(self, events: list[UnsentEvent]) -> None:
+    def mark_published(self, events: Sequence[UnsentEvent]) -> None:
         """Remember that events were sent."""
         with self._database.transaction() as cursor:
             execute_values(

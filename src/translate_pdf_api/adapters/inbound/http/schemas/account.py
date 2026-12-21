@@ -26,6 +26,8 @@ class SignUpBody(Schema):
         Field(
             min_length=12,
             max_length=128,
+            # Not only spaces.
+            pattern=r"\S",
             repr=False,
             json_schema_extra={"format": "password"},
         ),

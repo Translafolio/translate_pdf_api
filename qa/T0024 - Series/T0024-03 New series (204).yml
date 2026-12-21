@@ -1,0 +1,32 @@
+info:
+  name: "T0024-03 New series (204)"
+  type: http
+  seq: 3
+
+http:
+  method: POST
+  url: "{{base_url}}/series"
+  body:
+    type: json
+    data: |-
+      {
+        "title": "QA-series-{{stamp}}"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: before-request
+      code: "bru.setVar(\"stamp\", Date.now() + \"-\" + Math.floor(Math.random() * 1e6));"
+    - type: after-response
+      code: "bru.setVar(\"title\", \"QA-series-\" + bru.getVar(\"stamp\"));"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "204"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

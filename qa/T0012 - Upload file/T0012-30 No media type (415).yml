@@ -1,0 +1,36 @@
+info:
+  name: "T0012-30 No media type (415)"
+  type: http
+  seq: 30
+
+http:
+  method: POST
+  url: "{{base_url}}/files"
+  headers:
+    - name: "X-File-Name"
+      value: "valid_1p.pdf"
+  body:
+    type: file
+    data:
+      - filePath: "fixtures/valid_1p.pdf"
+        contentType: ""
+        selected: true
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: before-request
+      code: "req.deleteHeader(\"content-type\"); req.setHeader(\"content-type\", \"\");"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "415"
+    - expression: res.body.code
+      operator: eq
+      value: "unsupported_media_type"
+
+settings:
+  encodeUrl: false
+  timeout: 120000
+  followRedirects: false
+  maxRedirects: 0

@@ -1,0 +1,38 @@
+info:
+  name: "T0025-35 Term of 256 characters (422)"
+  type: http
+  seq: 35
+
+http:
+  method: POST
+  url: "{{base_url}}/glossary-terms"
+  body:
+    type: json
+    data: |-
+      {
+        "series": "QA-glossary",
+        "source_language": "jpn",
+        "source_term": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "translations": {
+          "eng": "Elbaf"
+        }
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: before-request
+      code: "bru.setVar(\"stamp\", Date.now() + \"-\" + Math.floor(Math.random() * 1e6));"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "422"
+    - expression: res.body.code
+      operator: eq
+      value: "invalid_request"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

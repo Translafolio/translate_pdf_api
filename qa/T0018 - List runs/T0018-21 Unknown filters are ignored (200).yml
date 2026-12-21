@@ -1,0 +1,24 @@
+info:
+  name: "T0018-21 Unknown filters are ignored (200)"
+  type: http
+  seq: 21
+
+http:
+  method: GET
+  url: "{{base_url}}/runs?status=completed"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: "test(\"all 3\", () => expect(res.getBody().items).to.have.length(3));"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

@@ -1,0 +1,29 @@
+info:
+  name: "T0029-15 Read A's events (404)"
+  type: http
+  seq: 15
+
+http:
+  method: GET
+  url: "{{base_url}}/runs/{{run_id}}/events"
+  auth:
+    type: bearer
+    token: "{{b}}"
+
+runtime:
+  scripts:
+    - type: tests
+      code: "test(\"indistinguishable from a missing one\", () => expect(JSON.stringify(res.getBody())).to.equal(bru.getVar(\"missing\")));"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "404"
+    - expression: res.body.code
+      operator: eq
+      value: "not_found"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

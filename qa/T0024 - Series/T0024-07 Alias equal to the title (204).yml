@@ -1,0 +1,33 @@
+info:
+  name: "T0024-07 Alias equal to the title (204)"
+  type: http
+  seq: 7
+
+http:
+  method: POST
+  url: "{{base_url}}/series"
+  body:
+    type: json
+    data: |-
+      {
+        "title": "{{title}}",
+        "aliases": [
+          "{{title}}"
+        ]
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: before-request
+      code: "bru.setVar(\"stamp\", Date.now() + \"-\" + Math.floor(Math.random() * 1e6));"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "204"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Annotated
 
 from fastapi import Depends, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from ....application.accounts import Accounts, unauthenticated
@@ -62,3 +63,10 @@ def get_session(
 
 
 type SessionDependency = Annotated[Session, Depends(get_session)]
+
+
+async def authenticate_request(request: Request) -> Session:
+    """Do what ``get_session`` does, for code that runs outside the dependencies."""
+    return await run_in_threadpool(
+        get_session, get_services(request), await _bearer(request)
+    )

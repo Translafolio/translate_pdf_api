@@ -1,0 +1,30 @@
+info:
+  name: "T0029-08 Sign in B (201)"
+  type: http
+  seq: 8
+
+http:
+  method: POST
+  url: "{{base_url}}/sessions"
+  body:
+    type: json
+    data: |-
+      {
+        "username": "{{user_b}}",
+        "password": "{{password}}"
+      }
+
+runtime:
+  scripts:
+    - type: after-response
+      code: "bru.setVar(\"b\", res.getBody().token);"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "201"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

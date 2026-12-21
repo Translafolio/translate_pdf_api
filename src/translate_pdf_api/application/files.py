@@ -4,16 +4,19 @@ import asyncio
 from pathlib import Path
 from uuid import UUID
 
-from ..domain.file import StoredFile, StreamedDownload
+from ..domain.file import StorageQuota, StoredFile, StreamedDownload
 from .ports import FileStore, PdfInspector
 
 
 class Files:
     """Manage the PDFs of a user."""
 
-    def __init__(self, store: FileStore, inspector: PdfInspector) -> None:
+    def __init__(
+        self, store: FileStore, inspector: PdfInspector, quota: StorageQuota
+    ) -> None:
         self._store = store
         self._inspector = inspector
+        self._quota = quota
 
     async def upload(
         self, user_id: UUID, name: str, content: Path
@@ -21,7 +24,7 @@ class Files:
         """Check a PDF completely, then return its file and whether it is new."""
         page_count = await self._inspector.count_pages(content)
         return await asyncio.to_thread(
-            self._store.add_file, user_id, name, content, page_count
+            self._store.add_file, user_id, name, content, page_count, self._quota
         )
 
     def list_files(self, user_id: UUID, limit: int, before: UUID | None) -> list[StoredFile]:

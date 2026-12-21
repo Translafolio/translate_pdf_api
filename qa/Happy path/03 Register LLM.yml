@@ -1,0 +1,49 @@
+info:
+  name: Register LLM
+  type: http
+  seq: 3
+
+http:
+  method: POST
+  url: "{{base_url}}/llm-credentials"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "My LLM",
+        "provider": "{{llm_provider}}",
+        "base_url": null,
+        "verify_tls": true,
+        "api_key": "{{llm_api_key}}"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() !== 201) {
+          bru.runner.stopExecution();
+          return;
+        }
+        bru.setVar("credential_id", res.getBody().id);
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "201"
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+
+docs: |-
+  Stores the provider's API key, encrypted. The response only shows its last four characters.
+
+  - `provider`: `openai`, `anthropic`, `deepseek`, `openrouter`, `gemini`, `mistral`, `groq`, `xai`,
+    `together_ai`, `fireworks_ai` or `ollama`.
+  - `base_url`: `null` uses the provider's own address. For an OpenAI-compatible service, use the
+    provider `openai` and its `"https://..."` address. `ollama` always needs one.
+  - `verify_tls`: `false` skips the certificate check. Only possible with a `base_url`.
+  - `api_key`: may be `null` only for `ollama`.

@@ -1,0 +1,33 @@
+info:
+  name: "T0008-17 Private address (422)"
+  type: http
+  seq: 17
+
+http:
+  method: PUT
+  url: "{{base_url}}/llm-credentials/{{cred_id}}"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "primary",
+        "provider": "openai",
+        "base_url": "https://169.254.169.254/",
+        "api_key": "sk-qa-xxxxxxxx-9876"
+      }
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "422"
+    - expression: res.body.code
+      operator: eq
+      value: "endpoint_not_allowed"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

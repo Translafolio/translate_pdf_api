@@ -1,0 +1,29 @@
+info:
+  name: "T0029-09 What a missing file looks like (404)"
+  type: http
+  seq: 9
+
+http:
+  method: GET
+  url: "{{base_url}}/files/00000000-0000-0000-0000-000000000000"
+  auth:
+    type: bearer
+    token: "{{b}}"
+
+runtime:
+  scripts:
+    - type: after-response
+      code: "bru.setVar(\"missing\", JSON.stringify(res.getBody()));"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "404"
+    - expression: res.body.code
+      operator: eq
+      value: "not_found"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

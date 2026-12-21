@@ -1,0 +1,47 @@
+info:
+  name: "T0017-54 Queued (202)"
+  type: http
+  seq: 54
+
+http:
+  method: POST
+  url: "{{base_url}}/files/{{file_id}}/runs"
+  body:
+    type: json
+    data: |-
+      {
+        "source_language": "eng",
+        "target_language": "es-MX",
+        "pages": [
+          2,
+          1
+        ]
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: "bru.setVar(\"run_a\", res.getBody().id);"
+    - type: tests
+      code: |-
+        test("echoes the options used, with the models and no key", () => {
+          const b = res.getBody();
+          expect(b.status).to.equal("queued");
+          expect(b.options.pages).to.eql([1, 2]);
+          expect(b.options.llm.default.model).to.equal("qa-model");
+          expect(b.options.document_type).to.equal("manga");
+          expect(b.options.ocr_engine).to.equal("rapidocr");
+          expect(JSON.stringify(b)).to.not.contain("sk-qa");
+          expect(b.steps.map((s) => s.name)).to.eql(["ocr", "translation", "rendering"]);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "202"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

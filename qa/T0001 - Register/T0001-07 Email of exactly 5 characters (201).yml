@@ -1,0 +1,55 @@
+info:
+  name: "T0001-07 Email of exactly 5 characters (201)"
+  type: http
+  seq: 7
+
+http:
+  method: POST
+  url: "{{base_url}}/users"
+  body:
+    type: json
+    data: |-
+      {
+        "username": "{{u}}",
+        "email": "{{mini}}",
+        "password": "{{password}}"
+      }
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        bru.setVar("u", "qa-reg-" + Date.now() + Math.floor(Math.random() * 1000));
+        const r = () => "abcdefghijklmnopqrstuvwxyz"[Math.floor(Math.random() * 26)];
+        bru.setVar("mini", r() + "@" + r() + "." + r());
+    - type: after-response
+      code: |-
+        const base = bru.getEnvVar("base_url");
+        const call = async (method, path, o = {}) => {
+          const headers = { ...(o.headers || {}) };
+          if (o.token) headers.authorization = "Bearer " + o.token;
+          if (o.json !== undefined) headers["content-type"] = "application/json";
+          const data = o.json !== undefined ? JSON.stringify(o.json) : o.data;
+          try {
+            const r = await bru.sendRequest({ method, url: base + path, headers, data, timeout: o.timeout || 30000 });
+            return { status: r.status, body: r.data };
+          } catch (e) {
+            return { status: e.status || 0 };
+          }
+        };
+        const count = (list, status) => list.filter((r) => r.status === status).length;
+        if (res.getStatus() === 201) {
+          const password = bru.getEnvVar("password");
+          const s = await call("POST", "/sessions", { json: { username: res.getBody().username, password } });
+          await call("POST", "/users/me/delete", { token: s.body.token, json: { password } });
+        }
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "201"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

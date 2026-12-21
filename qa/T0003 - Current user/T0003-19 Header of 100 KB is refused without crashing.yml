@@ -1,0 +1,28 @@
+info:
+  name: "T0003-19 Header of 100 KB is refused without crashing"
+  type: http
+  seq: 19
+
+http:
+  method: GET
+  url: "{{base_url}}/users/me"
+  headers:
+    - name: "X-QA-Raw"
+      value: "1"
+    - name: "X-Padding"
+      value: "{{huge}}"
+
+runtime:
+  scripts:
+    - type: before-request
+      code: "bru.setVar(\"huge\", \"a\".repeat(100000));"
+    - type: tests
+      code: "test(\"a 4xx\", () => expect(res.getStatus()).to.be.within(400, 499));"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0
+
+docs: "Observation: the web server may refuse it with a plain 400, or let it through to the API. The limit is not reliable."

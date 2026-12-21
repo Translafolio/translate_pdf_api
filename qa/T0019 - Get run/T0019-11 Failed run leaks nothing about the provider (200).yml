@@ -1,0 +1,32 @@
+info:
+  name: "T0019-11 Failed run leaks nothing about the provider (200)"
+  type: http
+  seq: 11
+
+http:
+  method: GET
+  url: "{{base_url}}/runs/{{failed_run}}"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const b = res.getBody();
+        test("translation_failed", () => {
+          expect(b.status).to.equal("failed");
+          expect(b.error).to.equal("translation_failed");
+          expect(b.cache_hit).to.equal(null);
+          expect(b.steps.map((s) => s.status)).to.eql(["completed", "failed", "pending"]);
+        });
+        test("no URL, key or provider message", () => expect(JSON.stringify(b)).to.not.match(/example\.com|sk-qa|Method Not Allowed|<html/i));
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

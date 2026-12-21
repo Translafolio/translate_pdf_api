@@ -1,0 +1,50 @@
+info:
+  name: "T0022-22 An 11th stream is refused, and closing frees the slots (200)"
+  type: http
+  seq: 22
+
+http:
+  method: GET
+  url: "{{base_url}}/health"
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        const base = bru.getEnvVar("base_url");
+        const call = async (method, path, o = {}) => {
+          const headers = { ...(o.headers || {}) };
+          if (o.token) headers.authorization = "Bearer " + o.token;
+          if (o.json !== undefined) headers["content-type"] = "application/json";
+          const data = o.json !== undefined ? JSON.stringify(o.json) : o.data;
+          try {
+            const r = await bru.sendRequest({ method, url: base + path, headers, data, timeout: o.timeout || 30000 });
+            return { status: r.status, body: r.data };
+          } catch (e) {
+            return { status: e.status || 0 };
+          }
+        };
+        const count = (list, status) => list.filter((r) => r.status === status).length;
+        const token = bru.getVar("token");
+        const queued = await call("POST", "/files/" + bru.getVar("file_id") + "/runs", { token, json: { source_language: "eng", target_language: "it-IT" } });
+        const path = "/runs/" + queued.body.id + "/events/stream";
+        const open = [...Array(10).keys()].map(() => call("GET", path, { token, timeout: 8000 }));
+        await bru.sleep(3000);
+        const eleventh = await call("GET", path, { token, timeout: 3000 });
+        await Promise.all(open);
+        await bru.sleep(17000);
+        const later = await call("GET", "/runs/" + bru.getVar("run_id") + "/events/stream", { token, timeout: 10000 });
+        bru.setVar("streams", JSON.stringify([eleventh.status, later.status]));
+        await call("POST", "/runs/" + queued.body.id + "/cancel", { token });
+    - type: tests
+      code: "test(\"429, then 200 once the others are closed\", () => expect(JSON.parse(bru.getVar(\"streams\"))).to.eql([429, 200]));"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 90000
+  followRedirects: false
+  maxRedirects: 0

@@ -1,0 +1,24 @@
+info:
+  name: "T0018-15 Next page keeps the filter (200)"
+  type: http
+  seq: 15
+
+http:
+  method: GET
+  url: "{{base_url}}/runs?limit=1&file_id={{file_id}}&cursor={{cursor}}"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: "test(\"first run\", () => { expect(res.getBody().items[0].id).to.equal(bru.getVar(\"first\")); expect(res.getBody().next_cursor).to.equal(null); });"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

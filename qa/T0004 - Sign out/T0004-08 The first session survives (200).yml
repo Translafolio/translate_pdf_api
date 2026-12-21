@@ -1,0 +1,21 @@
+info:
+  name: "T0004-08 The first session survives (200)"
+  type: http
+  seq: 8
+
+http:
+  method: GET
+  url: "{{base_url}}/users/me"
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

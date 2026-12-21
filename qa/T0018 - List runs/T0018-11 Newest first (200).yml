@@ -1,0 +1,27 @@
+info:
+  name: "T0018-11 Newest first (200)"
+  type: http
+  seq: 11
+
+http:
+  method: GET
+  url: "{{base_url}}/runs"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("order", () => {
+          expect(res.getBody().items.map((r) => r.id)).to.eql([bru.getVar("second"), bru.getVar("first"), bru.getVar("slow_run")]);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

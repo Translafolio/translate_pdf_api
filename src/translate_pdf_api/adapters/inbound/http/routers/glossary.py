@@ -2,11 +2,12 @@
 
 from fastapi import APIRouter
 
+from ..authenticated_route import AuthenticatedRoute
 from ..problems import problems
 from ..schemas.glossary import GlossaryTermBody, SeriesBody
 from ..services import ServicesDependency, SessionDependency
 
-router = APIRouter(tags=["Glossary"])
+router = APIRouter(tags=["Glossary"], route_class=AuthenticatedRoute)
 
 
 @router.post(

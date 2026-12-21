@@ -1,0 +1,24 @@
+info:
+  name: "T0009-20 ID that is not a UUID (404)"
+  type: http
+  seq: 20
+
+http:
+  method: DELETE
+  url: "{{base_url}}/llm-credentials/not-a-uuid"
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "404"
+    - expression: res.body.code
+      operator: eq
+      value: "not_found"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

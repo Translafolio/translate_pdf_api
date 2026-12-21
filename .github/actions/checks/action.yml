@@ -41,5 +41,7 @@ runs:
       shell: bash
       run: |
         cp .env.example .env
+        # Every compose command needs it, also the one in the trap.
+        export CREDENTIALS_KEY=unused
         trap 'docker compose down --volumes; rm .env' EXIT
-        CREDENTIALS_KEY=unused docker compose up --detach --wait postgres
+        docker compose up --detach --wait postgres

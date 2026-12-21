@@ -1,0 +1,26 @@
+info:
+  name: "T0018-14 Page of one (200)"
+  type: http
+  seq: 14
+
+http:
+  method: GET
+  url: "{{base_url}}/runs?limit=1"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: "bru.setVar(\"cursor\", res.getBody().next_cursor);"
+    - type: tests
+      code: "test(\"cursor\", () => expect(res.getBody().next_cursor).to.equal(bru.getVar(\"second\")));"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

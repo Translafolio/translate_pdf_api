@@ -59,7 +59,7 @@ class PostgresLlmStore:
         key: EncryptedKey | None,
     ) -> LlmCredential:
         """Save a new credential."""
-        return self._write(
+        created = self._write(
             """
             INSERT INTO api.llm_credentials (
                 name, provider, base_url, verify_tls,
@@ -70,6 +70,9 @@ class PostgresLlmStore:
             """,
             (*_values(value), *_key_values(key), user_id, credential_id),
         )
+        if created is None:
+            raise RuntimeError("The database did not return the new credential")
+        return created
 
     def replace_credential(
         self,
@@ -77,11 +80,12 @@ class PostgresLlmStore:
         previous: LlmCredential,
         value: CredentialInput,
         key: EncryptedKey | None,
-    ) -> LlmCredential:
+    ) -> LlmCredential | None:
         """Replace a credential. The stored key stays when no key is given.
 
-        It must still be as the caller last saw it. Otherwise a key could end up
-        with an endpoint that it was never meant for.
+        Return None, and change nothing, when the credential's endpoint is no longer
+        the one the caller saw. Otherwise a kept key could end up with an endpoint that
+        it was never meant for. Other changes made meanwhile don't matter.
         """
         return self._write(
             """
@@ -90,7 +94,12 @@ class PostgresLlmStore:
                 api_key_ciphertext = COALESCE(%s, api_key_ciphertext),
                 api_key_nonce = COALESCE(%s, api_key_nonce),
                 api_key_last_four = COALESCE(%s, api_key_last_four)
-            WHERE user_id = %s AND id = %s AND updated_at = %s
+            WHERE user_id = %s AND id = %s AND (
+                %s OR (
+                    provider = %s AND base_url IS NOT DISTINCT FROM %s
+                    AND verify_tls = %s
+                )
+            )
             RETURNING id, name, provider, base_url, verify_tls, api_key_last_four,
                       created_at, updated_at
             """,
@@ -99,7 +108,11 @@ class PostgresLlmStore:
                 *_key_values(key),
                 user_id,
                 previous.id,
-                previous.updated_at,
+                # A new key arrives together with its endpoint.
+                key is not None,
+                previous.provider.value,
+                previous.base_url,
+                previous.verify_tls,
             ),
         )
 
@@ -195,7 +208,9 @@ class PostgresLlmStore:
                 ProblemCode.UNKNOWN_CREDENTIAL, "A credential does not exist"
             ) from None
 
-    def _write(self, query: str, values: tuple[object, ...]) -> LlmCredential:
+    def _write(
+        self, query: str, values: tuple[object, ...]
+    ) -> LlmCredential | None:
         try:
             with self._database.transaction() as cursor:
                 cursor.execute(query, values)
@@ -205,9 +220,7 @@ class PostgresLlmStore:
                 ProblemCode.CREDENTIAL_NAME_TAKEN,
                 "You already have a credential with this name",
             ) from None
-        if row is None:
-            raise not_found()
-        return _credential(row)
+        return None if row is None else _credential(row)
 
 
 def _credential(row: _CredentialRow) -> LlmCredential:

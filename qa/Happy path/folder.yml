@@ -1,0 +1,16 @@
+info:
+  name: Happy path
+  type: folder
+  seq: 1
+
+request:
+  auth: inherit
+
+docs: |-
+  Register, sign in, register an LLM, upload a PDF and receive the translation.
+
+  1. Build the PDFs: `uv run python qa/fixtures/make_fixtures.py` from the repo.
+  2. Select the `Local` environment and fill in `llm_api_key`.
+  3. Run this folder, or send the requests in order.
+
+  The LLM provider receives the PDF's content and may charge for it.

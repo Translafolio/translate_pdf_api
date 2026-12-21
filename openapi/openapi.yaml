@@ -13,7 +13,9 @@ info:
     The text and page images of a PDF are sent to the LLM provider you configure.
 
     Any operation can also answer 500 (`internal_error`) or 503 (`unavailable`), and 404
-    for an ID in the path that is not a UUID.
+    for an ID in the path that is not a UUID. A method that a path does not have answers
+    405 (`invalid_request`). An operation that needs a token checks it before the body, so
+    without one it answers 401, whatever was sent.
 
     Source code: https://github.com/Translafolio/translate_pdf_api
   license:
@@ -99,6 +101,10 @@ paths:
       tags: [Account]
       operationId: createSession
       summary: Sign in
+      description: |
+        After 5 wrong passwords in a row, sign-in is blocked for a while
+        (`too_many_attempts`), longer after each further one. A username without an account
+        answers the same way, so this does not tell which names exist.
       security: []
       requestBody:
         required: true
@@ -256,15 +262,22 @@ paths:
       summary: Upload a PDF
       description: |
         The request body is the PDF itself. It is fully checked before it is stored.
-        Password-protected and damaged PDFs are rejected (`invalid_pdf`).
+        Password-protected and damaged PDFs are rejected (`invalid_pdf`), and so are PDFs
+        that contain JavaScript.
 
         When your account already has this exact PDF, that file is returned instead, with
         status 200. It keeps its first name.
+
+        Refused when your files would take up more space than the server allows, or when
+        you have 10,000 of them (`storage_full`). Delete some first.
       parameters:
         - name: X-File-Name
           in: header
           required: true
-          description: File name, percent-encoded as UTF-8.
+          description: |
+            File name, percent-encoded as UTF-8. It can't hold slashes, control characters
+            or bidirectional embedding, override and isolate characters, and it can't be
+            only dots or invisible characters.
           schema: { type: string, minLength: 1, maxLength: 1024 }
           example: One%20Piece%201044.pdf
       requestBody:
@@ -284,6 +297,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/File" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Conflict" }
         "413": { $ref: "#/components/responses/TooLarge" }
         "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "422": { $ref: "#/components/responses/InvalidRequest" }
@@ -495,6 +509,9 @@ paths:
         Answers 409 until the run completes (`result_not_ready`), and 404 if the stored PDF
         is gone (`result_unavailable`). Running the file again recreates it. If you rerun the
         same PDF with the same settings and `no_cache`, the newer PDF is returned.
+
+        A translated PDF is deleted after 90 days without use. Downloading it, or running
+        the same PDF with the same settings, counts as use.
       responses:
         "200": { $ref: "#/components/responses/Pdf" }
         "401": { $ref: "#/components/responses/Unauthorized" }
@@ -677,6 +694,7 @@ components:
         - llm_settings_required
         - file_too_large
         - request_too_large
+        - storage_full
         - unsupported_media_type
         - invalid_pdf
         - unknown_language
@@ -714,7 +732,13 @@ components:
           minLength: 5
           maxLength: 254
           pattern: "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
-        password: { type: string, format: password, minLength: 12, maxLength: 128 }
+        password:
+          type: string
+          format: password
+          description: Not only spaces.
+          minLength: 12
+          maxLength: 128
+          pattern: "\\S"
     Login:
       type: object
       additionalProperties: false

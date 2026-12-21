@@ -17,6 +17,8 @@ WORKER_LOST_AFTER = timedelta(minutes=2)
 # A job that waits longer may have been lost, so it is sent again. A second copy of
 # one that was not lost does no harm.
 RESEND_JOB_AFTER = timedelta(minutes=10)
+# Translated PDFs and what led to them are deleted after this long without use.
+UNUSED_RESULT_LIFETIME = timedelta(days=90)
 
 
 class DocumentType(StrEnum):

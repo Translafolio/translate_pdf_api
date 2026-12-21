@@ -1,0 +1,35 @@
+info:
+  name: "T0007-32 Non ASCII key (422)"
+  type: http
+  seq: 32
+
+http:
+  method: POST
+  url: "{{base_url}}/llm-credentials"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "{{name}}",
+        "provider": "openai",
+        "api_key": "sk-ééé"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: before-request
+      code: "bru.setVar(\"name\", \"qa-\" + Date.now() + \"-\" + Math.floor(Math.random() * 1e6));"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "422"
+    - expression: res.body.code
+      operator: eq
+      value: "invalid_request"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

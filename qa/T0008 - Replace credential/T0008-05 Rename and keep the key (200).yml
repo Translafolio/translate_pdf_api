@@ -1,0 +1,40 @@
+info:
+  name: "T0008-05 Rename and keep the key (200)"
+  type: http
+  seq: 5
+
+http:
+  method: PUT
+  url: "{{base_url}}/llm-credentials/{{cred_id}}"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "renamed",
+        "provider": "openai",
+        "base_url": "https://example.com/v1"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: "bru.setVar(\"updated_at\", res.getBody().updated_at);"
+    - type: tests
+      code: |-
+        test("the key never comes back", () => {
+          const text = JSON.stringify(res.getBody());
+          expect(text).to.not.contain("sk-qa-xxxxxxxx");
+          expect(text).to.not.match(/ciphertext|nonce|"api_key"/);
+        });
+        test("key kept", () => expect(res.getBody().api_key_last_four).to.equal("9876"));
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

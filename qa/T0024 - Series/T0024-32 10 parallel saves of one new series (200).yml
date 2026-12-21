@@ -1,0 +1,47 @@
+info:
+  name: "T0024-32 10 parallel saves of one new series (200)"
+  type: http
+  seq: 32
+
+http:
+  method: GET
+  url: "{{base_url}}/health"
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        const base = bru.getEnvVar("base_url");
+        const call = async (method, path, o = {}) => {
+          const headers = { ...(o.headers || {}) };
+          if (o.token) headers.authorization = "Bearer " + o.token;
+          if (o.json !== undefined) headers["content-type"] = "application/json";
+          const data = o.json !== undefined ? JSON.stringify(o.json) : o.data;
+          try {
+            const r = await bru.sendRequest({ method, url: base + path, headers, data, timeout: o.timeout || 30000 });
+            return { status: r.status, body: r.data };
+          } catch (e) {
+            return { status: e.status || 0 };
+          }
+        };
+        const count = (list, status) => list.filter((r) => r.status === status).length;
+        const token = bru.getVar("token");
+        const rounds = [];
+        for (let n = 0; n < 3; n++) {
+          const json = { title: "QA-race-" + Date.now() + "-" + n, aliases: ["QA-race-alias-" + Date.now() + "-" + n] };
+          const results = await Promise.all([...Array(10).keys()].map(() => call("POST", "/series", { token, json })));
+          rounds.push(...results.map((r) => r.status));
+        }
+        bru.setVar("race", JSON.stringify(rounds));
+    - type: tests
+      code: "test(\"all 204\", () => { const s = JSON.parse(bru.getVar(\"race\")); expect(s.filter((x) => x !== 204), String(s)).to.eql([]); });"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

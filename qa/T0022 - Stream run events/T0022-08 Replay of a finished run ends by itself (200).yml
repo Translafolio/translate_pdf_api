@@ -1,0 +1,32 @@
+info:
+  name: "T0022-08 Replay of a finished run ends by itself (200)"
+  type: http
+  seq: 8
+
+http:
+  method: GET
+  url: "{{base_url}}/runs/{{run_id}}/events/stream"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        const ids = [...String(res.getBody()).matchAll(/^id: (\d+)$/gm)].map((m) => Number(m[1]));
+        bru.setVar("last", ids[ids.length - 1]);
+    - type: tests
+      code: |-
+        const ids = [...String(res.getBody()).matchAll(/^id: (\d+)$/gm)].map((m) => Number(m[1]));
+        test("event stream", () => expect(res.getHeader("content-type")).to.contain("text/event-stream"));
+        test("every event, in order", () => expect(ids).to.eql(ids.map((_, i) => i + 1)));
+        test("ends with run_completed", () => expect(String(res.getBody()).trim().split("\n\n").pop()).to.contain("event: run_completed"));
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

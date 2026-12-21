@@ -1,0 +1,57 @@
+info:
+  name: "T0022-23 A stream ends when its session signs out (200)"
+  type: http
+  seq: 23
+
+http:
+  method: GET
+  url: "{{base_url}}/health"
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        const base = bru.getEnvVar("base_url");
+        const call = async (method, path, o = {}) => {
+          const headers = { ...(o.headers || {}) };
+          if (o.token) headers.authorization = "Bearer " + o.token;
+          if (o.json !== undefined) headers["content-type"] = "application/json";
+          const data = o.json !== undefined ? JSON.stringify(o.json) : o.data;
+          try {
+            const r = await bru.sendRequest({ method, url: base + path, headers, data, timeout: o.timeout || 30000 });
+            return { status: r.status, body: r.data };
+          } catch (e) {
+            return { status: e.status || 0 };
+          }
+        };
+        const count = (list, status) => list.filter((r) => r.status === status).length;
+        const token = bru.getVar("token");
+        const json = { username: bru.getVar("username"), password: bru.getEnvVar("password") };
+        const other = (await call("POST", "/sessions", { json })).body.token;
+        const queued = await call("POST", "/files/" + bru.getVar("file_id") + "/runs", { token, json: { source_language: "eng", target_language: "nl-NL" } });
+        const started = Date.now();
+        const stream = call("GET", "/runs/" + queued.body.id + "/events/stream", { token: other, timeout: 60000 });
+        await bru.sleep(2000);
+        await call("DELETE", "/sessions/current", { token: other });
+        const result = await stream;
+        bru.setVar("signout", JSON.stringify([result.status, (Date.now() - started) / 1000]));
+        await call("POST", "/runs/" + queued.body.id + "/cancel", { token });
+    - type: tests
+      code: |-
+        test("closed within 50 s", () => {
+          const [status, seconds] = JSON.parse(bru.getVar("signout"));
+          expect(status).to.equal(200);
+          expect(seconds).to.be.below(50);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 90000
+  followRedirects: false
+  maxRedirects: 0
+
+docs: "The session is checked every 30 s, so a signed-out stream can live that long."

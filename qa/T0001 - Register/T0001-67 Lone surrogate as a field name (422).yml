@@ -1,0 +1,31 @@
+info:
+  name: "T0001-67 Lone surrogate as a field name (422)"
+  type: http
+  seq: 67
+
+http:
+  method: POST
+  url: "{{base_url}}/users"
+  headers:
+    - name: "Content-Type"
+      value: "application/JSON"
+  body:
+    type: text
+    data: "{\"\\ud800\": 1}"
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "422"
+    - expression: res.body.code
+      operator: eq
+      value: "invalid_request"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0
+
+docs: "The error lists the field's name. If that name can't be encoded, building the answer itself fails with 500."

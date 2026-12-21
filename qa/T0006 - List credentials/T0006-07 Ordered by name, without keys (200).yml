@@ -1,0 +1,33 @@
+info:
+  name: "T0006-07 Ordered by name, without keys (200)"
+  type: http
+  seq: 7
+
+http:
+  method: GET
+  url: "{{base_url}}/llm-credentials"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("the key never comes back", () => {
+          const text = JSON.stringify(res.getBody());
+          expect(text).to.not.contain("sk-qa-xxxxxxxx");
+          expect(text).to.not.match(/ciphertext|nonce|"api_key"/);
+        });
+        test("by name, with the documented fields", () => {
+          expect(res.getBody().map((c) => c.name)).to.eql(["alpha", "bravo", "charlie"]);
+          expect(Object.keys(res.getBody()[0]).sort()).to.eql(["api_key_last_four", "base_url", "created_at", "id", "name", "provider", "updated_at", "verify_tls"]);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

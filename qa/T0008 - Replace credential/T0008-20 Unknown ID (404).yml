@@ -1,0 +1,32 @@
+info:
+  name: "T0008-20 Unknown ID (404)"
+  type: http
+  seq: 20
+
+http:
+  method: PUT
+  url: "{{base_url}}/llm-credentials/00000000-0000-0000-0000-000000000000"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "ghost",
+        "provider": "openai",
+        "api_key": "sk-qa-xxxxxxxx-9876"
+      }
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "404"
+    - expression: res.body.code
+      operator: eq
+      value: "not_found"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0
