@@ -1,6 +1,6 @@
 [project]
 name = "translate-pdf-api"
-version = "0.1.0"
+version = "0.2.0"
 description = "HTTP API that translates PDFs with the Translate PDF SDK, with per-user files, encrypted LLM credentials and run progress."
 readme = "README.md"
 license = "AGPL-3.0-only"
