@@ -1,0 +1,32 @@
+info:
+  name: "T0011-25 Largest token limits (200)"
+  type: http
+  seq: 25
+
+http:
+  method: PUT
+  url: "{{base_url}}/llm-settings"
+  body:
+    type: json
+    data: |-
+      {
+        "default": {
+          "credential_id": "{{credential_id}}",
+          "model": "qa-model",
+          "context_window_tokens": 100000000,
+          "max_output_tokens": 99999999
+        }
+      }
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

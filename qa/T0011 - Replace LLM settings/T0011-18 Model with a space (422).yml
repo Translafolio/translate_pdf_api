@@ -1,0 +1,33 @@
+info:
+  name: "T0011-18 Model with a space (422)"
+  type: http
+  seq: 18
+
+http:
+  method: PUT
+  url: "{{base_url}}/llm-settings"
+  body:
+    type: json
+    data: |-
+      {
+        "default": {
+          "credential_id": "{{credential_id}}",
+          "model": "gpt 4"
+        }
+      }
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "422"
+    - expression: res.body.code
+      operator: eq
+      value: "invalid_request"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

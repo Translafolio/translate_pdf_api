@@ -1,0 +1,28 @@
+info:
+  name: "T0013-07 Newest first (200)"
+  type: http
+  seq: 7
+
+http:
+  method: GET
+  url: "{{base_url}}/files"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("order", () => {
+          expect(res.getBody().items.map((x) => x.id)).to.eql([bru.getVar("third"), bru.getVar("second"), bru.getVar("first")]);
+          expect(res.getBody().next_cursor).to.equal(null);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

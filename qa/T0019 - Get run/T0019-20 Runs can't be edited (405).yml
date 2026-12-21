@@ -1,0 +1,27 @@
+info:
+  name: "T0019-20 Runs can't be edited (405)"
+  type: http
+  seq: 20
+
+http:
+  method: PATCH
+  url: "{{base_url}}/runs/{{done_run}}"
+  body:
+    type: json
+    data: |-
+      {
+        "status": "completed"
+      }
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "405"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

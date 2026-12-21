@@ -1,0 +1,26 @@
+info:
+  name: "T0004-05 Sign out the second session (204)"
+  type: http
+  seq: 5
+
+http:
+  method: DELETE
+  url: "{{base_url}}/sessions/current"
+  auth:
+    type: bearer
+    token: "{{token2}}"
+
+runtime:
+  scripts:
+    - type: tests
+      code: "test(\"no body\", () => expect(res.getBody()).to.not.be.ok);"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "204"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

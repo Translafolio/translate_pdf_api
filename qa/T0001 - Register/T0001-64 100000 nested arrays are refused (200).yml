@@ -1,0 +1,44 @@
+info:
+  name: "T0001-64 100000 nested arrays are refused (200)"
+  type: http
+  seq: 64
+
+http:
+  method: GET
+  url: "{{base_url}}/health"
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        const base = bru.getEnvVar("base_url");
+        const call = async (method, path, o = {}) => {
+          const headers = { ...(o.headers || {}) };
+          if (o.token) headers.authorization = "Bearer " + o.token;
+          if (o.json !== undefined) headers["content-type"] = "application/json";
+          const data = o.json !== undefined ? JSON.stringify(o.json) : o.data;
+          try {
+            const r = await bru.sendRequest({ method, url: base + path, headers, data, timeout: o.timeout || 30000 });
+            return { status: r.status, body: r.data };
+          } catch (e) {
+            return { status: e.status || 0 };
+          }
+        };
+        const count = (list, status) => list.filter((r) => r.status === status).length;
+        const r = await call("POST", "/users", {
+          data: "[".repeat(100000) + "]".repeat(100000), headers: { "content-type": "application/json" } });
+        bru.setVar("nested", r.status);
+    - type: tests
+      code: "test(\"422, not a crash\", () => expect(Number(bru.getVar(\"nested\"))).to.equal(422));"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0
+
+docs: "Sent from a script: Bruno itself overflows on a body this deep."

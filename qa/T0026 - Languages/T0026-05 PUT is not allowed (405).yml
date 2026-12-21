@@ -1,0 +1,20 @@
+info:
+  name: "T0026-05 PUT is not allowed (405)"
+  type: http
+  seq: 5
+
+http:
+  method: PUT
+  url: "{{base_url}}/languages"
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "405"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

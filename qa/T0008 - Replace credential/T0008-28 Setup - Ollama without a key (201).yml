@@ -1,0 +1,32 @@
+info:
+  name: "T0008-28 Setup - Ollama without a key (201)"
+  type: http
+  seq: 28
+
+http:
+  method: POST
+  url: "{{base_url}}/llm-credentials"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "local",
+        "provider": "ollama",
+        "base_url": "https://example.com"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: "bru.setVar(\"ollama_id\", res.getBody().id);"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "201"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

@@ -1,0 +1,24 @@
+info:
+  name: "T0022-15 Last-Event-ID empty"
+  type: http
+  seq: 15
+
+http:
+  method: GET
+  url: "{{base_url}}/runs/{{run_id}}/events/stream"
+  headers:
+    - name: "Last-Event-ID"
+      value: ""
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: in
+      value: "200, 422"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

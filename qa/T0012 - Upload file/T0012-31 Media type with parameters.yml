@@ -1,0 +1,32 @@
+info:
+  name: "T0012-31 Media type with parameters"
+  type: http
+  seq: 31
+
+http:
+  method: POST
+  url: "{{base_url}}/files"
+  headers:
+    - name: "X-File-Name"
+      value: "valid_1p.pdf"
+    - name: "Content-Type"
+      value: "application/pdf; charset=binary"
+  body:
+    type: file
+    data:
+      - filePath: "fixtures/valid_1p.pdf"
+        contentType: "application/pdf; charset=binary"
+        selected: true
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: in
+      value: "200, 201"
+
+settings:
+  encodeUrl: false
+  timeout: 120000
+  followRedirects: false
+  maxRedirects: 0

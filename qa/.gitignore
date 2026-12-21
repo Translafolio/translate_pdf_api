@@ -1,0 +1,14 @@
+# Secrets
+.env*
+
+# Dependencies
+node_modules
+
+# OS files
+.DS_Store
+Thumbs.db
+# Built by fixtures/make_fixtures.py for each run, and deleted after it
+*.pdf
+
+# Reports of qa/run.sh
+results/

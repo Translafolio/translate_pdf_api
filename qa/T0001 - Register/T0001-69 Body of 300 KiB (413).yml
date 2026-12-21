@@ -1,0 +1,32 @@
+info:
+  name: "T0001-69 Body of 300 KiB (413)"
+  type: http
+  seq: 69
+
+http:
+  method: POST
+  url: "{{base_url}}/users"
+  headers:
+    - name: "Content-Type"
+      value: "application/JSON"
+  body:
+    type: text
+    data: ""
+
+runtime:
+  scripts:
+    - type: before-request
+      code: "req.setBody(JSON.stringify({ username: \"a\".repeat(300 * 1024) }));"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "413"
+    - expression: res.body.code
+      operator: eq
+      value: "request_too_large"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

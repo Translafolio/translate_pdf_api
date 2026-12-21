@@ -1,0 +1,32 @@
+info:
+  name: "T0001-08 Username of exactly 64 characters (201)"
+  type: http
+  seq: 8
+
+http:
+  method: POST
+  url: "{{base_url}}/users"
+  headers:
+    - name: "Content-Type"
+      value: "application/JSON"
+  body:
+    type: text
+    data: "{}"
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        bru.setVar("u", "qa-reg-" + Date.now() + Math.floor(Math.random() * 1000));
+        const u = bru.getVar("u"), p = bru.getEnvVar("password");
+        req.setBody(JSON.stringify({ username: (u + "a".repeat(80)).slice(0, 64), email: u + "@example.com", password: p }));
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "201"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

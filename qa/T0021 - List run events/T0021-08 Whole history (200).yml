@@ -1,0 +1,35 @@
+info:
+  name: "T0021-08 Whole history (200)"
+  type: http
+  seq: 8
+
+http:
+  method: GET
+  url: "{{base_url}}/runs/{{run_id}}/events"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: "bru.setVar(\"total\", res.getBody().length);"
+    - type: tests
+      code: |-
+        const e = res.getBody();
+        test("sequences start at 1 and have no gaps", () => expect(e.map((x) => x.sequence)).to.eql(e.map((_, i) => i + 1)));
+        test("starts queued, ends completed", () => {
+          expect(e[0].type).to.equal("run_queued");
+          expect(e[e.length - 1].type).to.equal("run_completed");
+        });
+        test("every event has every field", () => {
+          for (const x of e) expect(Object.keys(x).sort()).to.eql(["cached_pages", "completed_pages", "created_at", "error", "page", "sequence", "step", "total_pages", "type"]);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

@@ -1,0 +1,29 @@
+info:
+  name: "T0026-01 Supported languages (200)"
+  type: http
+  seq: 1
+
+http:
+  method: GET
+  url: "{{base_url}}/languages"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const l = res.getBody();
+        test("code and name only", () => { for (const x of l) expect(Object.keys(x).sort()).to.eql(["code", "name"]); });
+        test("unique codes", () => expect(new Set(l.map((x) => x.code)).size).to.equal(l.length));
+        test("sorted by name", () => expect(l.map((x) => x.name)).to.eql(l.map((x) => x.name).sort()));
+        test("codes fit the RunOptions limits", () => { for (const x of l) expect(x.code.length).to.be.within(2, 35); });
+        test("has the common ones", () => expect(l.map((x) => x.code)).to.include.members(["eng", "jpn", "es-MX"]));
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

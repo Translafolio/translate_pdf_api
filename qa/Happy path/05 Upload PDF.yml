@@ -1,0 +1,50 @@
+info:
+  name: Upload PDF
+  type: http
+  seq: 5
+
+http:
+  method: POST
+  url: "{{base_url}}/files"
+  headers:
+    - name: Content-Type
+      value: application/pdf
+    - name: X-File-Name
+      value: valid_1p.pdf
+  body:
+    type: file
+    data:
+      - filePath: fixtures/valid_1p.pdf
+        contentType: application/pdf
+        selected: true
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() !== 201 && res.getStatus() !== 200) {
+          bru.runner.stopExecution();
+          return;
+        }
+        bru.setVar("file_id", res.getBody().id);
+  assertions:
+    - expression: res.status
+      operator: in
+      value: 200, 201
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+docs: |-
+  Sends the PDF itself as the body: `fixtures/valid_1p.pdf`, which
+  `fixtures/make_fixtures.py` builds. To use another PDF, select it in the Body tab.
+
+  Answers `201` for a new file. If your account already has the same PDF, it answers `200` with
+  that file, which keeps its first name.
+
+  `X-File-Name` is the name to store, percent-encoded: `My%20book.pdf`.

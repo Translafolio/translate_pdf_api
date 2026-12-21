@@ -1,0 +1,47 @@
+info:
+  name: "T0002-30 40 parallel correct sign ins don't break the server (200)"
+  type: http
+  seq: 30
+
+http:
+  method: GET
+  url: "{{base_url}}/health"
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        const base = bru.getEnvVar("base_url");
+        const call = async (method, path, o = {}) => {
+          const headers = { ...(o.headers || {}) };
+          if (o.token) headers.authorization = "Bearer " + o.token;
+          if (o.json !== undefined) headers["content-type"] = "application/json";
+          const data = o.json !== undefined ? JSON.stringify(o.json) : o.data;
+          try {
+            const r = await bru.sendRequest({ method, url: base + path, headers, data, timeout: o.timeout || 30000 });
+            return { status: r.status, body: r.data };
+          } catch (e) {
+            return { status: e.status || 0 };
+          }
+        };
+        const count = (list, status) => list.filter((r) => r.status === status).length;
+        const json = { username: bru.getVar("username"), password: bru.getEnvVar("password") };
+        const results = await Promise.all([...Array(40).keys()].map(() => call("POST", "/sessions", { json })));
+        bru.setVar("storm", JSON.stringify(results.map((r) => r.status)));
+    - type: tests
+      code: |-
+        test("each one is 201, or 503 when too many hashes wait", () => {
+          for (const s of JSON.parse(bru.getVar("storm"))) expect([201, 503]).to.include(s);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0
+
+docs: "The server hashes 4 passwords at a time and lets 16 wait. The rest answer 503 unavailable."

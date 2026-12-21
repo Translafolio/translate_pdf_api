@@ -17,7 +17,7 @@ import os
 from pathlib import Path
 
 ROOT = Path(
-    os.environ.get("QA_COLLECTION", "~/Documentos/bruno/translate_pdf_api")
+    os.environ.get("QA_COLLECTION", Path(__file__).resolve().parents[4] / "qa")
 ).expanduser()
 
 FOLDER_TESTS = r"""const status = res.getStatus();

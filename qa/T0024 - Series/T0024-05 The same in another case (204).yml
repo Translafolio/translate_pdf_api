@@ -1,0 +1,30 @@
+info:
+  name: "T0024-05 The same in another case (204)"
+  type: http
+  seq: 5
+
+http:
+  method: POST
+  url: "{{base_url}}/series"
+  body:
+    type: json
+    data: |-
+      {
+        "title": "{{upper}}"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: before-request
+      code: "bru.setVar(\"upper\", bru.getVar(\"title\").toUpperCase());"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "204"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

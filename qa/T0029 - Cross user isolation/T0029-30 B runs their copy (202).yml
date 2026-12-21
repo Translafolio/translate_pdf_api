@@ -1,0 +1,59 @@
+info:
+  name: "T0029-30 B runs their copy (202)"
+  type: http
+  seq: 30
+
+http:
+  method: POST
+  url: "{{base_url}}/files/{{b_file}}/runs"
+  body:
+    type: json
+    data: |-
+      {
+        "source_language": "eng",
+        "target_language": "es-MX",
+        "llm": {
+          "default": {
+            "credential_id": "{{b_cred}}",
+            "model": "qa-model"
+          }
+        }
+      }
+  auth:
+    type: bearer
+    token: "{{b}}"
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        const base = bru.getEnvVar("base_url");
+        const call = async (method, path, o = {}) => {
+          const headers = { ...(o.headers || {}) };
+          if (o.token) headers.authorization = "Bearer " + o.token;
+          if (o.json !== undefined) headers["content-type"] = "application/json";
+          const data = o.json !== undefined ? JSON.stringify(o.json) : o.data;
+          try {
+            const r = await bru.sendRequest({ method, url: base + path, headers, data, timeout: o.timeout || 30000 });
+            return { status: r.status, body: r.data };
+          } catch (e) {
+            return { status: e.status || 0 };
+          }
+        };
+        const count = (list, status) => list.filter((r) => r.status === status).length;
+        bru.setVar("b_run", res.getBody().id);
+        for (let i = 0; i < 90; i++) {
+          const r = await call("GET", "/runs/" + res.getBody().id, { token: bru.getVar("b") });
+          if (r.body && ["completed", "failed"].includes(r.body.status)) break;
+          await bru.sleep(1000);
+        }
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "202"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

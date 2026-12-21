@@ -1,0 +1,32 @@
+info:
+  name: "T0028-14 Broken JSON with a bad token (401)"
+  type: http
+  seq: 14
+
+http:
+  method: PUT
+  url: "{{base_url}}/llm-settings"
+  headers:
+    - name: "Content-Type"
+      value: "application/JSON"
+  body:
+    type: text
+    data: "{"
+  auth:
+    type: bearer
+    token: "nope"
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "401"
+    - expression: res.body.code
+      operator: eq
+      value: "unauthenticated"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

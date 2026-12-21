@@ -1,0 +1,43 @@
+info:
+  name: "T0009-21 5 parallel deletions (200)"
+  type: http
+  seq: 21
+
+http:
+  method: GET
+  url: "{{base_url}}/health"
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        const base = bru.getEnvVar("base_url");
+        const call = async (method, path, o = {}) => {
+          const headers = { ...(o.headers || {}) };
+          if (o.token) headers.authorization = "Bearer " + o.token;
+          if (o.json !== undefined) headers["content-type"] = "application/json";
+          const data = o.json !== undefined ? JSON.stringify(o.json) : o.data;
+          try {
+            const r = await bru.sendRequest({ method, url: base + path, headers, data, timeout: o.timeout || 30000 });
+            return { status: r.status, body: r.data };
+          } catch (e) {
+            return { status: e.status || 0 };
+          }
+        };
+        const count = (list, status) => list.filter((r) => r.status === status).length;
+        const token = bru.getVar("token");
+        const made = await call("POST", "/llm-credentials", { token, json: { name: "doomed", provider: "openai", api_key: "sk-qa" } });
+        const results = await Promise.all([...Array(5).keys()].map(() => call("DELETE", "/llm-credentials/" + made.body.id, { token })));
+        bru.setVar("race", JSON.stringify([count(results, 204), count(results, 404)]));
+    - type: tests
+      code: "test(\"one 204, four 404\", () => expect(JSON.parse(bru.getVar(\"race\"))).to.eql([1, 4]));"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

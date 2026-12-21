@@ -1,0 +1,49 @@
+info:
+  name: "T0007-18 Every provider is accepted (200)"
+  type: http
+  seq: 18
+
+http:
+  method: GET
+  url: "{{base_url}}/health"
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        const base = bru.getEnvVar("base_url");
+        const call = async (method, path, o = {}) => {
+          const headers = { ...(o.headers || {}) };
+          if (o.token) headers.authorization = "Bearer " + o.token;
+          if (o.json !== undefined) headers["content-type"] = "application/json";
+          const data = o.json !== undefined ? JSON.stringify(o.json) : o.data;
+          try {
+            const r = await bru.sendRequest({ method, url: base + path, headers, data, timeout: o.timeout || 30000 });
+            return { status: r.status, body: r.data };
+          } catch (e) {
+            return { status: e.status || 0 };
+          }
+        };
+        const count = (list, status) => list.filter((r) => r.status === status).length;
+        const token = bru.getVar("token");
+        const providers = ["openai", "anthropic", "deepseek", "openrouter", "gemini", "mistral", "groq", "xai", "together_ai", "fireworks_ai", "ollama"];
+        const failed = [];
+        for (const provider of providers) {
+          const json = { name: "qa-" + provider, provider, api_key: "sk-qa-" + provider };
+          if (provider === "ollama") json.base_url = "https://example.com";
+          const r = await call("POST", "/llm-credentials", { token, json });
+          if (r.status !== 201) failed.push(provider + ":" + r.status);
+        }
+        bru.setVar("failed", failed.join(","));
+    - type: tests
+      code: "test(\"all 201\", () => expect(bru.getVar(\"failed\")).to.equal(\"\"));"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

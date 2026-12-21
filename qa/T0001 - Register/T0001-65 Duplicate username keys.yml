@@ -1,0 +1,31 @@
+info:
+  name: "T0001-65 Duplicate username keys"
+  type: http
+  seq: 65
+
+http:
+  method: POST
+  url: "{{base_url}}/users"
+  headers:
+    - name: "Content-Type"
+      value: "application/JSON"
+  body:
+    type: text
+    data: "{\"username\": \"x\", \"username\": \"{{u}}\", \"email\": \"{{u}}@example.com\", \"password\": \"{{password}}\"}"
+
+runtime:
+  scripts:
+    - type: before-request
+      code: "bru.setVar(\"u\", \"qa-reg-\" + Date.now() + Math.floor(Math.random() * 1000));"
+  assertions:
+    - expression: res.status
+      operator: in
+      value: "201, 422"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0
+
+docs: "Observation: the last key wins. A proxy that validates the first one would disagree."

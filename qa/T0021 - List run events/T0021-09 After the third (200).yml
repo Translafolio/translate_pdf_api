@@ -1,0 +1,24 @@
+info:
+  name: "T0021-09 After the third (200)"
+  type: http
+  seq: 9
+
+http:
+  method: GET
+  url: "{{base_url}}/runs/{{run_id}}/events?after=3"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: "test(\"starts at 4\", () => expect(res.getBody()[0].sequence).to.equal(4));"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

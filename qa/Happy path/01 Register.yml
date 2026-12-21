@@ -1,0 +1,40 @@
+info:
+  name: Register
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{base_url}}/users"
+  body:
+    type: json
+    data: |-
+      {
+        "username": "{{username}}",
+        "email": "{{username}}@example.com",
+        "password": "{{password}}"
+      }
+
+runtime:
+  scripts:
+    - type: before-request
+      code: bru.setVar("username", `bruno-${Date.now()}`);
+    - type: after-response
+      code: |-
+        if (res.getStatus() !== 201) {
+          bru.runner.stopExecution();
+          return;
+        }
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "201"
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+docs: Creates an account. Each send uses a new username, so the flow can be repeated.

@@ -1,0 +1,41 @@
+info:
+  name: "T0027-05 200 parallel checks (200)"
+  type: http
+  seq: 5
+
+http:
+  method: GET
+  url: "{{base_url}}/health"
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        const base = bru.getEnvVar("base_url");
+        const call = async (method, path, o = {}) => {
+          const headers = { ...(o.headers || {}) };
+          if (o.token) headers.authorization = "Bearer " + o.token;
+          if (o.json !== undefined) headers["content-type"] = "application/json";
+          const data = o.json !== undefined ? JSON.stringify(o.json) : o.data;
+          try {
+            const r = await bru.sendRequest({ method, url: base + path, headers, data, timeout: o.timeout || 30000 });
+            return { status: r.status, body: r.data };
+          } catch (e) {
+            return { status: e.status || 0 };
+          }
+        };
+        const count = (list, status) => list.filter((r) => r.status === status).length;
+        const results = await Promise.all([...Array(200).keys()].map(() => call("GET", "/health")));
+        bru.setVar("ok", count(results, 200));
+    - type: tests
+      code: "test(\"all 200\", () => expect(Number(bru.getVar(\"ok\"))).to.equal(200));"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 90000
+  followRedirects: false
+  maxRedirects: 0

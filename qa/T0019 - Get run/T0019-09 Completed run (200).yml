@@ -1,0 +1,36 @@
+info:
+  name: "T0019-09 Completed run (200)"
+  type: http
+  seq: 9
+
+http:
+  method: GET
+  url: "{{base_url}}/runs/{{done_run}}"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const b = res.getBody();
+        test("documented fields only, no SDK ID or cache key", () => expect(Object.keys(b).sort()).to.eql(['cache_hit', 'created_at', 'error', 'file_id', 'finished_at', 'id', 'options', 'started_at', 'status', 'steps']));
+        test("completed", () => {
+          expect(b.status).to.equal("completed");
+          expect(b.cache_hit).to.equal(false);
+          expect(b.error).to.equal(null);
+          expect(b.steps.every((s) => s.status === "completed" && s.completed_pages === 3 && s.total_pages === 3)).to.equal(true);
+        });
+        test("times are in order", () => {
+          expect(new Date(b.created_at) <= new Date(b.started_at)).to.equal(true);
+          expect(new Date(b.started_at) <= new Date(b.finished_at)).to.equal(true);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

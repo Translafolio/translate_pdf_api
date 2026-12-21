@@ -1,0 +1,22 @@
+name: Local
+variables:
+  - name: base_url
+    value: http://localhost:3000/v1
+    description: ""
+  - name: password
+    value: local-demo-password
+    description: ""
+  - name: llm_provider
+    value: deepseek
+    description: ""
+  - name: llm_model
+    value: deepseek/deepseek-flash-latest
+    description: ""
+  - name: source_language
+    value: jpn
+    description: ""
+  - name: target_language
+    value: es-MX
+    description: ""
+  - secret: true
+    name: llm_api_key

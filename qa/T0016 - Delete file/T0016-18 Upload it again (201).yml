@@ -1,0 +1,35 @@
+info:
+  name: "T0016-18 Upload it again (201)"
+  type: http
+  seq: 18
+
+http:
+  method: POST
+  url: "{{base_url}}/files"
+  headers:
+    - name: "X-File-Name"
+      value: "again.pdf"
+    - name: "Content-Type"
+      value: "application/pdf"
+  body:
+    type: file
+    data:
+      - filePath: "fixtures/blank_1p.pdf"
+        contentType: "application/pdf"
+        selected: true
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: "test(\"a new file\", () => expect(res.getBody().id).to.not.equal(bru.getVar(\"file_id\")));"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "201"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

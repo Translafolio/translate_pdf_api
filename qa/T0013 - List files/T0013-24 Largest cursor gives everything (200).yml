@@ -1,0 +1,24 @@
+info:
+  name: "T0013-24 Largest cursor gives everything (200)"
+  type: http
+  seq: 24
+
+http:
+  method: GET
+  url: "{{base_url}}/files?cursor=ffffffff-ffff-ffff-ffff-ffffffffffff"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: "test(\"all\", () => expect(res.getBody().items).to.have.length(3));"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

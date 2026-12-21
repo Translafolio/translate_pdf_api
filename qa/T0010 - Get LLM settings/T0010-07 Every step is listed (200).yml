@@ -1,0 +1,30 @@
+info:
+  name: "T0010-07 Every step is listed (200)"
+  type: http
+  seq: 7
+
+http:
+  method: GET
+  url: "{{base_url}}/llm-settings"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("unset steps are null", () => {
+          const b = res.getBody();
+          expect(Object.keys(b).sort()).to.eql(["default", "font_selection", "layout", "ocr", "translation"]);
+          expect([b.ocr, b.translation, b.layout, b.font_selection]).to.eql([null, null, null, null]);
+          expect(b.default.credential_id).to.equal(bru.getVar("credential_id"));
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

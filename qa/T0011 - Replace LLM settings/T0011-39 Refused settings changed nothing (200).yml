@@ -1,0 +1,24 @@
+info:
+  name: "T0011-39 Refused settings changed nothing (200)"
+  type: http
+  seq: 39
+
+http:
+  method: GET
+  url: "{{base_url}}/llm-settings"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: "test(\"still the last accepted ones\", () => expect(res.getBody().default.max_output_tokens).to.equal(100000000));"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

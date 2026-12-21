@@ -1,0 +1,30 @@
+info:
+  name: "T0005-15 Refused while a run is active (409)"
+  type: http
+  seq: 15
+
+http:
+  method: POST
+  url: "{{base_url}}/users/me/delete"
+  body:
+    type: json
+    data: |-
+      {
+        "password": "{{password}}"
+      }
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "409"
+    - expression: res.body.code
+      operator: eq
+      value: "run_active"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

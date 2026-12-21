@@ -1,0 +1,30 @@
+info:
+  name: "T0019-14 Queued run (200)"
+  type: http
+  seq: 14
+
+http:
+  method: GET
+  url: "{{base_url}}/runs/{{queued_run}}"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const b = res.getBody();
+        test("nothing started", () => {
+          expect(b.status).to.equal("queued");
+          expect([b.started_at, b.finished_at, b.error, b.cache_hit]).to.eql([null, null, null, null]);
+          expect(b.steps.every((s) => s.status === "pending" && s.total_pages === null)).to.equal(true);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

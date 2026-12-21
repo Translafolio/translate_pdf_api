@@ -1,0 +1,40 @@
+info:
+  name: "T0012-69 Quota - second file does not fit (409)"
+  type: http
+  seq: 69
+
+http:
+  method: POST
+  url: "{{base_url}}/files"
+  headers:
+    - name: "X-File-Name"
+      value: "quota_b.pdf"
+    - name: "Content-Type"
+      value: "application/pdf"
+  body:
+    type: file
+    data:
+      - filePath: "fixtures/quota_b.pdf"
+        contentType: "application/pdf"
+        selected: true
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: before-request
+      code: "if (bru.getEnvVar(\"small_quota\") !== \"true\") { bru.runner.skipRequest(); }"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "409"
+    - expression: res.body.code
+      operator: eq
+      value: "storage_full"
+
+settings:
+  encodeUrl: false
+  timeout: 120000
+  followRedirects: false
+  maxRedirects: 0
+
+docs: "Skipped unless the server runs with MAX_USER_STORAGE_MIB=1 and you pass `--env-var small_quota=true`."

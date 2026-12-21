@@ -1,0 +1,24 @@
+info:
+  name: "T0019-16 A file ID is not a run ID (404)"
+  type: http
+  seq: 16
+
+http:
+  method: GET
+  url: "{{base_url}}/runs/{{file_id}}"
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "404"
+    - expression: res.body.code
+      operator: eq
+      value: "not_found"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

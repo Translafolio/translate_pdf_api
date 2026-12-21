@@ -1,0 +1,45 @@
+info:
+  name: Wait for translation
+  type: http
+  seq: 7
+
+http:
+  method: GET
+  url: "{{base_url}}/runs/{{run_id}}"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() !== 200) {
+          bru.runner.stopExecution();
+          return;
+        }
+        const status = res.getBody().status;
+        if (status === "queued" || status === "running") {
+          await bru.sleep(3000);
+          bru.runner.setNextRequest("Wait for translation");
+        } else if (status !== "completed") {
+          bru.runner.stopExecution();
+        }
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+    - expression: res.body.status
+      operator: in
+      value: queued, running, completed
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+
+docs: |-
+  Shows the run and the progress of each step. The runner repeats this request every 3 seconds
+  until the run ends. When sending it by hand, repeat it until `status` is `completed`.
+
+  Applications should follow `GET /runs/{run_id}/events/stream` instead. Bruno's runner skips
+  event streams, so this flow checks the run.

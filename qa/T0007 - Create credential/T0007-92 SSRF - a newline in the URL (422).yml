@@ -1,0 +1,36 @@
+info:
+  name: "T0007-92 SSRF - a newline in the URL (422)"
+  type: http
+  seq: 92
+
+http:
+  method: POST
+  url: "{{base_url}}/llm-credentials"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "{{name}}",
+        "provider": "openai",
+        "api_key": "sk-qa-xxxxxxxx-9876",
+        "base_url": "https://example.com/\r\nHost: evil"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: before-request
+      code: "bru.setVar(\"name\", \"qa-\" + Date.now() + \"-\" + Math.floor(Math.random() * 1e6));"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "422"
+    - expression: res.body.code
+      operator: eq
+      value: "invalid_request"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

@@ -1,0 +1,58 @@
+info:
+  name: Start translation
+  type: http
+  seq: 6
+
+http:
+  method: POST
+  url: "{{base_url}}/files/{{file_id}}/runs"
+  body:
+    type: json
+    data: |-
+      {
+        "source_language": "{{source_language}}",
+        "target_language": "{{target_language}}",
+        "document_type": "manga",
+        "ocr_engine": "llm_ocr",
+        "ocr_quality": "medium",
+        "pages": [5, 12],
+        "series": null,
+        "no_cache": false,
+        "llm": null
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() !== 202 && res.getStatus() !== 200) {
+          bru.runner.stopExecution();
+          return;
+        }
+        bru.setVar("run_id", res.getBody().id);
+  assertions:
+    - expression: res.status
+      operator: in
+      value: 200, 202
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+docs: |-
+  Queues the translation and returns at once. `GET /languages` lists the language codes.
+
+  Answers `202` for a new run. If the same run is still unfinished, it answers `200` with that run.
+
+  - `document_type`: `document`, or `manga` for comics.
+  - `ocr_engine`: `rapidocr`, `llm_ocr`, `pymupdf`, `pymupdf4llm` or `rapidtess`.
+  - `ocr_quality`: `low`, `medium_low`, `medium`, `medium_high` or `high`.
+  - `pages`: `null` translates all pages, `[4, 10]` only those.
+  - `series`: `null`, or the title whose glossary to use, such as `"One Piece"`.
+  - `no_cache`: `true` does all the work again, and the provider charges for it again.
+  - `llm`: `null` uses the saved settings. For other models in this run only, put the whole body of
+    `Choose model` here.

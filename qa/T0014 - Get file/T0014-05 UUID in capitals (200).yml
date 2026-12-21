@@ -1,0 +1,24 @@
+info:
+  name: "T0014-05 UUID in capitals (200)"
+  type: http
+  seq: 5
+
+http:
+  method: GET
+  url: "{{base_url}}/files/{{upper}}"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: before-request
+      code: "bru.setVar(\"upper\", bru.getVar(\"file_id\").toUpperCase());"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

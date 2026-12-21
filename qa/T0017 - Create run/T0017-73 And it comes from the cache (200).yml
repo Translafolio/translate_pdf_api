@@ -1,0 +1,28 @@
+info:
+  name: "T0017-73 And it comes from the cache (200)"
+  type: http
+  seq: 73
+
+http:
+  method: GET
+  url: "{{base_url}}/runs/{{cached_run}}"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("cache_hit", () => {
+          expect(res.getBody().status).to.equal("completed");
+          expect(res.getBody().cache_hit).to.equal(true);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

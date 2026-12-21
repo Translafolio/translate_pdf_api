@@ -13,7 +13,7 @@ folder, its tests and the checks, not the other 29 folders.
 
 - **The user's data is not test data.** Never point the suite at the user's running stack or
   remove its volumes: it creates accounts, and glossary entries that can't be deleted. Use
-  `scripts/qa_stack.sh`, and remove only what you started.
+  `qa/run.sh` or `qa/tools/stack.sh`, and remove only what you started.
 - **Nothing is billed.** LLM credentials point at `https://example.com/v1` with a fake key.
 - **The contract decides what is right**, with `AGENTS.md`, not what the code does today. A
   request that fails because the API is wrong stays failing. Changing its expectation hides
@@ -25,7 +25,7 @@ folder, its tests and the checks, not the other 29 folders.
 
 Read `AGENTS.md`, `openapi/openapi.yaml`, the routers, the domain rules, the constraints in
 `database/10_api_schema.sql` and the existing Bruno collection
-(`~/Documentos/bruno/translate_pdf_api/`; ask if it isn't there). List every endpoint, every
+(`qa/` in the repo). List every endpoint, every
 limit, every state a resource can be in and every promise `AGENTS.md` makes.
 
 ## 2. Write the Bruno folders
@@ -65,24 +65,32 @@ Bruno pitfalls that look like API bugs:
 ## 3. Run them
 
 ```bash
-.agents/skills/qa-intensive/scripts/qa_stack.sh up -d --build --wait
-cd ~/Documentos/bruno/translate_pdf_api
-uv run --project <repo> python fixtures/make_fixtures.py --oversize 151
-~/.bun/bin/bru run T0* -r --env Local --env-var base_url=http://localhost:3100/v1 \
-  --env-var oversize=true --reporter-json <scratch>/qa.json
-python3 <repo>/.agents/skills/qa-intensive/scripts/bru_summary.py <scratch>/qa.json
+qa/run.sh
 ```
 
-`Local.yml` points at the user's port 3000, so always pass `base_url`. A full run is slow:
-run it in the background. Sign-in lockout requests measure time, so run `T0002` alone first.
+It starts the throwaway stack from `qa/tools/` (port 3100, settings from `qa.env`, never the
+user's `.env`), rebuilds the PDFs with `fixtures/make_fixtures.py`, runs `T0002` alone first
+because the sign-in lockout measures time, then every other folder. Then it restarts the
+`api` service for the requests that need another setting, checks the server logs for
+tracebacks and removes the stack and the PDFs: never commit a PDF. Reports are in
+`qa/results/`. It exits 1 when anything failed. A full run is slow: run it in the
+background. `QA_KEEP=1` leaves the stack and the PDFs in place.
 
-Some requests skip unless the server is set up for them. Restart the `api` service with the
-setting, then run only those requests:
+To run some folders by hand against a running stack, use the `QA` environment:
+
+```bash
+cd qa && bru run "T0012 - Upload file" -r --env QA --reporter-json results/x.json
+python3 tools/summary.py results/x.json
+```
+
+The requests that need another server setting skip unless their variable is passed:
 
 | Server setting | Variable for `bru` |
 |---|---|
 | `MAX_USER_STORAGE_MIB=1` | `small_quota=true` |
 | `SIGNUP_ENABLED=false` | `signup_disabled=true` |
+
+A new request of that kind needs its own step in `qa/run.sh`.
 
 Also read the `api` and `worker` logs for tracebacks. For each failure decide: API bug,
 contract gap, or mistake in the request. Fix your own mistakes and run those folders again.
@@ -137,6 +145,6 @@ uv run mypy src
 uv run ruff check .
 uv run python scripts/check_contract.py
 MYPYPATH=src uv run mypy src tests
-.agents/skills/qa-intensive/scripts/qa_stack.sh down --volumes
+qa/tools/stack.sh down --volumes  # only after QA_KEEP=1
 docker image rm translate-pdf-api:qa
 ```

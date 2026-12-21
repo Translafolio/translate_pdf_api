@@ -1,0 +1,24 @@
+info:
+  name: "T0021-20 Page numbers are those of the uploaded PDF (200)"
+  type: http
+  seq: 20
+
+http:
+  method: GET
+  url: "{{base_url}}/runs/{{page_run}}/events"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: "test(\"page 2\", () => expect([...new Set(res.getBody().filter((x) => x.type === \"page_completed\").map((x) => x.page))]).to.eql([2]));"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0
