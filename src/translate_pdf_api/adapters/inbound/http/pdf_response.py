@@ -21,6 +21,13 @@ PDF_RESPONSE: Responses = {
     }
 }
 
+PARTIAL_PDF_RESPONSE: Responses = {
+    206: {
+        "description": "The bytes of the PDF that the `Range` header asked for.",
+        "content": {PDF_MEDIA_TYPE: {"schema": {"type": "string", "format": "binary"}}},
+    }
+}
+
 _CHUNK_BYTES = 256 * 1024
 
 
@@ -28,16 +35,29 @@ class PdfResponse(StreamingResponse):
     """Send a PDF as a download, under its name, and then free what it used."""
 
     def __init__(
-        self, download: StreamedDownload, resources: ExitStack | None = None
+        self,
+        download: StreamedDownload,
+        resources: ExitStack | None = None,
+        *,
+        accept_ranges: bool = False,
     ) -> None:
         name = quote(download.name, safe="")
+        headers = {"Content-Disposition": f"attachment; filename*=UTF-8''{name}"}
+        if accept_ranges:
+            headers["Accept-Ranges"] = "bytes"
+        part = download.part
+        if part is None:
+            headers["Content-Length"] = str(download.size_bytes)
+        else:
+            headers["Content-Length"] = str(part.length)
+            headers["Content-Range"] = (
+                f"bytes {part.start}-{part.end}/{download.size_bytes}"
+            )
         super().__init__(
             download.chunks,
+            status_code=200 if part is None else 206,
             media_type=PDF_MEDIA_TYPE,
-            headers={
-                "Content-Disposition": f"attachment; filename*=UTF-8''{name}",
-                "Content-Length": str(download.size_bytes),
-            },
+            headers=headers,
         )
         self._resources = resources or ExitStack()
 

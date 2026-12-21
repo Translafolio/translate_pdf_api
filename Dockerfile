@@ -18,6 +18,8 @@ ENV UV_COMPILE_BYTECODE=1 \
 
 WORKDIR /app
 COPY pyproject.toml uv.lock README.md LICENSE ./
+# TEMPORARY: the SDK wheel that pyproject.toml points at, until the SDK is released.
+COPY vendor vendor
 RUN uv sync --locked --no-dev --no-install-project
 COPY src src
 RUN uv sync --locked --no-dev --no-editable

@@ -12,6 +12,7 @@ from ....domain.run import (
     OcrEngine,
     OcrQuality,
     RunError,
+    RunErrorCause,
     RunEventType,
     RunOptions,
     RunStatus,
@@ -141,7 +142,11 @@ def insert_event(cursor: Cursor, run_id: UUID, event: EventDetails) -> None:
 
 
 def finish_run(
-    cursor: Cursor, run_id: UUID, status: RunStatus, error: RunError | None = None
+    cursor: Cursor,
+    run_id: UUID,
+    status: RunStatus,
+    error: RunError | None = None,
+    cause: RunErrorCause | None = None,
 ) -> None:
     """End a run that failed or was canceled. The caller holds the lock on its row.
 
@@ -156,10 +161,16 @@ def finish_run(
     cursor.execute(
         """
         UPDATE api.runs
-        SET status = %s, error_code = %s, finished_at = CURRENT_TIMESTAMP
+        SET status = %s, error_code = %s, error_cause = %s,
+            finished_at = CURRENT_TIMESTAMP
         WHERE id = %s
         """,
-        (status.value, None if error is None else error.value, run_id),
+        (
+            status.value,
+            None if error is None else error.value,
+            None if cause is None else cause.value,
+            run_id,
+        ),
     )
     type_ = (
         RunEventType.RUN_CANCELED

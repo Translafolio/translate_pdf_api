@@ -36,6 +36,7 @@ from .messages import (
     RenderJson,
     UpdateJson,
 )
+from .provider_errors import provider_cause
 
 logger = logging.getLogger(__name__)
 
@@ -216,7 +217,8 @@ def _raise_failure(update: UpdateJson) -> None:
     if "failure" in update:
         failure = update["failure"]
         logger.warning("Translation failed kind: %s", failure["kind"])
-        raise TranslationFailed(RunError(failure["error"]))
+        error = RunError(failure["error"])
+        raise TranslationFailed(error, provider_cause(error, failure["kind"]))
 
 
 def _event(value: EventJson) -> EventDetails:

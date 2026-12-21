@@ -104,6 +104,19 @@ class RunError(StrEnum):
     INTERNAL_ERROR = "internal_error"
 
 
+class RunErrorCause(StrEnum):
+    """What the model provider answered when it made a step fail."""
+
+    PROVIDER_AUTH_FAILED = "provider_auth_failed"
+    MODEL_NOT_FOUND = "model_not_found"
+    RATE_LIMITED = "rate_limited"
+    PROVIDER_UNAVAILABLE = "provider_unavailable"
+    CONTEXT_TOO_LONG = "context_too_long"
+    CONTENT_REFUSED = "content_refused"
+    REQUEST_REJECTED = "request_rejected"
+    PROVIDER_ERROR = "provider_error"
+
+
 class RunEventType(StrEnum):
     """What happened in a run."""
 
@@ -177,6 +190,7 @@ class Run:
     steps: tuple[RunStep, ...]
     cache_hit: bool | None
     error: RunError | None
+    error_cause: RunErrorCause | None
     created_at: datetime
     started_at: datetime | None
     finished_at: datetime | None

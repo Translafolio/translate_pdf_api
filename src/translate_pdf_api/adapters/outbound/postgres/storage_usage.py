@@ -5,7 +5,7 @@ from uuid import UUID
 from psycopg2.extensions import cursor as Cursor
 
 from ....domain.errors import ApplicationError, ProblemCode
-from ....domain.file import StorageQuota
+from ....domain.file import StorageQuota, StorageTotals
 
 
 def storage_usage(cursor: Cursor, user_id: UUID) -> tuple[int, int]:
@@ -36,6 +36,53 @@ def storage_usage(cursor: Cursor, user_id: UUID) -> tuple[int, int]:
     if row is None:
         raise RuntimeError("The database did not count the storage")
     return int(row[0]), int(row[1])
+
+
+def storage_totals(cursor: Cursor, user_id: UUID) -> StorageTotals:
+    """Count the user's storage as the quota does, split by the files' latest runs."""
+    cursor.execute(
+        """
+        WITH owned AS (
+            SELECT c.size_bytes, c.page_count, latest.status
+            FROM api.files f
+            JOIN api.file_contents c ON c.sha256 = f.content_sha256
+            LEFT JOIN LATERAL (
+                SELECT r.status FROM api.runs r
+                WHERE r.file_id = f.id ORDER BY r.id DESC LIMIT 1
+            ) latest ON TRUE
+            WHERE f.owner_id = %(user)s
+        )
+        SELECT
+            (SELECT count(*) FROM owned),
+            (SELECT COALESCE(sum(page_count), 0) FROM owned),
+            (SELECT COALESCE(sum(size_bytes), 0) FROM owned),
+            (SELECT COALESCE(sum(size_bytes), 0) FROM owned WHERE status = 'completed'),
+            (
+                SELECT COALESCE(sum(size_bytes), 0) FROM owned
+                WHERE status IN ('queued', 'running')
+            ),
+            (
+                SELECT COALESCE(sum(e.size_bytes), 0)
+                FROM api.edited_results e
+                    JOIN api.runs r ON r.id = e.run_id
+                    JOIN api.files f ON f.id = r.file_id
+                WHERE f.owner_id = %(user)s
+            )
+        """,
+        {"user": user_id},
+    )
+    row = cursor.fetchone()
+    if row is None:
+        raise RuntimeError("The database did not count the storage")
+    files, pages, file_bytes, translated, in_progress, edited = (int(v) for v in row)
+    return StorageTotals(
+        file_count=files,
+        page_count=pages,
+        used_bytes=file_bytes + edited,
+        translated_bytes=translated,
+        in_progress_bytes=in_progress,
+        edited_bytes=edited,
+    )
 
 
 def storage_full(quota: StorageQuota) -> ApplicationError:

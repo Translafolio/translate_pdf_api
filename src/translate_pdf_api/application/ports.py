@@ -16,12 +16,21 @@ from pathlib import Path
 from typing import Protocol
 from uuid import UUID
 
-from ..domain.file import StorageQuota, StoredFile, StreamedDownload
+from ..domain.file import (
+    ByteRange,
+    StorageQuota,
+    StorageTotals,
+    StoredFile,
+    StreamedDownload,
+)
+from ..domain.file_filter import FileFilter
 from ..domain.glossary import GlossaryTerm, Language
 from ..domain.llm import (
     CredentialInput,
     EncryptedKey,
+    KnownModel,
     LlmCredential,
+    LlmProvider,
     LlmSettings,
     LlmStep,
     StoredCredential,
@@ -30,6 +39,7 @@ from ..domain.run import (
     EventDetails,
     Run,
     RunError,
+    RunErrorCause,
     RunEvent,
     RunEventType,
     RunOptions,
@@ -151,6 +161,14 @@ class KeyCipher(Protocol):
         ...
 
 
+class ModelCatalog(Protocol):
+    """The chat models known for each provider, for completing model names."""
+
+    def models(self, provider: LlmProvider) -> Sequence[KnownModel]:
+        """Return the provider's known models, by name."""
+        ...
+
+
 class EndpointPolicy(Protocol):
     """Which custom LLM endpoints the server may contact."""
 
@@ -179,19 +197,35 @@ class FileStore(Protocol):
     def get_file(self, user_id: UUID, file_id: UUID) -> StoredFile: ...
 
     def list_files(
-        self, user_id: UUID, limit: int, before: UUID | None
-    ) -> list[StoredFile]: ...
+        self, user_id: UUID, limit: int, before: UUID | None, file_filter: FileFilter
+    ) -> list[StoredFile]:
+        """Return the user's files that match the filter, newest first."""
+        ...
+
+    def storage_totals(self, user_id: UUID) -> StorageTotals:
+        """Count what the user's storage holds."""
+        ...
 
     def load_content(self, user_id: UUID, file_id: UUID) -> bytes:
         """Return a whole PDF at once."""
         ...
 
-    def stream_content(self, user_id: UUID, file_id: UUID) -> StreamedDownload:
-        """Return a PDF that is read while it is sent."""
+    def stream_content(
+        self, user_id: UUID, file_id: UUID, part: ByteRange | None = None
+    ) -> StreamedDownload:
+        """Return a PDF, or some of its bytes, read while it is sent."""
         ...
 
     def delete_file(self, user_id: UUID, file_id: UUID) -> None:
         """Delete a file and its runs, or raise while one is active."""
+        ...
+
+    def get_thumbnail(self, user_id: UUID, file_id: UUID) -> bytes | None:
+        """Return the picture of the first page, or None before it is drawn."""
+        ...
+
+    def save_thumbnail(self, user_id: UUID, file_id: UUID, image: bytes) -> None:
+        """Keep the picture of the first page with the file's content."""
         ...
 
 
@@ -200,6 +234,10 @@ class PdfInspector(Protocol):
 
     async def count_pages(self, content: Path) -> int:
         """Return the page count, or raise when the PDF is unusable."""
+        ...
+
+    async def draw_thumbnail(self, content: Path) -> bytes | None:
+        """Return a JPEG of the first page, or None when it can't be drawn."""
         ...
 
 
@@ -254,6 +292,10 @@ class RunStore(Protocol):
     def list_runs(
         self, user_id: UUID, file_id: UUID | None, limit: int, before: UUID | None
     ) -> list[Run]: ...
+
+    def latest_runs(self, user_id: UUID, file_ids: list[UUID]) -> dict[UUID, Run]:
+        """Return the newest run of each of these files that has one, by file."""
+        ...
 
     def request_cancel(self, user_id: UUID, run_id: UUID) -> Run:
         """Cancel a queued run, or ask for a running one to be stopped."""
@@ -474,7 +516,9 @@ class ExecutionStore(Protocol):
         """Keep the PDF rendered with the run's edits, and end the rendering."""
         ...
 
-    def fail(self, claim: Claim, error: RunError) -> None:
+    def fail(
+        self, claim: Claim, error: RunError, cause: RunErrorCause | None = None
+    ) -> None:
         """End a run that can't be completed, or a rendering, which keeps the result."""
         ...
 
@@ -539,9 +583,10 @@ class RenderFinished:
 class TranslationFailed(Exception):
     """A translation stopped with an error that is safe to show."""
 
-    def __init__(self, error: RunError) -> None:
+    def __init__(self, error: RunError, cause: RunErrorCause | None = None) -> None:
         super().__init__(error.value)
         self.error = error
+        self.cause = cause
 
 
 class Translator(Protocol):

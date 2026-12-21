@@ -1935,7 +1935,7 @@ wheels = [
 [[package]]
 name = "translate-pdf"
 version = "1.3.0"
-source = { editable = "../translate_pdf" }
+source = { path = "vendor/translate_pdf-1.3.0-py3-none-any.whl" }
 dependencies = [
     { name = "litellm" },
     { name = "numpy" },
@@ -1946,6 +1946,9 @@ dependencies = [
     { name = "pymupdf4llm" },
     { name = "python-dotenv" },
     { name = "rapidocr" },
+]
+wheels = [
+    { filename = "translate_pdf-1.3.0-py3-none-any.whl", hash = "sha256:b55882c1b5a52cf0dd784de346dd3d8e346a5fc4acbc4d24581306bff85433ee" },
 ]
 
 [package.metadata]
@@ -1959,15 +1962,6 @@ requires-dist = [
     { name = "pymupdf4llm", specifier = "==2.2" },
     { name = "python-dotenv", specifier = ">=1.2.4" },
     { name = "rapidocr", specifier = ">=3.9.1" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "mypy", specifier = ">=2.4.0" },
-    { name = "pytest", specifier = ">=9.2.0" },
-    { name = "pytest-cov", specifier = ">=7.0.0" },
-    { name = "ruff", specifier = ">=0.17.1" },
-    { name = "types-psycopg2", specifier = ">=2.9.21.20261030" },
 ]
 
 [[package]]
@@ -2003,7 +1997,7 @@ requires-dist = [
     { name = "cryptography", specifier = ">=51.0.1" },
     { name = "fastapi", specifier = ">=0.168.3" },
     { name = "psycopg2", specifier = ">=2.9.13" },
-    { name = "translate-pdf", editable = "../translate_pdf" },
+    { name = "translate-pdf", path = "vendor/translate_pdf-1.3.0-py3-none-any.whl" },
     { name = "uvicorn", specifier = ">=0.58.0" },
 ]
 

@@ -93,6 +93,26 @@ paths:
               schema: { $ref: "#/components/schemas/User" }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
+  /users/me/usage:
+    get:
+      tags: [Account]
+      operationId: getStorageUsage
+      summary: Show your storage and its limits
+      description: |
+        `used_bytes` is what the quota counts: every file in full, even when its content is
+        shared, and edited PDFs. Uploads and renders that don't fit fail with `storage_full`.
+
+        `translated_bytes` and `in_progress_bytes` split the files by their latest run:
+        `completed`, and `queued` or `running`. The rest of the files' bytes have no run, or a
+        failed or canceled one.
+      responses:
+        "200":
+          description: Your storage.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StorageUsage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
   /users/me/delete:
     post:
       tags: [Account]
@@ -229,6 +249,30 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
 
+  /llm-models:
+    get:
+      tags: [LLM]
+      operationId: listLlmModels
+      summary: List the chat models known for a provider
+      description: |
+        Suggestions from the model catalogue installed with the server, for completing model names.
+        Any other model the provider offers can still be used.
+      parameters:
+        - name: provider
+          in: query
+          required: true
+          schema: { $ref: "#/components/schemas/LlmProvider" }
+      responses:
+        "200":
+          description: Models, by name. Empty when the catalogue lists none, as for Ollama.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/KnownLlmModel" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+
   /llm-settings:
     get:
       tags: [LLM]
@@ -269,9 +313,26 @@ paths:
       tags: [Files]
       operationId: listFiles
       summary: List your files, newest first
+      description: Each file comes with its latest run, so its status needs no other request.
       parameters:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
+        - name: q
+          in: query
+          description: Only files whose name contains this text, ignoring case.
+          schema: { type: string, minLength: 1, maxLength: 255 }
+        - name: status
+          in: query
+          description: |
+            Only files whose latest run has one of these statuses. `none` matches files without
+            runs. Repeat the parameter for several, such as `status=queued&status=running`.
+          style: form
+          explode: true
+          schema:
+            type: array
+            minItems: 1
+            maxItems: 6
+            items: { $ref: "#/components/schemas/FileRunState" }
       responses:
         "200":
           description: One page of files.
@@ -364,8 +425,46 @@ paths:
       tags: [Files]
       operationId: downloadFile
       summary: Download the original PDF
+      description: |
+        Send `Range` with one byte range, such as `bytes=0-65535`, to get only those bytes
+        (206). A `Range` with several ranges, or with none inside the PDF, gets the whole
+        PDF (200). Responses say `Accept-Ranges: bytes`.
+      parameters:
+        - name: range
+          in: header
+          description: One byte range.
+          schema: { type: string, minLength: 1, maxLength: 64 }
       responses:
         "200": { $ref: "#/components/responses/Pdf" }
+        "206":
+          description: The bytes of the PDF that the `Range` header asked for.
+          headers:
+            Content-Range:
+              description: The bytes sent and the size of the whole PDF, such as `bytes 0-99/5000`.
+              schema: { type: string }
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /files/{file_id}/thumbnail:
+    parameters:
+      - $ref: "#/components/parameters/FileId"
+    get:
+      tags: [Files]
+      operationId: getFileThumbnail
+      summary: Get a picture of the first page
+      description: |
+        A JPEG of the original's first page, at most 480 pixels wide, so lists need not
+        open every PDF. It is drawn on the first request and kept. When the page can't
+        be drawn the answer is 404.
+      responses:
+        "200":
+          description: The picture.
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
 
@@ -1001,6 +1100,15 @@ components:
         api_key_last_four: { type: [string, "null"], description: Null when there is no key. }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    KnownLlmModel:
+      type: object
+      additionalProperties: false
+      required: [id, supports_vision, context_window_tokens, max_output_tokens]
+      properties:
+        id: { type: string, description: "The name to use as `model`, without a provider prefix.", examples: [gpt-4o-mini] }
+        supports_vision: { type: boolean, description: "Whether it reads images, which the LLM OCR engine needs." }
+        context_window_tokens: { type: [integer, "null"], description: Null when the catalogue does not say. }
+        max_output_tokens: { type: [integer, "null"], description: Null when the catalogue does not say. }
     LlmStepSettings:
       type: object
       additionalProperties: false
@@ -1012,7 +1120,9 @@ components:
           minLength: 1
           maxLength: 80
           pattern: "^[\\x21-\\x7E]+$"
-          description: The provider's name for the model, without a provider prefix.
+          description: |
+            The provider's name for the model. A leading provider prefix, such as `deepseek/` on a
+            DeepSeek credential, is ignored.
           examples: [gpt-4o-mini]
         context_window_tokens: { type: [integer, "null"], minimum: 1, maximum: 100000000, default: null }
         max_output_tokens:
@@ -1046,13 +1156,34 @@ components:
     File:
       type: object
       additionalProperties: false
-      required: [id, name, size_bytes, page_count, created_at]
+      required: [id, name, size_bytes, page_count, created_at, latest_run]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
         size_bytes: { type: integer }
         page_count: { type: integer }
         created_at: { type: string, format: date-time }
+        latest_run:
+          description: The file's newest run, or null when it has none.
+          anyOf: [{ $ref: "#/components/schemas/Run" }, { type: "null" }]
+    FileRunState:
+      type: string
+      enum: [none, queued, running, completed, failed, canceled]
+      description: The status of a file's latest run, or `none` for a file without runs.
+    StorageUsage:
+      type: object
+      additionalProperties: false
+      required:
+        [file_count, max_files, page_count, used_bytes, max_bytes, translated_bytes, in_progress_bytes, edited_bytes]
+      properties:
+        file_count: { type: integer }
+        max_files: { type: integer }
+        page_count: { type: integer }
+        used_bytes: { type: integer }
+        max_bytes: { type: integer }
+        translated_bytes: { type: integer }
+        in_progress_bytes: { type: integer }
+        edited_bytes: { type: integer, description: Edited PDFs of your runs. }
     FilePage:
       type: object
       additionalProperties: false
@@ -1151,10 +1282,32 @@ components:
         - timed_out
         - worker_lost
         - internal_error
+    RunErrorCause:
+      type: string
+      description: |
+        What the model provider answered, when a step failed because of it. Provider messages are
+        never passed on, as they can quote the document.
+        - `provider_auth_failed`: the provider refused the API key, or the key may not use the model
+        - `model_not_found`: the provider does not offer that model
+        - `rate_limited`: too many requests, or the account ran out of credit
+        - `provider_unavailable`: the provider could not be reached, timed out or had an error
+        - `context_too_long`: a request did not fit the model's context window
+        - `content_refused`: the provider's content policy refused a request
+        - `request_rejected`: the provider refused a request for another reason
+        - `provider_error`: any other provider error
+      enum:
+        - provider_auth_failed
+        - model_not_found
+        - rate_limited
+        - provider_unavailable
+        - context_too_long
+        - content_refused
+        - request_rejected
+        - provider_error
     Run:
       type: object
       additionalProperties: false
-      required: [id, file_id, status, rendering, options, steps, cache_hit, error, created_at, started_at, finished_at]
+      required: [id, file_id, status, rendering, options, steps, cache_hit, error, error_cause, created_at, started_at, finished_at]
       properties:
         id: { type: string, format: uuid }
         file_id: { type: string, format: uuid }
@@ -1178,6 +1331,9 @@ components:
           description: Whether the whole PDF came from the cache. Null until first completed.
         error:
           anyOf: [{ $ref: "#/components/schemas/RunError" }, { type: "null" }]
+        error_cause:
+          description: Set with some `error` values, when the model provider caused the failure.
+          anyOf: [{ $ref: "#/components/schemas/RunErrorCause" }, { type: "null" }]
         created_at: { type: string, format: date-time }
         started_at: { type: [string, "null"], format: date-time }
         finished_at:

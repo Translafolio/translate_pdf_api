@@ -15,6 +15,7 @@ from ....domain.run import (
     EventDetails,
     Run,
     RunError,
+    RunErrorCause,
     RunEvent,
     RunEventType,
     RunOptions,
@@ -109,6 +110,21 @@ class PostgresRunStore:
                 {"user": user_id, "file": file_id, "before": before, "limit": limit},
             )
             return _load_runs(cursor, user_id, [row[0] for row in cursor.fetchall()])
+
+    def latest_runs(self, user_id: UUID, file_ids: list[UUID]) -> dict[UUID, Run]:
+        """Return the newest run of each of these files that has one, by file."""
+        with self._database.transaction() as cursor:
+            cursor.execute(
+                """
+                SELECT DISTINCT ON (r.file_id) r.id
+                FROM api.runs r JOIN api.files f ON f.id = r.file_id
+                WHERE f.owner_id = %s AND r.file_id = ANY(%s)
+                ORDER BY r.file_id, r.id DESC
+                """,
+                (user_id, file_ids),
+            )
+            runs = _load_runs(cursor, user_id, [row[0] for row in cursor.fetchall()])
+        return {run.file_id: run for run in runs}
 
     def request_cancel(self, user_id: UUID, run_id: UUID) -> Run:
         """Cancel a queued run, or ask for a running one to be stopped."""
@@ -352,7 +368,8 @@ def _load_runs(cursor: Cursor, user_id: UUID, run_ids: list[UUID]) -> list[Run]:
     cursor.execute(
         """
         SELECT r.id, r.file_id, r.status, r.options, r.llm_settings, r.cache_hit,
-               r.error_code, r.created_at, r.started_at, r.finished_at, r.rendering
+               r.error_code, r.created_at, r.started_at, r.finished_at, r.rendering,
+               r.error_cause
         FROM api.runs r JOIN api.files f ON f.id = r.file_id
         WHERE f.owner_id = %s AND r.id = ANY(%s) ORDER BY r.id DESC
         """,
@@ -371,6 +388,7 @@ def _load_runs(cursor: Cursor, user_id: UUID, run_ids: list[UUID]) -> list[Run]:
             ),
             cache_hit=row[5],
             error=None if row[6] is None else RunError(row[6]),
+            error_cause=None if row[11] is None else RunErrorCause(row[11]),
             created_at=row[7],
             started_at=row[8],
             finished_at=row[9],

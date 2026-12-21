@@ -12,6 +12,7 @@ from .....domain.run import (
     OcrQuality,
     Run,
     RunError,
+    RunErrorCause,
     RunEvent,
     RunEventType,
     RunOptions,
@@ -116,6 +117,7 @@ class RunBody(Schema):
     steps: list[RunStepBody]
     cache_hit: bool | None
     error: RunError | None
+    error_cause: RunErrorCause | None
     created_at: datetime
     started_at: datetime | None
     finished_at: datetime | None
@@ -132,6 +134,7 @@ class RunBody(Schema):
             steps=[RunStepBody.from_domain(step) for step in run.steps],
             cache_hit=run.cache_hit,
             error=run.error,
+            error_cause=run.error_cause,
             created_at=run.created_at,
             started_at=run.started_at,
             finished_at=run.finished_at,

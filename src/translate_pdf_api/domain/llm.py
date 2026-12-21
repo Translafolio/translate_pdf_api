@@ -93,6 +93,16 @@ class StoredCredential:
 
 
 @dataclass(frozen=True)
+class KnownModel:
+    """A chat model a provider is known to offer."""
+
+    id: str
+    supports_vision: bool
+    context_window_tokens: int | None
+    max_output_tokens: int | None
+
+
+@dataclass(frozen=True)
 class LlmStepSettings:
     """The credential and model of one step."""
 

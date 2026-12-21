@@ -62,6 +62,12 @@ class Runs:
         """Return the user's runs, newest first."""
         return self._store.list_runs(user_id, file_id, limit, before)
 
+    def latest_runs(self, user_id: UUID, file_ids: list[UUID]) -> dict[UUID, Run]:
+        """Return the newest run of each of these files that has one, by file."""
+        if not file_ids:
+            return {}
+        return self._store.latest_runs(user_id, file_ids)
+
     def get(self, user_id: UUID, run_id: UUID) -> Run:
         """Return one of the user's runs."""
         return self._store.get_run(user_id, run_id)

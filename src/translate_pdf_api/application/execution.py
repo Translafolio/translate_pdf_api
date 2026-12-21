@@ -8,7 +8,13 @@ from uuid import UUID
 
 from ..domain.errors import ApplicationError
 from ..domain.llm import LlmProvider, LlmStep, StoredCredential
-from ..domain.run import HEARTBEAT_INTERVAL, RUN_TIME_LIMIT, EventDetails, RunError
+from ..domain.run import (
+    HEARTBEAT_INTERVAL,
+    RUN_TIME_LIMIT,
+    EventDetails,
+    RunError,
+    RunErrorCause,
+)
 from .ports import (
     Claim,
     EndpointPolicy,
@@ -72,7 +78,7 @@ class RunExecutor:
             async with asyncio.timeout(RUN_TIME_LIMIT.total_seconds()):
                 await self._translate_alive(claim)
         except TranslationFailed as failure:
-            await self._fail(claim, failure.error)
+            await self._fail(claim, failure.error, failure.cause)
         except TimeoutError:
             await self._fail(claim, RunError.TIMED_OUT)
         except RunLost:
@@ -198,13 +204,20 @@ class RunExecutor:
     def _complete_render(self, claim: Claim, update: RenderFinished) -> None:
         self._runs.complete_render(claim, update.content)
 
-    async def _fail(self, claim: Claim, error: RunError) -> None:
+    async def _fail(
+        self, claim: Claim, error: RunError, cause: RunErrorCause | None = None
+    ) -> None:
         try:
-            await asyncio.to_thread(self._runs.fail, claim, error)
+            await asyncio.to_thread(self._runs.fail, claim, error, cause)
         except RunLost:
             _log_lost(claim)
         else:
-            logger.warning("Run failed run_id: %s error: %s", claim.run_id, error.value)
+            logger.warning(
+                "Run failed run_id: %s error: %s cause: %s",
+                claim.run_id,
+                error.value,
+                None if cause is None else cause.value,
+            )
         self._messenger.events_saved()
 
     def _model_access(self, claim: Claim) -> dict[LlmStep, ModelAccess]:
@@ -225,9 +238,8 @@ class RunExecutor:
         for step in LlmStep:
             settings = claim.llm.for_step(step)
             credential = stored[settings.credential_id].credential
-            prefix = _MODEL_PREFIXES.get(credential.provider, credential.provider.value)
             models[step] = ModelAccess(
-                provider_model=f"{prefix}/{settings.model}",
+                provider_model=_provider_model(credential.provider, settings.model),
                 base_url=credential.base_url,
                 verify_tls=credential.verify_tls,
                 api_key=keys[settings.credential_id],
@@ -248,3 +260,13 @@ class RunExecutor:
 
 def _log_lost(claim: Claim) -> None:
     logger.warning("Run lost run_id: %s attempt: %s", claim.run_id, claim.attempt)
+
+
+def _provider_model(provider: LlmProvider, model: str) -> str:
+    """Name the model as the SDK wants it, once, even if it was saved with its prefix."""
+    prefix = _MODEL_PREFIXES.get(provider, provider.value)
+    for written in (f"{prefix}/", f"{provider.value}/"):
+        if model.startswith(written) and len(model) > len(written):
+            model = model.removeprefix(written)
+            break
+    return f"{prefix}/{model}"

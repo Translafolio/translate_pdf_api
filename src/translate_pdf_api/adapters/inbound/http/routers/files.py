@@ -1,25 +1,35 @@
 """Routes for uploaded PDFs."""
 
 import asyncio
+import re
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Annotated
 from urllib.parse import unquote_to_bytes
 from uuid import UUID
 
-from fastapi import APIRouter, Header, Request, Response
+from fastapi import APIRouter, Header, Query, Request, Response
 
 from .....domain.errors import ApplicationError, FieldError, ProblemCode
-from .....domain.file import file_name_problem
+from .....domain.file import StoredFile, file_name_problem
+from .....domain.file_filter import FileFilter, FileRunState
 from ..authenticated_route import AuthenticatedRoute
 from ..middleware import content_length
 from ..paging import DEFAULT_LIMIT, Cursor, Limit, split_page
-from ..pdf_response import PDF_MEDIA_TYPE, PDF_RESPONSE, PdfResponse
+from ..pdf_response import (
+    PARTIAL_PDF_RESPONSE,
+    PDF_MEDIA_TYPE,
+    PDF_RESPONSE,
+    PdfResponse,
+)
 from ..problems import Responses, problems
-from ..schemas.file import FileBody, FilePageBody
-from ..services import ServicesDependency, SessionDependency
+from ..schemas.file import FileBody, FilePageBody, StorageUsageBody
+from ..services import Services, ServicesDependency, SessionDependency
 
 router = APIRouter(tags=["Files"], route_class=AuthenticatedRoute)
+
+# One range of bytes, such as `bytes=0-99`, `bytes=100-` or `bytes=-500`.
+_BYTE_RANGE = re.compile(r"bytes=(\d{0,18})-(\d{0,18})")
 
 _EXISTING_FILE_RESPONSE: Responses = {
     200: {"description": "Your account already has this PDF.", "model": FileBody}
@@ -32,13 +42,31 @@ def list_files(
     services: ServicesDependency,
     limit: Limit = DEFAULT_LIMIT,
     cursor: Cursor = None,
+    q: Annotated[str | None, Query(min_length=1, max_length=255)] = None,
+    status: Annotated[
+        list[FileRunState] | None, Query(min_length=1, max_length=6)
+    ] = None,
 ) -> FilePageBody:
-    """List the user's files, newest first."""
-    found = services.files.list_files(session.user_id, limit + 1, cursor)
+    """List the user's files, newest first, with the newest run of each."""
+    file_filter = FileFilter(q, frozenset(status or ()))
+    found = services.files.list_files(session.user_id, limit + 1, cursor, file_filter)
     page, next_cursor = split_page(found, limit)
     return FilePageBody(
-        items=[FileBody.from_domain(file) for file in page], next_cursor=next_cursor
+        items=_describe(services, session.user_id, page), next_cursor=next_cursor
     )
+
+
+@router.get(
+    "/users/me/usage",
+    operation_id="getStorageUsage",
+    tags=["Account"],
+    responses=problems(401),
+)
+def get_storage_usage(
+    session: SessionDependency, services: ServicesDependency
+) -> StorageUsageBody:
+    """Show what the user stores, and the limits of their quota."""
+    return StorageUsageBody.from_domain(services.files.usage(session.user_id))
 
 
 @router.post(
@@ -87,9 +115,11 @@ async def upload_file(
             file, is_new = await services.files.upload(
                 session.user_id, name, Path(body.name)
             )
-    if not is_new:
-        response.status_code = 200
-    return FileBody.from_domain(file)
+    if is_new:
+        return FileBody.from_domain(file, None)
+    response.status_code = 200
+    described = await asyncio.to_thread(_describe, services, session.user_id, [file])
+    return described[0]
 
 
 @router.get("/files/{file_id}", operation_id="getFile", responses=problems(401, 404))
@@ -97,7 +127,9 @@ def get_file(
     file_id: UUID, session: SessionDependency, services: ServicesDependency
 ) -> FileBody:
     """Show a file."""
-    return FileBody.from_domain(services.files.get(session.user_id, file_id))
+    return _describe(
+        services, session.user_id, [services.files.get(session.user_id, file_id)]
+    )[0]
 
 
 @router.delete(
@@ -117,13 +149,63 @@ def delete_file(
     "/files/{file_id}/content",
     operation_id="downloadFile",
     response_class=Response,
-    responses=PDF_RESPONSE | problems(401, 404),
+    responses=PDF_RESPONSE | PARTIAL_PDF_RESPONSE | problems(401, 404),
 )
 def download_file(
+    file_id: UUID,
+    session: SessionDependency,
+    services: ServicesDependency,
+    byte_range: Annotated[
+        str | None, Header(alias="range", min_length=1, max_length=64)
+    ] = None,
+) -> Response:
+    """Download the original PDF, or one range of its bytes."""
+    download = services.files.download(
+        session.user_id, file_id, _read_range(byte_range)
+    )
+    return PdfResponse(download, accept_ranges=True)
+
+
+_THUMBNAIL_MEDIA_TYPE = "image/jpeg"
+
+_THUMBNAIL_RESPONSE: Responses = {
+    200: {
+        "description": "The picture.",
+        "content": {
+            _THUMBNAIL_MEDIA_TYPE: {"schema": {"type": "string", "format": "binary"}}
+        },
+    }
+}
+
+
+@router.get(
+    "/files/{file_id}/thumbnail",
+    operation_id="getFileThumbnail",
+    response_class=Response,
+    responses=_THUMBNAIL_RESPONSE | problems(401, 404),
+)
+async def get_file_thumbnail(
     file_id: UUID, session: SessionDependency, services: ServicesDependency
 ) -> Response:
-    """Download the original PDF."""
-    return PdfResponse(services.files.download(session.user_id, file_id))
+    """Get a picture of the original's first page."""
+    image = await services.files.thumbnail(session.user_id, file_id)
+    return Response(image, media_type=_THUMBNAIL_MEDIA_TYPE)
+
+
+def _describe(
+    services: Services, user_id: UUID, files: list[StoredFile]
+) -> list[FileBody]:
+    latest = services.runs.latest_runs(user_id, [file.id for file in files])
+    return [FileBody.from_domain(file, latest.get(file.id)) for file in files]
+
+
+def _read_range(value: str | None) -> tuple[int | None, int | None] | None:
+    """Read one byte range. Others, and several ranges, mean the whole PDF."""
+    match = None if value is None else _BYTE_RANGE.fullmatch(value.strip())
+    if match is None or match.group(0) == "bytes=-":
+        return None
+    first, last = match.groups()
+    return (int(first) if first else None, int(last) if last else None)
 
 
 def _read_name(value: str) -> str:

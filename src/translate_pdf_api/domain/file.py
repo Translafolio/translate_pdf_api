@@ -8,6 +8,8 @@ from uuid import UUID
 
 MAX_FILES = 10_000
 MAX_NAME_LENGTH = 255
+# The largest first-page picture kept for a PDF.
+MAX_THUMBNAIL_BYTES = 4 * 1024 * 1024
 
 # Embeddings, overrides and isolates can reorder a name and so disguise its extension.
 # The plain direction marks of right-to-left text can't, and stay allowed.
@@ -64,6 +66,61 @@ class StorageQuota:
 
 
 @dataclass(frozen=True)
+class StorageTotals:
+    """What one user's storage holds.
+
+    `used_bytes` is what the quota counts: every file in full, and edited PDFs. The
+    other byte counts split the files by the status of their latest run.
+    """
+
+    file_count: int
+    page_count: int
+    used_bytes: int
+    translated_bytes: int
+    in_progress_bytes: int
+    edited_bytes: int
+
+
+@dataclass(frozen=True)
+class StorageUsage:
+    """A user's storage next to the limits of their quota."""
+
+    totals: StorageTotals
+    quota: StorageQuota
+
+
+@dataclass(frozen=True)
+class ByteRange:
+    """Consecutive bytes of a file, both ends included."""
+
+    start: int
+    end: int
+
+    @property
+    def length(self) -> int:
+        """Count the bytes."""
+        return self.end - self.start + 1
+
+
+def resolve_range(first: int | None, last: int | None, size: int) -> ByteRange | None:
+    """Turn the ends a client asked for into bytes of a file of this size.
+
+    A missing first end asks for the last `last` bytes, and a missing last end for
+    everything from `first`. Return None when no byte of the file is asked for.
+    """
+    if size <= 0:
+        return None
+    if first is None:
+        if last is None or last <= 0:
+            return None
+        return ByteRange(max(size - last, 0), size - 1)
+    if first >= size or (last is not None and last < first):
+        return None
+    end = size - 1 if last is None else min(last, size - 1)
+    return ByteRange(first, end)
+
+
+@dataclass(frozen=True)
 class Download:
     """A PDF and the name to save it under."""
 
@@ -73,8 +130,13 @@ class Download:
 
 @dataclass(frozen=True)
 class StreamedDownload:
-    """A PDF that is read piece by piece, as it may be too large for memory."""
+    """A PDF that is read piece by piece, as it may be too large for memory.
+
+    `size_bytes` is the size of the whole PDF. With `part`, the pieces hold only
+    those bytes.
+    """
 
     name: str
     size_bytes: int
     chunks: Iterator[bytes]
+    part: ByteRange | None = None

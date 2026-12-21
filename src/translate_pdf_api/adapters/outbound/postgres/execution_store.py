@@ -10,6 +10,7 @@ from ....domain.run import (
     MAX_RUN_ATTEMPTS,
     EventDetails,
     RunError,
+    RunErrorCause,
     RunEventType,
     RunStatus,
 )
@@ -205,11 +206,13 @@ class PostgresExecutionStore:
             )
             end_rendering(cursor, claim.run_id)
 
-    def fail(self, claim: Claim, error: RunError) -> None:
+    def fail(
+        self, claim: Claim, error: RunError, cause: RunErrorCause | None = None
+    ) -> None:
         """Finish a run that can't be completed, or a rendering, which keeps the result."""
         with self._database.transaction() as cursor:
             _lock(cursor, claim)
-            finish_run(cursor, claim.run_id, RunStatus.FAILED, error)
+            finish_run(cursor, claim.run_id, RunStatus.FAILED, error, cause)
 
     def cancel(self, claim: Claim) -> None:
         """Finish a run that the user canceled, or a rendering, which keeps the result."""

@@ -175,12 +175,16 @@ CREATE TABLE api.file_contents (
     content BYTEA NOT NULL,
     size_bytes INTEGER NOT NULL GENERATED ALWAYS AS (octet_length(content)) STORED,
     page_count INTEGER NOT NULL,
+    -- A JPEG of the first page for lists, drawn on first request.
+    thumbnail BYTEA,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT chk_file_content_sha256_len CHECK (octet_length(sha256) = 32),
     CONSTRAINT chk_file_content_header
         CHECK (substring(content FROM 1 FOR 5) = decode('255044462d', 'hex')),
-    CONSTRAINT chk_file_content_pages CHECK (page_count BETWEEN 1 AND 1500)
+    CONSTRAINT chk_file_content_pages CHECK (page_count BETWEEN 1 AND 1500),
+    CONSTRAINT chk_file_content_thumbnail
+        CHECK (thumbnail IS NULL OR octet_length(thumbnail) BETWEEN 1 AND 4194304)
 );
 
 -- PDFs are already compressed, so compressing them again only costs time.
@@ -239,6 +243,8 @@ CREATE TABLE api.runs (
     result_cache_key BYTEA REFERENCES public.text2pdf_cache (cache_key) ON DELETE SET NULL,
     cache_hit BOOLEAN,
     error_code VARCHAR(50),
+    -- The model provider's part in a failure, such as a refused key. Never its message.
+    error_cause VARCHAR(30),
     -- Set while pages of a completed run are rendered again with its edits. The run is
     -- then queued or running, keeps its result, and is completed again at the end.
     rendering BOOLEAN NOT NULL DEFAULT FALSE,
@@ -257,6 +263,7 @@ CREATE TABLE api.runs (
         (status IN ('completed', 'failed', 'canceled')) = (finished_at IS NOT NULL)
     ),
     CONSTRAINT chk_run_error CHECK ((status = 'failed') = (error_code IS NOT NULL)),
+    CONSTRAINT chk_run_error_cause CHECK (error_cause IS NULL OR error_code IS NOT NULL),
     CONSTRAINT chk_run_cache_hit
         CHECK ((status = 'completed' OR rendering) = (cache_hit IS NOT NULL)),
     CONSTRAINT chk_run_rendering CHECK (NOT rendering OR status IN ('queued', 'running')),
@@ -394,5 +401,8 @@ GRANT SELECT, INSERT, UPDATE, DELETE
 GRANT SELECT, INSERT, UPDATE, DELETE ON api.edited_results TO :"app_user";
 
 GRANT SELECT, INSERT, UPDATE (published_at) ON api.run_events TO :"app_user";
+
+-- Thumbnails are drawn after the content is stored; nothing else of it changes.
+GRANT UPDATE (thumbnail) ON api.file_contents TO :"app_user";
 
 COMMIT;

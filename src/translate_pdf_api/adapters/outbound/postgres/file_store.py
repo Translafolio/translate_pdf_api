@@ -8,11 +8,18 @@ from uuid import UUID, uuid7
 from psycopg2.extensions import cursor as Cursor
 
 from ....domain.errors import ApplicationError, ProblemCode, not_found
-from ....domain.file import StorageQuota, StoredFile, StreamedDownload
+from ....domain.file import (
+    ByteRange,
+    StorageQuota,
+    StorageTotals,
+    StoredFile,
+    StreamedDownload,
+)
+from ....domain.file_filter import FileFilter
 from .content_copy import ContentCopy
 from .content_lock import lock_content
 from .database import Database
-from .storage_usage import storage_full, storage_usage
+from .storage_usage import storage_full, storage_totals, storage_usage
 
 # PDFs are read in pieces of this size, so that large ones never fill the memory.
 _CHUNK_BYTES = 1024 * 1024
@@ -101,21 +108,42 @@ class PostgresFileStore:
         return StoredFile(*row)
 
     def list_files(
-        self, user_id: UUID, limit: int, before: UUID | None
+        self, user_id: UUID, limit: int, before: UUID | None, file_filter: FileFilter
     ) -> list[StoredFile]:
-        """Return the user's files, newest first."""
+        """Return the user's files that match the filter, newest first."""
+        states = sorted(file_filter.states) or None
         with self._database.transaction() as cursor:
             cursor.execute(
                 """
                 SELECT f.id, f.name, c.size_bytes, c.page_count, f.created_at
                 FROM api.files f JOIN api.file_contents c ON c.sha256 = f.content_sha256
+                LEFT JOIN LATERAL (
+                    SELECT r.status FROM api.runs r
+                    WHERE r.file_id = f.id ORDER BY r.id DESC LIMIT 1
+                ) latest ON TRUE
                 WHERE f.owner_id = %(user)s
                   AND (%(before)s::uuid IS NULL OR f.id < %(before)s::uuid)
+                  AND (%(pattern)s::text IS NULL OR f.name ILIKE %(pattern)s::text)
+                  AND (
+                      %(states)s::text[] IS NULL
+                      OR COALESCE(latest.status::text, 'none') = ANY(%(states)s::text[])
+                  )
                 ORDER BY f.id DESC LIMIT %(limit)s
                 """,
-                {"user": user_id, "before": before, "limit": limit},
+                {
+                    "user": user_id,
+                    "before": before,
+                    "pattern": file_filter.name_pattern(),
+                    "states": states,
+                    "limit": limit,
+                },
             )
             return [StoredFile(*row) for row in cursor.fetchall()]
+
+    def storage_totals(self, user_id: UUID) -> StorageTotals:
+        """Count what the user's storage holds."""
+        with self._database.transaction() as cursor:
+            return storage_totals(cursor, user_id)
 
     def load_content(self, user_id: UUID, file_id: UUID) -> bytes:
         """Return the PDF of one of the user's files."""
@@ -133,21 +161,26 @@ class PostgresFileStore:
             raise not_found()
         return bytes(row[0])
 
-    def stream_content(self, user_id: UUID, file_id: UUID) -> StreamedDownload:
-        """Return the PDF of one of the user's files, read as it is sent."""
+    def stream_content(
+        self, user_id: UUID, file_id: UUID, part: ByteRange | None = None
+    ) -> StreamedDownload:
+        """Return the PDF of one of the user's files, or some of its bytes."""
         file = self.get_file(user_id, file_id)
-        chunks = self._read_chunks(user_id, file_id, file.size_bytes)
-        return StreamedDownload(file.name, file.size_bytes, chunks)
+        sent = part or ByteRange(0, file.size_bytes - 1)
+        chunks = self._read_chunks(user_id, file_id, sent)
+        return StreamedDownload(file.name, file.size_bytes, chunks, part)
 
     def _read_chunks(
-        self, user_id: UUID, file_id: UUID, size_bytes: int
+        self, user_id: UUID, file_id: UUID, sent: ByteRange
     ) -> Iterator[bytes]:
         """Read a content, borrowing a connection only while a piece is read.
 
         A content never changes, so the pieces always fit together. It can be deleted
         meanwhile, which ends the download with an error.
         """
-        for position in range(1, size_bytes + 1, _CHUNK_BYTES):
+        # SQL counts bytes from 1.
+        last = sent.end + 1
+        for position in range(sent.start + 1, last + 1, _CHUNK_BYTES):
             with self._database.transaction() as cursor:
                 cursor.execute(
                     """
@@ -156,12 +189,49 @@ class PostgresFileStore:
                     JOIN api.file_contents c ON c.sha256 = f.content_sha256
                     WHERE f.owner_id = %s AND f.id = %s
                     """,
-                    (position, _CHUNK_BYTES, user_id, file_id),
+                    (
+                        position,
+                        min(_CHUNK_BYTES, last - position + 1),
+                        user_id,
+                        file_id,
+                    ),
                 )
                 row = cursor.fetchone()
             if row is None:
                 raise not_found()
             yield bytes(row[0])
+
+    def get_thumbnail(self, user_id: UUID, file_id: UUID) -> bytes | None:
+        """Return the first-page picture of one of the user's files, if drawn."""
+        with self._database.transaction() as cursor:
+            cursor.execute(
+                """
+                SELECT c.thumbnail
+                FROM api.files f JOIN api.file_contents c ON c.sha256 = f.content_sha256
+                WHERE f.owner_id = %s AND f.id = %s
+                """,
+                (user_id, file_id),
+            )
+            row = cursor.fetchone()
+        if row is None:
+            raise not_found()
+        return None if row[0] is None else bytes(row[0])
+
+    def save_thumbnail(self, user_id: UUID, file_id: UUID, image: bytes) -> None:
+        """Keep a first-page picture with the content, unless one is kept already.
+
+        Equal PDFs share it, as they share the content.
+        """
+        with self._database.transaction() as cursor:
+            cursor.execute(
+                """
+                UPDATE api.file_contents c SET thumbnail = %s
+                FROM api.files f
+                WHERE f.content_sha256 = c.sha256 AND f.owner_id = %s AND f.id = %s
+                  AND c.thumbnail IS NULL
+                """,
+                (image, user_id, file_id),
+            )
 
     def delete_file(self, user_id: UUID, file_id: UUID) -> None:
         """Delete a file and its runs, and its content when nobody else uses it."""

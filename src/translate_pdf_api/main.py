@@ -96,6 +96,7 @@ async def _serve(app: FastAPI, config: Config) -> AsyncIterator[None]:
     # makes no LLM requests, and only it loads the SDK into its own process.
     os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
     from .adapters.outbound.translate_pdf.library import SdkLibrary, delete_user_cache
+    from .adapters.outbound.translate_pdf.model_catalog import SdkModelCatalog
 
     database = _database(config)
     broker = _broker(config)
@@ -115,6 +116,7 @@ async def _serve(app: FastAPI, config: Config) -> AsyncIterator[None]:
         PostgresLlmStore(database),
         AesKeyCipher(config.credentials_key),
         PublicEndpointPolicy(allow_private=config.allow_private_llm_hosts),
+        SdkModelCatalog(),
     )
     glossary = Glossary(library)
     app.state.services = Services(
