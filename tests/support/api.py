@@ -12,6 +12,7 @@ from translate_pdf_api.adapters.inbound.http.app import create_app
 from translate_pdf_api.adapters.inbound.http.services import Services
 from translate_pdf_api.adapters.inbound.http.spool import Spool
 from translate_pdf_api.application.accounts import Accounts
+from translate_pdf_api.application.editing import TextEditing
 from translate_pdf_api.application.files import Files
 from translate_pdf_api.application.glossary import Glossary
 from translate_pdf_api.application.live import LiveRuns
@@ -38,6 +39,7 @@ class ApiTestCase(unittest.TestCase):
         self.runs: Mock = create_autospec(Runs, instance=True)
         self.live: Mock = create_autospec(LiveRuns, instance=True)
         self.glossary: Mock = create_autospec(Glossary, instance=True)
+        self.editing: Mock = create_autospec(TextEditing, instance=True)
         self.is_healthy = Mock(return_value=True)
         self.app = create_app()
         self.app.state.services = Services(
@@ -47,6 +49,7 @@ class ApiTestCase(unittest.TestCase):
             runs=self.runs,
             live=self.live,
             glossary=self.glossary,
+            editing=self.editing,
             is_healthy=self.is_healthy,
             max_upload_bytes=MAX_UPLOAD_BYTES,
             upload_slots=asyncio.Semaphore(2),

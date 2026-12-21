@@ -125,7 +125,7 @@ class RunsTest(unittest.TestCase):
     def test_result(self) -> None:
         """The PDF is named after the file and the language."""
         self.store.get_result.return_value = FinishedResult(
-            "vol.1.pdf", "es-MX", b"key"
+            "vol.1.pdf", "es-MX", b"key", None
         )
         self.results.load_pdf.return_value = b"%PDF"
 
@@ -139,7 +139,9 @@ class RunsTest(unittest.TestCase):
         self.results.load_pdf.return_value = None
         for key in (None, b"key"):
             with self.subTest(key=key):
-                self.store.get_result.return_value = FinishedResult("a", "es-MX", key)
+                self.store.get_result.return_value = FinishedResult(
+                    "a", "es-MX", key, None
+                )
                 with self.assertRaises(ApplicationError) as caught:
                     self.runs.result(self.user_id, uuid7())
                 self.assertEqual(

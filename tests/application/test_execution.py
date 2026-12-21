@@ -20,6 +20,9 @@ from translate_pdf_api.application.ports import (
     LlmStore,
     Messenger,
     ModelAccess,
+    RenderFinished,
+    RenderInput,
+    RenderJob,
     RunLost,
     TranslationFailed,
     TranslationFinished,
@@ -76,7 +79,7 @@ class ScriptedTranslator:
 
     def __init__(
         self,
-        *updates: EventDetails | TranslationFinished,
+        *updates: EventDetails | TranslationFinished | RenderFinished,
         failure: Exception | None = None,
         seconds: float = 0,
     ) -> None:
@@ -84,6 +87,7 @@ class ScriptedTranslator:
         self._failure = failure
         self._seconds = seconds
         self.models: dict[LlmStep, ModelAccess] = {}
+        self.work: RenderInput | None = None
 
     async def translate(
         self,
@@ -96,7 +100,24 @@ class ScriptedTranslator:
         self.models = models
         await asyncio.sleep(self._seconds)
         for update in self._updates:
-            yield update
+            if not isinstance(update, RenderFinished):
+                yield update
+        if self._failure is not None:
+            raise self._failure
+
+    async def render(
+        self,
+        user_id: UUID,
+        content: bytes,
+        options: RunOptions,
+        models: dict[LlmStep, ModelAccess],
+        work: RenderInput,
+    ) -> AsyncGenerator[EventDetails | RenderFinished]:
+        """Remember the work, then report or fail."""
+        self.models, self.work = models, work
+        for update in self._updates:
+            if not isinstance(update, TranslationFinished):
+                yield update
         if self._failure is not None:
             raise self._failure
 
@@ -179,8 +200,8 @@ class RunExecutorTest(unittest.IsolatedAsyncioTestCase):
                 self.runs.release.assert_called_with(self.claim)
 
 
-class RunExecutorOutcomeTest(unittest.IsolatedAsyncioTestCase):
-    """How a run can end."""
+class OutcomeTestCase(unittest.IsolatedAsyncioTestCase):
+    """An executor with everything outside replaced."""
 
     def setUp(self) -> None:
         """A claim with one model, and everything outside replaced."""
@@ -228,6 +249,10 @@ class RunExecutorOutcomeTest(unittest.IsolatedAsyncioTestCase):
     def _assert_failed(self, error: RunError) -> None:
         self.runs.fail.assert_called_once_with(self.claim, error)
         self.runs.complete.assert_not_called()
+
+
+class RunExecutorOutcomeTest(OutcomeTestCase):
+    """How a run can end."""
 
     async def test_claim(self) -> None:
         """The claim of the store, whose new event is sent."""
@@ -382,3 +407,57 @@ class RunExecutorOutcomeTest(unittest.IsolatedAsyncioTestCase):
             await self._executor().execute(self.claim)
 
         self._assert_failed(RunError.CREDENTIAL_UNAVAILABLE)
+
+
+class RenderOutcomeTest(OutcomeTestCase):
+    """How rendering a completed run's pages again can end."""
+
+    def setUp(self) -> None:
+        """A claim to render page 2 with one edit."""
+        super().setUp()
+        self.claim = replace(self.claim, render=RenderJob(b"key", (2,)))
+        self._credential(base_url="https://llm.example.com")
+        self.block_id = uuid7()
+        self.runs.load_render_input.return_value = (
+            {self.block_id: "mine"},
+            b"%PDF-old",
+        )
+        self.files.load_content.return_value = b"%PDF-source"
+
+    async def test_saves_events_and_completes(self) -> None:
+        """The edits and the PDF before go to the translator; the new PDF is kept."""
+        progress = EventDetails(RunEventType.STEP_STARTED, RunStepName.RENDERING)
+        self.translator = ScriptedTranslator(progress, RenderFinished(b"%PDF-new"))
+
+        await self._executor().execute(self.claim)
+
+        self.assertEqual(
+            self.translator.work,
+            RenderInput(
+                self.claim.run_id, b"key", (2,), {self.block_id: "mine"}, b"%PDF-old"
+            ),
+        )
+        self.runs.add_event.assert_called_once_with(self.claim, progress)
+        self.runs.complete_render.assert_called_once_with(self.claim, b"%PDF-new")
+        self.runs.complete.assert_not_called()
+        self.runs.load_render_input.assert_called_once_with(self.claim)
+
+    async def test_result_gone(self) -> None:
+        """Without the stored PDF there is nothing to render on."""
+        self.claim = replace(self.claim, render=RenderJob(None, None))
+
+        await self._executor().execute(self.claim)
+
+        self._assert_failed(RunError.RENDERING_FAILED)
+        self.runs.load_render_input.assert_not_called()
+
+    async def test_render_failed(self) -> None:
+        """The translator's error ends the rendering."""
+        self.translator = ScriptedTranslator(
+            failure=TranslationFailed(RunError.RENDERING_FAILED)
+        )
+
+        await self._executor().execute(self.claim)
+
+        self._assert_failed(RunError.RENDERING_FAILED)
+        self.runs.complete_render.assert_not_called()

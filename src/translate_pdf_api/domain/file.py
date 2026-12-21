@@ -58,6 +58,10 @@ class StorageQuota:
         """Tell whether one more file fits next to the existing ones."""
         return files < self.max_files and used_bytes + new_bytes <= self.max_bytes
 
+    def is_full(self, used_bytes: int) -> bool:
+        """Tell whether nothing more fits, such as a PDF of unknown size."""
+        return used_bytes >= self.max_bytes
+
 
 @dataclass(frozen=True)
 class Download:

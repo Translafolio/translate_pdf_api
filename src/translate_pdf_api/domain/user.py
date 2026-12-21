@@ -5,6 +5,8 @@ from datetime import datetime, timedelta
 from uuid import UUID
 
 SESSION_LIFETIME = timedelta(days=7)
+# A session of a sign-in that asked to be remembered.
+REMEMBERED_SESSION_LIFETIME = timedelta(days=90)
 FREE_LOGIN_ATTEMPTS = 5
 MAX_LOGIN_DELAY = timedelta(minutes=15)
 # Failed sign-ins of a name are forgotten this long after the last one.

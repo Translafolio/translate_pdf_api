@@ -28,7 +28,7 @@ class ContractTest(unittest.TestCase):
             check_contract.main()
 
         self.assertEqual(
-            output.getvalue(), "The API matches the contract (27 operations)\n"
+            output.getvalue(), "The API matches the contract (31 operations)\n"
         )
 
     def test_as_a_script(self) -> None:

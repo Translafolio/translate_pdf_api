@@ -1,5 +1,6 @@
 """The ports, which every adapter has to follow."""
 
+from collections.abc import Mapping
 from uuid import UUID
 
 from translate_pdf_api.application import ports
@@ -49,7 +50,11 @@ _METHODS = {
         "request_cancel",
         "list_events",
         "get_result",
+        "get_editable",
+        "request_render",
     ],
+    "EditStore": ["load_edits", "save_edit", "delete_edit", "delete_unused"],
+    "BlockSource": ["load_blocks"],
     "ResultStore": ["load_pdf"],
     "ResultCleaner": ["delete_unused"],
     "EventFeed": ["follow"],
@@ -63,11 +68,13 @@ _METHODS = {
         "release",
         "add_event",
         "complete",
+        "load_render_input",
+        "complete_render",
         "fail",
         "cancel",
     ],
     "RecoveryStore": ["recover"],
-    "Translator": ["translate"],
+    "Translator": ["translate", "render"],
     "Clock": ["__call__"],
 }
 
@@ -84,7 +91,16 @@ _PARAMETERS = {
         "max_active",
     ],
     ("ExecutionStore", "complete"): ["claim", "cache_key", "sdk_run_id", "cache_hit"],
+    ("RunStore", "request_render"): [
+        "user_id",
+        "run_id",
+        "pages",
+        "max_active",
+        "quota",
+    ],
+    ("EditStore", "save_edit"): ["user_id", "run_id", "block_id", "text"],
     ("Translator", "translate"): ["user_id", "content", "options", "models"],
+    ("Translator", "render"): ["user_id", "content", "options", "models", "work"],
 }
 
 
@@ -121,13 +137,54 @@ class PortsTest(ModelTestCase):
             for name, signature in signatures_of(port).items():
                 with self.subTest(port=port.__name__, method=name):
                     self.assertTrue(signature.startswith("(self, user_id: "))
+        edits = signatures_of(ports.EditStore)
+        for name in ("load_edits", "save_edit", "delete_edit"):
+            with self.subTest(port="EditStore", method=name):
+                self.assertTrue(edits[name].startswith("(self, user_id: "))
+
+    def test_editable_run(self) -> None:
+        """Pages outside the file or the run's choice cannot be edited."""
+        every = ports.EditableRun(b"key", None, 3)
+        chosen = ports.EditableRun(b"key", (2, 3), 3)
+
+        self.assertEqual(
+            [every.has_page(page) for page in (0, 1, 3, 4)],
+            [False, True, True, False],
+        )
+        self.assertEqual(
+            [chosen.has_page(page) for page in (1, 2, 3)], [False, True, True]
+        )
 
     def test_models(self) -> None:
         """The values that cross the ports."""
         self.assert_dataclass(
             ports.FinishedResult,
-            {"file_name": str, "target_language": str, "cache_key": bytes | None},
+            {
+                "file_name": str,
+                "target_language": str,
+                "cache_key": bytes | None,
+                "edited": bytes | None,
+            },
         )
+        self.assert_dataclass(
+            ports.EditableRun,
+            {"cache_key": bytes, "pages": tuple[int, ...] | None, "page_count": int},
+        )
+        self.assert_dataclass(
+            ports.RenderJob,
+            {"cache_key": bytes | None, "pages": tuple[int, ...] | None},
+        )
+        self.assert_dataclass(
+            ports.RenderInput,
+            {
+                "run_id": UUID,
+                "cache_key": bytes,
+                "pages": tuple[int, ...] | None,
+                "edits": Mapping[UUID, str],
+                "base_pdf": bytes | None,
+            },
+        )
+        self.assert_dataclass(ports.RenderFinished, {"content": bytes})
         self.assert_dataclass(
             ports.UnsentEvent,
             {"run_id": UUID, "sequence": int, "type": RunEventType},
@@ -141,7 +198,9 @@ class PortsTest(ModelTestCase):
                 "file_id": UUID,
                 "options": RunOptions,
                 "llm": LlmSettings,
+                "render": ports.RenderJob | None,
             },
+            {"render": None},
         )
         self.assert_dataclass(ports.Recovered, {"runs": int, "jobs": int})
         self.assert_dataclass(

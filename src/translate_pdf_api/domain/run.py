@@ -170,6 +170,8 @@ class Run:
     id: UUID
     file_id: UUID
     status: RunStatus
+    # Whether a queued or running status is that of rendering pages again.
+    rendering: bool
     options: RunOptions
     llm: LlmSettings
     steps: tuple[RunStep, ...]
@@ -188,20 +190,23 @@ def step_progress(
     """Work out each step's state from the last event it reported.
 
     With a full cache hit no step runs, because the work of all three was done before.
+    Only rendering the pages again reports a step after that, which then counts.
     """
-    if cache_hit is not None:
-        return tuple(
-            RunStep(
-                name,
-                StepStatus.COMPLETED,
-                cache_hit.completed_pages or 0,
-                cache_hit.cached_pages or 0,
-                cache_hit.total_pages,
-            )
-            for name in RunStepName
-        )
     return tuple(
-        _step_from_event(name, status, last_events.get(name)) for name in RunStepName
+        _step_from_cache_hit(name, cache_hit)
+        if cache_hit is not None and name not in last_events
+        else _step_from_event(name, status, last_events.get(name))
+        for name in RunStepName
+    )
+
+
+def _step_from_cache_hit(name: RunStepName, cache_hit: EventDetails) -> RunStep:
+    return RunStep(
+        name,
+        StepStatus.COMPLETED,
+        cache_hit.completed_pages or 0,
+        cache_hit.cached_pages or 0,
+        cache_hit.total_pages,
     )
 
 

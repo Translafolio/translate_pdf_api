@@ -23,6 +23,8 @@ from translate_pdf_api.adapters.outbound.translate_pdf.translator import (
 )
 from translate_pdf_api.application.ports import (
     ModelAccess,
+    RenderFinished,
+    RenderInput,
     TranslationFailed,
     TranslationFinished,
     Translator,
@@ -167,7 +169,9 @@ print(json.dumps({"result": {"cache_key": job["models"]["ocr"]["api_key"].encode
             True,
         )
 
-        job = self.translator._job(self.user_id, options, {LlmStep.OCR: _MODEL})
+        job = self.translator._job(
+            self.user_id, options, {LlmStep.OCR: _MODEL}, None
+        )
 
         self.assertEqual(
             job,
@@ -193,11 +197,87 @@ print(json.dumps({"result": {"cache_key": job["models"]["ocr"]["api_key"].encode
                 "pages": [2],
                 "series": "S",
                 "no_cache": True,
+                "render": None,
             },
         )
         self.assertIsNone(
-            self.translator._job(self.user_id, RunOptions("a", "b"), {})["pages"]
+            self.translator._job(self.user_id, RunOptions("a", "b"), {}, None)[
+                "pages"
+            ]
         )
+
+    async def _render(
+        self, work: RenderInput
+    ) -> list[EventDetails | RenderFinished]:
+        updates = self.translator.render(
+            self.user_id, b"%PDF-source", RunOptions("eng", "es-MX"), _MODELS, work
+        )
+        found: list[EventDetails | RenderFinished] = []
+        async with asyncio.timeout(30), aclosing(updates):
+            async for update in updates:
+                found.append(update)
+                if isinstance(update, RenderFinished):
+                    break
+        return found
+
+    async def test_render(self) -> None:
+        """The job, the PDF rendered before and the file go in; the new PDF comes out."""
+        block_id = uuid7()
+        work = RenderInput(uuid7(), b"\x01\x02", (2, 3), {block_id: "mine"}, b"%PDF-old")
+        script = f"""
+import json, sys
+job = json.loads(sys.stdin.buffer.readline())
+render = job["render"]
+base = sys.stdin.buffer.read(render["base_size"])
+source = sys.stdin.buffer.read()
+expected = {{"run_id": {str(work.run_id)!r}, "cache_key": "0102", "pages": [2, 3],
+    "edits": {{{str(block_id)!r}: "mine"}}, "base_size": 8}}
+right = render == expected and base == b"%PDF-old" and source == b"%PDF-source"
+print(json.dumps({{"event": {{"type": "step_started", "step": "rendering", "page": None,
+    "completed_pages": None, "cached_pages": None, "total_pages": 2, "error": None}}}}))
+open("rendered.pdf", "wb").write(b"%PDF-new" if right else b"wrong")
+print(json.dumps({{"rendered": {{"page_count": 3}}}}))
+"""
+        with _child(script):
+            updates = await self._render(work)
+
+        self.assertEqual(
+            updates,
+            [
+                EventDetails(
+                    RunEventType.STEP_STARTED, RunStepName.RENDERING, total_pages=2
+                ),
+                RenderFinished(b"%PDF-new"),
+            ],
+        )
+
+    async def test_render_without_a_previous_pdf(self) -> None:
+        """Every page, and no bytes before the file."""
+        work = RenderInput(uuid7(), b"\xff", None, {}, None)
+        script = """
+import json, sys
+render = json.loads(sys.stdin.buffer.readline())["render"]
+right = render["pages"] is None and render["base_size"] == 0
+right = right and sys.stdin.buffer.read() == b"%PDF-source"
+open("rendered.pdf", "wb").write(b"%PDF-all" if right else b"wrong")
+print(json.dumps({"rendered": {"page_count": 1}}))
+"""
+        with _child(script):
+            self.assertEqual(await self._render(work), [RenderFinished(b"%PDF-all")])
+
+    async def test_render_failure(self) -> None:
+        """The error of the child."""
+        failure: UpdateJson = {
+            "failure": {"error": "rendering_failed", "kind": "ValueError"}
+        }
+        work = RenderInput(uuid7(), b"\xff", None, {}, None)
+
+        with _child(_writing(failure)), self.assertLogs(
+            translator.logger, "WARNING"
+        ), self.assertRaises(TranslationFailed) as caught:
+            await self._render(work)
+
+        self.assertEqual(caught.exception.error, RunError.RENDERING_FAILED)
 
     async def test_log_lines(self) -> None:
         """The SDK's lines appear in the worker's log."""

@@ -40,8 +40,20 @@ class MessagesTest(ModelTestCase):
                 "pages": list[int] | None,
                 "series": str | None,
                 "no_cache": bool,
+                "render": messages.RenderJson | None,
             },
         )
+        self.assert_fields(
+            messages.RenderJson,
+            {
+                "run_id": str,
+                "cache_key": str,
+                "pages": list[int] | None,
+                "edits": dict[str, str],
+                "base_size": int,
+            },
+        )
+        self.assertEqual(messages.RENDERED_FILE_NAME, "rendered.pdf")
 
     def test_updates(self) -> None:
         """What it answers."""
@@ -61,6 +73,7 @@ class MessagesTest(ModelTestCase):
             messages.ResultJson,
             {"cache_key": str, "sdk_run_id": int | None, "cache_hit": bool},
         )
+        self.assert_fields(messages.RenderedJson, {"page_count": int})
         self.assert_fields(messages.FailureJson, {"error": str, "kind": str})
         self.assert_fields(
             messages.LogJson, {"logger": str, "level": int, "message": str}
@@ -70,6 +83,7 @@ class MessagesTest(ModelTestCase):
             {
                 "event": messages.EventJson,
                 "result": messages.ResultJson,
+                "rendered": messages.RenderedJson,
                 "failure": messages.FailureJson,
                 "log": messages.LogJson,
             },

@@ -4,9 +4,12 @@ import json
 import os
 import resource
 import sys
+import tempfile
 import unittest
 from io import BytesIO, StringIO
+from pathlib import Path
 from unittest.mock import Mock, patch
+from uuid import uuid7
 
 from translate_pdf.sdk import v1
 from translate_pdf.sdk.v1 import (
@@ -15,6 +18,8 @@ from translate_pdf.sdk.v1 import (
     RunEvent,
     RunEventKind,
     RunStep,
+    TextBlock,
+    TextEdit,
 )
 
 from translate_pdf_api.adapters.outbound.translate_pdf import (
@@ -23,9 +28,11 @@ from translate_pdf_api.adapters.outbound.translate_pdf import (
     sandbox,
     translate_process,
 )
+from translate_pdf_api.adapters.outbound.translate_pdf.library import machine_block
 from translate_pdf_api.adapters.outbound.translate_pdf.messages import (
     JobJson,
     ModelJson,
+    RenderJson,
     UpdateJson,
 )
 from translate_pdf_api.adapters.outbound.translate_pdf.translate_process import (
@@ -66,6 +73,7 @@ def _job(series: str | None) -> JobJson:
         "pages": None,
         "series": series,
         "no_cache": False,
+        "render": None,
     }
 
 
@@ -209,8 +217,8 @@ class ModelConfigTest(unittest.TestCase):
         self.assertEqual(config.application_name, "translate_pdf_api run")
 
 
-class MainTest(unittest.TestCase):
-    """The process from its job to its result."""
+class ProcessTestCase(unittest.TestCase):
+    """A process whose surroundings and SDK are replaced."""
 
     def setUp(self) -> None:
         """Keep what the process does to itself away from the tests."""
@@ -240,6 +248,10 @@ class MainTest(unittest.TestCase):
 
     def _written(self) -> list[UpdateJson]:
         return [json.loads(line) for line in self.output.getvalue().splitlines()]
+
+
+class MainTest(ProcessTestCase):
+    """The process from its job to its result."""
 
     def test_result(self) -> None:
         """Isolated, without core dumps, and with a fixed file name."""
@@ -334,3 +346,88 @@ class MainTest(unittest.TestCase):
             run_as_script(translate_process.__name__)
 
         self.assertIn("result", self._written()[0])
+
+
+class RenderTest(ProcessTestCase):
+    """The process that renders a completed run's pages again."""
+
+    def setUp(self) -> None:
+        """A job to render page 2 with one edit, in a directory of its own."""
+        super().setUp()
+        self.run_id = uuid7()
+        self.blocks = [
+            TextBlock(2, 0, "Hello", "Hola", 1.0, 2.0, 3.0, 4.0),
+            TextBlock(2, 1, "Bye", "Adiós", 1.0, 9.0, 3.0, 4.0),
+        ]
+        edited = machine_block(self.blocks[1]).id_in(self.run_id)
+        self.render: RenderJson = {
+            "run_id": str(self.run_id),
+            "cache_key": "ab",
+            "pages": [2],
+            "edits": {str(edited): "Chao", str(uuid7()): "stale"},
+            "base_size": 8,
+        }
+        self.sdk.return_value.load_text_blocks.return_value = self.blocks
+        rendered = self.sdk.return_value.render_pdf.return_value
+        rendered.content, rendered.page_count = b"%PDF-new", 3
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(directory.name)
+        self._send(b"%PDF-old")
+
+    def _send(self, base: bytes) -> None:
+        self.job["render"] = self.render | {"base_size": len(base)}
+        self.stdin.buffer = BytesIO(
+            json.dumps(self.job).encode() + b"\n" + base + b"%PDF-content"
+        )
+
+    def test_rendered(self) -> None:
+        """Only edits of blocks read the same way, and the PDF is left behind."""
+        translate_process.main()
+
+        self.assertEqual(self._written(), [{"rendered": {"page_count": 3}}])
+        self.assertEqual(Path("rendered.pdf").read_bytes(), b"%PDF-new")
+        self.sdk.return_value.translate.assert_not_called()
+        self.sdk.return_value.load_text_blocks.assert_called_once_with("ab")
+        call = self.sdk.return_value.render_pdf.call_args
+        self.assertEqual(
+            call.args, (b"%PDF-content", "ab", [TextEdit(2, 1, "Bye", "Chao")])
+        )
+        self.assertEqual(
+            (call.kwargs["pages"], call.kwargs["base_pdf"], call.kwargs["file_name"]),
+            ((2,), b"%PDF-old", "document.pdf"),
+        )
+
+    def test_every_page_without_a_previous_pdf(self) -> None:
+        """No pages and no bytes before the file."""
+        self.render["pages"] = None
+        self._send(b"")
+
+        translate_process.main()
+
+        call = self.sdk.return_value.render_pdf.call_args
+        self.assertEqual((call.kwargs["pages"], call.kwargs["base_pdf"]), (None, None))
+
+    def test_gone(self) -> None:
+        """Without the stored PDF, the rendering fails."""
+        self.sdk.return_value.load_text_blocks.return_value = None
+
+        with self.assertRaises(SystemExit) as caught:
+            translate_process.main()
+
+        self.assertEqual(caught.exception.code, 1)
+        self.assertEqual(
+            self._written(),
+            [{"failure": {"error": "rendering_failed", "kind": "LookupError"}}],
+        )
+
+    def test_worker_gone(self) -> None:
+        """Nobody waits for the PDF."""
+        self.sdk.return_value.render_pdf.side_effect = BrokenPipeError
+
+        with self.assertRaises(SystemExit) as caught:
+            translate_process.main()
+
+        self.assertEqual(caught.exception.code, 1)
+        self.assertEqual(self.output.getvalue(), "")

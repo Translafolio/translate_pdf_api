@@ -21,6 +21,7 @@ from .adapters.outbound.crypto.passwords import Argon2PasswordHasher
 from .adapters.outbound.disk.temporary_files import own_temporary_directory
 from .adapters.outbound.network.endpoint_policy import PublicEndpointPolicy
 from .adapters.outbound.postgres.database import Database
+from .adapters.outbound.postgres.edit_store import PostgresEditStore
 from .adapters.outbound.postgres.execution_store import PostgresExecutionStore
 from .adapters.outbound.postgres.file_store import PostgresFileStore
 from .adapters.outbound.postgres.llm_store import PostgresLlmStore
@@ -36,6 +37,7 @@ from .adapters.outbound.translate_pdf.sandbox import landlock_version
 from .adapters.outbound.translate_pdf.translator import ProcessTranslator
 from .application.accounts import Accounts
 from .application.cache_cleanup import CacheCleanup
+from .application.editing import TextEditing
 from .application.execution import RunExecutor
 from .application.files import Files
 from .application.glossary import Glossary
@@ -102,6 +104,7 @@ async def _serve(app: FastAPI, config: Config) -> AsyncIterator[None]:
     library = SdkLibrary(database)
     files = PostgresFileStore(database)
     runs = PostgresRunStore(database)
+    edits = PostgresEditStore(database)
     accounts = Accounts(
         PostgresUserStore(database, delete_user_cache),
         Argon2PasswordHasher(),
@@ -123,6 +126,13 @@ async def _serve(app: FastAPI, config: Config) -> AsyncIterator[None]:
             StorageQuota(config.max_user_storage_bytes),
         ),
         runs=Runs(runs, files, library, llm, glossary, messenger),
+        editing=TextEditing(
+            runs,
+            edits,
+            library,
+            messenger,
+            StorageQuota(config.max_user_storage_bytes),
+        ),
         live=LiveRuns(runs, accounts, feed),
         glossary=glossary,
         is_healthy=database.is_available,
@@ -138,7 +148,7 @@ async def _serve(app: FastAPI, config: Config) -> AsyncIterator[None]:
         asyncio.create_task(feed.run()),
         asyncio.create_task(recovery.run()),
         # Here as well, since only this process loads the SDK.
-        asyncio.create_task(CacheCleanup(library).run()),
+        asyncio.create_task(CacheCleanup(library, edits).run()),
     )
     try:
         with own_temporary_directory():

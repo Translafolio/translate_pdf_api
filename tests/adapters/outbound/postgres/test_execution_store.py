@@ -27,15 +27,18 @@ from translate_pdf_api.application.ports import (
     ExecutionStore,
     Recovered,
     RecoveryStore,
+    RenderJob,
     RunLost,
 )
 from translate_pdf_api.domain.file import StorageQuota
 from translate_pdf_api.domain.llm import LlmSettings, LlmStepSettings
 from translate_pdf_api.domain.run import (
+    MAX_RUN_ATTEMPTS,
     EventDetails,
     RunError,
     RunEventType,
     RunOptions,
+    RunStepName,
 )
 
 from ....support.database import DatabaseTestCase
@@ -288,6 +291,164 @@ class PostgresExecutionWriteTest(DatabaseTestCase):
             )
         self.assertEqual(
             self.store.recover(_LOST_AFTER, _RESEND_AFTER), Recovered(0, 1)
+        )
+
+
+class PostgresRenderWriteTest(DatabaseTestCase):
+    """What the worker writes while it renders a completed run's pages again."""
+
+    def setUp(self) -> None:
+        """Queue the rendering of page 2 of a completed run."""
+        super().setUp()
+        self.user_id = self.new_user().id
+        run, self.key = self.completed_run(self.user_id)
+        self.run_id = run.id
+        self.runs = PostgresRunStore(self.database)
+        self.runs.request_render(
+            self.user_id, self.run_id, (2,), 3, StorageQuota(1024 * 1024)
+        )
+        self.store = PostgresExecutionStore(self.database)
+
+    def _claim(self) -> Claim:
+        claim = self.store.claim(self.run_id)
+        if claim is None:
+            self.fail("The rendering was not queued")
+        return claim
+
+    def _events(self) -> list[tuple[str, str | None]]:
+        events = self.runs.list_events(self.user_id, self.run_id, 0, 100)
+        return [
+            (event.details.type.value, None if event.details.step is None else event.details.step.value)
+            for event in events
+        ]
+
+    def _state(self) -> tuple[object, ...]:
+        with self.admin() as cursor:
+            cursor.execute(
+                "SELECT status, rendering, render_pages, error_code,"
+                " finished_at IS NOT NULL, result_cache_key FROM api.runs"
+            )
+            row = cursor.fetchone()
+        if row is None:
+            self.fail("The run is gone")
+        return (*row[:5], bytes(row[5]))
+
+    def _completed_again(self) -> tuple[object, ...]:
+        return ("completed", False, None, None, True, self.key)
+
+    def test_claim_holds_the_rendering(self) -> None:
+        """The pages and the result, without starting the run over."""
+        claim = self._claim()
+
+        self.assertEqual(claim.render, RenderJob(self.key, (2,)))
+        self.assertEqual(claim.attempt, 1)
+        self.assertNotIn(("run_started", None), self._events()[3:])
+        self.assertEqual(self._events()[-1], ("run_queued", None))
+
+    def test_claim_of_every_page(self) -> None:
+        """No pages means all of them."""
+        with self.admin() as cursor:
+            cursor.execute("UPDATE api.runs SET render_pages = NULL")
+
+        self.assertEqual(self._claim().render, RenderJob(self.key, None))
+
+    def test_edits_and_previous_pdf(self) -> None:
+        """The run's edits, and the PDF rendered with them before, if any."""
+        block_id = uuid4()
+        with self.admin() as cursor:
+            cursor.execute(
+                "INSERT INTO api.run_edits (run_id, block_id, translated_text)"
+                " VALUES (%s, %s, 'mine')",
+                (self.run_id, block_id),
+            )
+        claim = self._claim()
+
+        self.assertEqual(self.store.load_render_input(claim), ({block_id: "mine"}, None))
+        self.store.complete_render(claim, b"%PDF-first")
+        self.runs.request_render(
+            self.user_id, self.run_id, None, 3, StorageQuota(1024 * 1024)
+        )
+        claim = self._claim()
+        self.assertEqual(
+            self.store.load_render_input(claim), ({block_id: "mine"}, b"%PDF-first")
+        )
+
+    def test_complete(self) -> None:
+        """The PDF is kept and the run is completed again."""
+        claim = self._claim()
+        self.store.add_event(
+            claim, EventDetails(RunEventType.STEP_STARTED, RunStepName.RENDERING)
+        )
+
+        self.store.complete_render(claim, b"%PDF-edited")
+        self.store.complete_render(self._again(), b"%PDF-newer")
+
+        self.assertEqual(self._state(), self._completed_again())
+        self.assertEqual(
+            bytes(self.value("SELECT content FROM api.edited_results")), b"%PDF-newer"
+        )
+        self.assertEqual(self._events()[-1], ("run_completed", None))
+        with self.assertRaises(RunLost):
+            self.store.complete_render(claim, b"%PDF-late")
+
+    def _again(self) -> Claim:
+        self.runs.request_render(
+            self.user_id, self.run_id, (1,), 3, StorageQuota(1024 * 1024)
+        )
+        return self._claim()
+
+    def test_failure_keeps_the_result(self) -> None:
+        """The rendering step fails once, and the run is completed again."""
+        claim = self._claim()
+
+        self.store.fail(claim, RunError.RENDERING_FAILED)
+
+        self.assertEqual(self._state(), self._completed_again())
+        self.assertEqual(
+            self._events()[-2:],
+            [("step_failed", "rendering"), ("run_completed", None)],
+        )
+        claim = self._again()
+        self.store.add_event(
+            claim,
+            EventDetails(
+                RunEventType.STEP_FAILED,
+                RunStepName.RENDERING,
+                error=RunError.RENDERING_FAILED,
+            ),
+        )
+        self.store.fail(claim, RunError.RENDERING_FAILED)
+        self.assertEqual(
+            [event for event in self._events() if event[0] == "step_failed"],
+            [("step_failed", "rendering")] * 2,
+        )
+
+    def test_cancel_keeps_the_result(self) -> None:
+        """Canceling, also while released, completes the run again."""
+        self.store.cancel(self._claim())
+
+        self.assertEqual(self._state(), self._completed_again())
+        self.assertEqual(self._events()[-1], ("run_completed", None))
+
+        claim = self._again()
+        self.runs.request_cancel(self.user_id, self.run_id)
+        self.store.release(claim)
+        self.assertEqual(self._state(), self._completed_again())
+
+    def test_lost_too_often(self) -> None:
+        """The rendering fails, and the run keeps its result."""
+        self._claim()
+        with self.admin() as cursor:
+            cursor.execute(
+                "UPDATE api.runs SET attempts = %s, heartbeat_at = heartbeat_at - %s",
+                (MAX_RUN_ATTEMPTS, _LOST_AFTER * 2),
+            )
+
+        self.assertEqual(self.store.recover(_LOST_AFTER, _RESEND_AFTER).runs, 1)
+        self.assertEqual(self._state(), self._completed_again())
+        self.assertEqual(
+            self._events()[-2:],
+            [("step_failed", "rendering"), ("run_completed", None)],
         )
 
 

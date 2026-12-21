@@ -239,6 +239,11 @@ CREATE TABLE api.runs (
     result_cache_key BYTEA REFERENCES public.text2pdf_cache (cache_key) ON DELETE SET NULL,
     cache_hit BOOLEAN,
     error_code VARCHAR(50),
+    -- Set while pages of a completed run are rendered again with its edits. The run is
+    -- then queued or running, keeps its result, and is completed again at the end.
+    rendering BOOLEAN NOT NULL DEFAULT FALSE,
+    -- The pages to render again, by their number in the file. NULL renders all.
+    render_pages INTEGER[],
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     started_at TIMESTAMPTZ,
     finished_at TIMESTAMPTZ,
@@ -252,7 +257,19 @@ CREATE TABLE api.runs (
         (status IN ('completed', 'failed', 'canceled')) = (finished_at IS NOT NULL)
     ),
     CONSTRAINT chk_run_error CHECK ((status = 'failed') = (error_code IS NOT NULL)),
-    CONSTRAINT chk_run_cache_hit CHECK ((status = 'completed') = (cache_hit IS NOT NULL))
+    CONSTRAINT chk_run_cache_hit
+        CHECK ((status = 'completed' OR rendering) = (cache_hit IS NOT NULL)),
+    CONSTRAINT chk_run_rendering CHECK (NOT rendering OR status IN ('queued', 'running')),
+    CONSTRAINT chk_run_render_pages CHECK (
+        render_pages IS NULL
+        OR (
+            rendering
+            AND cardinality(render_pages) BETWEEN 1 AND 1500
+            AND array_position(render_pages, NULL) IS NULL
+            AND 1 <= ALL (render_pages)
+            AND 1500 >= ALL (render_pages)
+        )
+    )
 );
 
 CREATE INDEX idx_run_file ON api.runs (file_id, id DESC);
@@ -315,6 +332,46 @@ CREATE INDEX idx_run_event_unpublished
 
 
 -- =============================================
+-- EDITS
+-- What users wrote instead of the machine translation of their runs' blocks. They
+-- belong to the run, never to the SDK's cache, so other runs don't see them.
+-- =============================================
+
+-- A block ID is derived from the run and the block's page, position and source text,
+-- so an edit of a block that a later rerun reads differently matches no block.
+CREATE TABLE api.run_edits (
+    run_id UUID NOT NULL REFERENCES api.runs (id) ON DELETE CASCADE,
+    block_id UUID NOT NULL,
+    translated_text TEXT NOT NULL,
+
+    PRIMARY KEY (run_id, block_id),
+    CONSTRAINT chk_run_edit_text CHECK (
+        char_length(translated_text) BETWEEN 1 AND 10000
+        AND btrim(translated_text) <> ''
+    )
+);
+
+-- The PDF last rendered with a run's edits. It replaces the run's result, and counts
+-- toward its owner's storage.
+CREATE TABLE api.edited_results (
+    run_id UUID PRIMARY KEY REFERENCES api.runs (id) ON DELETE CASCADE,
+    content BYTEA NOT NULL,
+    size_bytes INTEGER NOT NULL GENERATED ALWAYS AS (octet_length(content)) STORED,
+    -- Rendering and downloading count as use. It is deleted after a while without.
+    used_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT chk_edited_result_header
+        CHECK (substring(content FROM 1 FOR 5) = decode('255044462d', 'hex'))
+);
+
+-- PDFs are already compressed, so compressing them again only costs time.
+ALTER TABLE api.edited_results ALTER COLUMN content SET STORAGE EXTERNAL;
+
+-- Finds the PDFs that are unused long enough to delete.
+CREATE INDEX idx_edited_result_use ON api.edited_results (used_at);
+
+
+-- =============================================
 -- APPLICATION PRIVILEGES
 -- =============================================
 
@@ -331,8 +388,10 @@ GRANT SELECT, INSERT, DELETE
     TO :"app_user";
 
 GRANT SELECT, INSERT, UPDATE, DELETE
-    ON api.llm_credentials, api.llm_settings, api.login_failures
+    ON api.llm_credentials, api.llm_settings, api.login_failures, api.run_edits
     TO :"app_user";
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON api.edited_results TO :"app_user";
 
 GRANT SELECT, INSERT, UPDATE (published_at) ON api.run_events TO :"app_user";
 

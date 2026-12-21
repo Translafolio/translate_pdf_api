@@ -72,9 +72,10 @@ class LiveRuns:
                     for event in events:
                         yield event
                         after = event.sequence
-                        if event.details.type.ends_run:
-                            return
                     if events:
+                        # Rendering pages again adds events after the end of a run,
+                        # so the stream only ends where nothing follows the end.
+                        finished = events[-1].details.type.ends_run
                         continue
                     if finished:
                         # The client already had the last event.

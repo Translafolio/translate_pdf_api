@@ -1,13 +1,15 @@
 """Runs in PostgreSQL, for the users who own them."""
 
 from collections import defaultdict
+from datetime import timedelta
 from uuid import UUID, uuid7
 
 from psycopg2.extensions import cursor as Cursor
 from psycopg2.extras import Json
 
-from ....application.ports import FinishedResult
+from ....application.ports import EditableRun, FinishedResult
 from ....domain.errors import ApplicationError, ProblemCode, not_found
+from ....domain.file import StorageQuota
 from ....domain.llm import LlmSettings
 from ....domain.run import (
     EventDetails,
@@ -23,12 +25,16 @@ from ....domain.run import (
 from .database import Database
 from .run_rows import (
     event_from_row,
+    finish_run,
     insert_event,
     llm_from_json,
     llm_to_json,
     options_from_json,
     options_to_json,
 )
+from .storage_usage import storage_full, storage_usage
+
+_USE_INTERVAL = timedelta(days=1)
 
 
 class PostgresRunStore:
@@ -50,11 +56,7 @@ class PostgresRunStore:
         stored_options = Json(options_to_json(options))
         stored_llm = Json(llm_to_json(llm))
         with self._database.transaction() as cursor:
-            # Requests of one user take turns, so two can't queue the same run, the
-            # limit can't be outrun and the file can't be deleted meanwhile.
-            cursor.execute(
-                "SELECT 1 FROM api.users WHERE id = %s FOR UPDATE", (user_id,)
-            )
+            _take_turn(cursor, user_id)
             cursor.execute(
                 "SELECT 1 FROM api.files WHERE owner_id = %s AND id = %s",
                 (user_id, file_id),
@@ -66,7 +68,7 @@ class PostgresRunStore:
                     """
                     SELECT id FROM api.runs
                     WHERE file_id = %s AND status IN ('queued', 'running')
-                        AND NOT cancel_requested
+                        AND NOT cancel_requested AND NOT rendering
                         AND options = %s AND llm_settings = %s
                     ORDER BY id LIMIT 1
                     """,
@@ -75,19 +77,7 @@ class PostgresRunStore:
                 existing = cursor.fetchone()
                 if existing is not None:
                     return _get_run(cursor, user_id, existing[0]), False
-            cursor.execute(
-                """
-                SELECT count(*) FROM api.runs r JOIN api.files f ON f.id = r.file_id
-                WHERE f.owner_id = %s AND r.status IN ('queued', 'running')
-                """,
-                (user_id,),
-            )
-            row = cursor.fetchone()
-            if row is not None and row[0] >= max_active:
-                raise ApplicationError(
-                    ProblemCode.TOO_MANY_ACTIVE_RUNS,
-                    f"You can have {max_active} unfinished runs at a time",
-                )
+            _check_active_runs(cursor, user_id, max_active)
             cursor.execute(
                 """
                 INSERT INTO api.runs (id, file_id, options, llm_settings)
@@ -135,15 +125,7 @@ class PostgresRunStore:
                 raise not_found()
             status = RunStatus(row[0])
             if status is RunStatus.QUEUED:
-                cursor.execute(
-                    """
-                    UPDATE api.runs
-                    SET status = 'canceled', finished_at = CURRENT_TIMESTAMP
-                    WHERE id = %s
-                    """,
-                    (run_id,),
-                )
-                insert_event(cursor, run_id, EventDetails(RunEventType.RUN_CANCELED))
+                finish_run(cursor, run_id, RunStatus.CANCELED)
             elif status is RunStatus.RUNNING:
                 cursor.execute(
                     "UPDATE api.runs SET cancel_requested = TRUE WHERE id = %s",
@@ -184,13 +166,50 @@ class PostgresRunStore:
             ]
 
     def get_result(self, user_id: UUID, run_id: UUID) -> FinishedResult:
-        """Find the PDF of a completed run, or raise while it isn't one."""
+        """Find the PDF of a completed run, or raise while it isn't one.
+
+        While its pages are rendered again, the run keeps its previous result.
+        """
         with self._database.transaction() as cursor:
             cursor.execute(
                 """
-                SELECT r.status, f.name, r.options ->> 'target_language',
-                       r.result_cache_key
+                SELECT r.status, r.rendering, f.name, r.options ->> 'target_language',
+                       r.result_cache_key, e.content
                 FROM api.runs r JOIN api.files f ON f.id = r.file_id
+                    LEFT JOIN api.edited_results e ON e.run_id = r.id
+                WHERE f.owner_id = %s AND r.id = %s
+                """,
+                (user_id, run_id),
+            )
+            row = cursor.fetchone()
+            if row is not None and row[5] is not None:
+                # Downloading counts as use, recorded at most once a day.
+                cursor.execute(
+                    """
+                    UPDATE api.edited_results SET used_at = CURRENT_TIMESTAMP
+                    WHERE run_id = %s AND used_at < CURRENT_TIMESTAMP - %s
+                    """,
+                    (run_id, _USE_INTERVAL),
+                )
+        if row is None:
+            raise not_found()
+        _require_result(RunStatus(row[0]), rendering=bool(row[1]))
+        return FinishedResult(
+            file_name=row[2],
+            target_language=row[3],
+            cache_key=None if row[4] is None else bytes(row[4]),
+            edited=None if row[5] is None else bytes(row[5]),
+        )
+
+    def get_editable(self, user_id: UUID, run_id: UUID) -> EditableRun:
+        """Find a completed run's machine translation, or raise without one."""
+        with self._database.transaction() as cursor:
+            cursor.execute(
+                """
+                SELECT r.status, r.rendering, r.result_cache_key, r.options,
+                       c.page_count
+                FROM api.runs r JOIN api.files f ON f.id = r.file_id
+                    JOIN api.file_contents c ON c.sha256 = f.content_sha256
                 WHERE f.owner_id = %s AND r.id = %s
                 """,
                 (user_id, run_id),
@@ -198,11 +217,103 @@ class PostgresRunStore:
             row = cursor.fetchone()
         if row is None:
             raise not_found()
-        if RunStatus(row[0]) is not RunStatus.COMPLETED:
-            raise ApplicationError(
-                ProblemCode.RESULT_NOT_READY, "The run has not completed"
+        _require_result(RunStatus(row[0]), rendering=bool(row[1]))
+        if row[2] is None:
+            raise _result_unavailable()
+        return EditableRun(
+            cache_key=bytes(row[2]),
+            pages=options_from_json(row[3]).pages,
+            page_count=int(row[4]),
+        )
+
+    def request_render(
+        self,
+        user_id: UUID,
+        run_id: UUID,
+        pages: tuple[int, ...] | None,
+        max_active: int,
+        quota: StorageQuota,
+    ) -> Run:
+        """Queue the rendering of a completed run's pages, with the same job as a run.
+
+        The run is queued again, and completed again when the rendering ends, however
+        it ends. Its attempts count anew.
+        """
+        with self._database.transaction() as cursor:
+            _take_turn(cursor, user_id)
+            cursor.execute(
+                """
+                SELECT r.status, r.result_cache_key
+                FROM api.runs r JOIN api.files f ON f.id = r.file_id
+                WHERE f.owner_id = %s AND r.id = %s FOR UPDATE OF r
+                """,
+                (user_id, run_id),
             )
-        return FinishedResult(row[1], row[2], None if row[3] is None else bytes(row[3]))
+            row = cursor.fetchone()
+            if row is None:
+                raise not_found()
+            status = RunStatus(row[0])
+            if status in {RunStatus.QUEUED, RunStatus.RUNNING}:
+                raise ApplicationError(
+                    ProblemCode.RUN_ACTIVE, "The run is queued or running"
+                )
+            _require_result(status, rendering=False)
+            if row[1] is None:
+                raise _result_unavailable()
+            _check_active_runs(cursor, user_id, max_active)
+            # The new PDF's size is not known yet. It may go over by one PDF.
+            if quota.is_full(storage_usage(cursor, user_id)[1]):
+                raise storage_full(quota)
+            cursor.execute(
+                """
+                UPDATE api.runs SET
+                    status = 'queued', rendering = TRUE, render_pages = %s,
+                    attempts = 0, cancel_requested = FALSE, heartbeat_at = NULL,
+                    finished_at = NULL
+                WHERE id = %s
+                """,
+                (None if pages is None else list(pages), run_id),
+            )
+            insert_event(cursor, run_id, EventDetails(RunEventType.RUN_QUEUED))
+            return _get_run(cursor, user_id, run_id)
+
+
+def _take_turn(cursor: Cursor, user_id: UUID) -> None:
+    """Make the user's requests take turns.
+
+    Then two can't queue the same work, the limit can't be outrun and the file can't
+    be deleted meanwhile.
+    """
+    cursor.execute("SELECT 1 FROM api.users WHERE id = %s FOR UPDATE", (user_id,))
+
+
+def _check_active_runs(cursor: Cursor, user_id: UUID, max_active: int) -> None:
+    """Raise when the user has as many unfinished runs as allowed."""
+    cursor.execute(
+        """
+        SELECT count(*) FROM api.runs r JOIN api.files f ON f.id = r.file_id
+        WHERE f.owner_id = %s AND r.status IN ('queued', 'running')
+        """,
+        (user_id,),
+    )
+    row = cursor.fetchone()
+    if row is not None and row[0] >= max_active:
+        raise ApplicationError(
+            ProblemCode.TOO_MANY_ACTIVE_RUNS,
+            f"You can have {max_active} unfinished runs at a time",
+        )
+
+
+def _require_result(status: RunStatus, *, rendering: bool) -> None:
+    """Raise unless the run has completed, also while its pages are rendered again."""
+    if status is not RunStatus.COMPLETED and not rendering:
+        raise ApplicationError(ProblemCode.RESULT_NOT_READY, "The run has not completed")
+
+
+def _result_unavailable() -> ApplicationError:
+    return ApplicationError(
+        ProblemCode.RESULT_UNAVAILABLE, "The translated PDF is gone; run the file again"
+    )
 
 
 def _get_run(cursor: Cursor, user_id: UUID, run_id: UUID) -> Run:
@@ -241,7 +352,7 @@ def _load_runs(cursor: Cursor, user_id: UUID, run_ids: list[UUID]) -> list[Run]:
     cursor.execute(
         """
         SELECT r.id, r.file_id, r.status, r.options, r.llm_settings, r.cache_hit,
-               r.error_code, r.created_at, r.started_at, r.finished_at
+               r.error_code, r.created_at, r.started_at, r.finished_at, r.rendering
         FROM api.runs r JOIN api.files f ON f.id = r.file_id
         WHERE f.owner_id = %s AND r.id = ANY(%s) ORDER BY r.id DESC
         """,
@@ -252,6 +363,7 @@ def _load_runs(cursor: Cursor, user_id: UUID, run_ids: list[UUID]) -> list[Run]:
             id=row[0],
             file_id=row[1],
             status=RunStatus(row[2]),
+            rendering=bool(row[10]),
             options=options_from_json(row[3]),
             llm=llm_from_json(row[4]),
             steps=step_progress(

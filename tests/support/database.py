@@ -23,6 +23,9 @@ from psycopg2.extensions import cursor as Cursor
 from psycopg2.sql import SQL, Composable, Identifier
 
 from translate_pdf_api.adapters.outbound.postgres.database import Database
+from translate_pdf_api.adapters.outbound.postgres.execution_store import (
+    PostgresExecutionStore,
+)
 from translate_pdf_api.adapters.outbound.postgres.file_store import PostgresFileStore
 from translate_pdf_api.adapters.outbound.postgres.llm_store import PostgresLlmStore
 from translate_pdf_api.adapters.outbound.postgres.run_store import PostgresRunStore
@@ -170,3 +173,16 @@ class DatabaseTestCase(unittest.TestCase):
             user_id, file.id, RunOptions("eng", "es-MX"), llm_settings(), 100
         )
         return run
+
+    def completed_run(
+        self, user_id: UUID, content: bytes = b"%PDF-content"
+    ) -> tuple[Run, bytes]:
+        """Run a new file to the end, and return the run and its result's cache key."""
+        run = self.new_run(user_id, content)
+        executions = PostgresExecutionStore(self.database)
+        claim = executions.claim(run.id)
+        if claim is None:
+            self.fail("The run was not queued")
+        key = self.cache_pdf(b"%PDF-result-" + content)
+        executions.complete(claim, key, None, cache_hit=False)
+        return run, key

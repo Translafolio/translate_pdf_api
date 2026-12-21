@@ -65,21 +65,30 @@ class LiveRunsTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_ends_with_the_run(self) -> None:
         """The last event closes the stream and frees the signal."""
-        self._events([_STARTED, _DONE, replace(_STARTED, sequence=3)])
+        self._events([_STARTED, _DONE])
 
         self.assertEqual(await self._all(), [_STARTED, _DONE])
 
         self.assertEqual(self.feed.news, [])
         self.store.get_run.assert_called_with(self.session.user_id, self.run_id)
 
+    async def test_goes_on_with_a_rendering_after_the_end(self) -> None:
+        """Pages rendered again add events after the end, up to their own end."""
+        queued = event(3, RunEventType.RUN_QUEUED)
+        rendered = replace(_DONE, sequence=4)
+        self._events([_STARTED, _DONE, queued], [rendered])
+
+        self.assertEqual(await self._all(), [_STARTED, _DONE, queued, rendered])
+
     async def test_reads_on_after_a_batch(self) -> None:
-        """Each read starts after the last event."""
+        """Each read starts after the last event, and one more read ends it."""
         self._events([_STARTED], [_DONE])
 
         await self._all()
 
         self.assertEqual(
-            [call.args[2] for call in self.store.list_events.call_args_list], [0, 1]
+            [call.args[2] for call in self.store.list_events.call_args_list],
+            [0, 1, 2],
         )
 
     async def test_waits_for_news_and_keeps_alive(self) -> None:

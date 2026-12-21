@@ -9,12 +9,14 @@ from psycopg2.extensions import connection as Connection
 from translate_pdf.sdk.v1 import (
     ConnectionProvider,
     GlossaryTermKind,
+    TextBlock,
     TranslationSDK,
 )
 from translate_pdf.sdk.v1 import Language as SdkLanguage
 
 from ....domain.errors import ApplicationError, ProblemCode
 from ....domain.glossary import GlossaryTerm, Language
+from ....domain.text_block import BoundingBox, MachineBlock
 
 
 class SdkLibrary:
@@ -54,6 +56,11 @@ class SdkLibrary:
         """Return a translated PDF, or None when it is gone."""
         return self._sdk.load_pdf(cache_key.hex())
 
+    def load_blocks(self, cache_key: bytes, page: int) -> list[MachineBlock] | None:
+        """Return one page's text blocks of a translated PDF, or None when gone."""
+        blocks = self._sdk.load_text_blocks(cache_key.hex(), page)
+        return None if blocks is None else [machine_block(block) for block in blocks]
+
     def delete_unused(self, unused_for: timedelta) -> int:
         """Delete the results of every user that were unused for this long."""
         return self._sdk.delete_unused_cache(unused_for)
@@ -74,6 +81,17 @@ class _OpenTransaction:
 def delete_user_cache(connection: Connection, user_id: UUID) -> None:
     """Delete all that runs of a user stored, as part of an open transaction."""
     TranslationSDK(_OpenTransaction(connection)).delete_cache_scope(str(user_id))
+
+
+def machine_block(block: TextBlock) -> MachineBlock:
+    """Describe an SDK block. Its order counts from 1, where the SDK's index is 0."""
+    return MachineBlock(
+        page=block.page,
+        order=block.index + 1,
+        source_text=block.source_text,
+        translated_text=block.translation,
+        bbox=BoundingBox(block.x, block.y, block.width, block.height),
+    )
 
 
 @contextmanager

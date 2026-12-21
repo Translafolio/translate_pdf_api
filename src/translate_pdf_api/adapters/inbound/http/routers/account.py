@@ -57,7 +57,9 @@ def delete_current_user(
 )
 def create_session(body: LoginBody, services: ServicesDependency) -> SessionBody:
     """Sign in."""
-    token, session = services.accounts.sign_in(body.username, body.password)
+    token, session = services.accounts.sign_in(
+        body.username, body.password, remember_me=body.remember_me
+    )
     return SessionBody(token=token, expires_at=session.expires_at)
 
 

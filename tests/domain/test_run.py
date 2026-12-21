@@ -157,6 +157,7 @@ class RunModelsTest(ModelTestCase):
                 "id": UUID,
                 "file_id": UUID,
                 "status": RunStatus,
+                "rendering": bool,
                 "options": RunOptions,
                 "llm": LlmSettings,
                 "steps": tuple[RunStep, ...],
@@ -199,6 +200,24 @@ class StepProgressTest(ModelTestCase):
         self.assertEqual(
             step_progress(RunStatus.COMPLETED, {}, hit),
             tuple(RunStep(n, StepStatus.COMPLETED, 2, 2, 2) for n in RunStepName),
+        )
+
+    def test_rendering_after_a_cache_hit(self) -> None:
+        """Pages rendered again report the rendering step, which then counts."""
+        hit = EventDetails(
+            RunEventType.CACHE_HIT, completed_pages=2, cached_pages=2, total_pages=2
+        )
+        started = EventDetails(
+            RunEventType.STEP_STARTED, RunStepName.RENDERING, total_pages=1
+        )
+
+        steps = step_progress(
+            RunStatus.RUNNING, {RunStepName.RENDERING: started}, hit
+        )
+
+        self.assertEqual(steps[0], RunStep(RunStepName.OCR, StepStatus.COMPLETED, 2, 2, 2))
+        self.assertEqual(
+            steps[2], RunStep(RunStepName.RENDERING, StepStatus.RUNNING, 0, 0, 1)
         )
 
     def test_cache_hit_without_counts(self) -> None:

@@ -41,12 +41,18 @@ def credential(
     )
 
 
-def run(status: RunStatus = RunStatus.QUEUED, *, finished: bool = False) -> Run:
+def run(
+    status: RunStatus = RunStatus.QUEUED,
+    *,
+    finished: bool = False,
+    rendering: bool = False,
+) -> Run:
     """A run that has not reported any progress."""
     return Run(
         id=uuid7(),
         file_id=uuid7(),
         status=status,
+        rendering=rendering,
         options=RunOptions("eng", "es-MX"),
         llm=llm_settings(),
         steps=step_progress(status, {}, None),

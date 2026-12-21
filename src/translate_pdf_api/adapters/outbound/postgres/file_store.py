@@ -12,6 +12,7 @@ from ....domain.file import StorageQuota, StoredFile, StreamedDownload
 from .content_copy import ContentCopy
 from .content_lock import lock_content
 from .database import Database
+from .storage_usage import storage_full, storage_usage
 
 # PDFs are read in pieces of this size, so that large ones never fill the memory.
 _CHUNK_BYTES = 1024 * 1024
@@ -206,25 +207,7 @@ class PostgresFileStore:
 def _check_quota(
     cursor: Cursor, user_id: UUID, new_bytes: int, quota: StorageQuota
 ) -> None:
-    """Raise when a new file does not fit.
-
-    Files count in full even when their content is shared. A smaller number would
-    reveal that someone else has the same PDF.
-    """
-    cursor.execute(
-        """
-        SELECT count(*), COALESCE(sum(c.size_bytes), 0)
-        FROM api.files f JOIN api.file_contents c ON c.sha256 = f.content_sha256
-        WHERE f.owner_id = %s
-        """,
-        (user_id,),
-    )
-    row = cursor.fetchone()
-    if row is None:
-        raise RuntimeError("The database did not count the files")
-    if not quota.has_room(int(row[0]), int(row[1]), new_bytes):
-        raise ApplicationError(
-            ProblemCode.STORAGE_FULL,
-            f"You can store {quota.max_files} files with "
-            f"{quota.max_bytes // (1024 * 1024)} MiB in total; delete some first",
-        )
+    """Raise when a new file does not fit next to the files and edited PDFs."""
+    files, used_bytes = storage_usage(cursor, user_id)
+    if not quota.has_room(files, used_bytes, new_bytes):
+        raise storage_full(quota)

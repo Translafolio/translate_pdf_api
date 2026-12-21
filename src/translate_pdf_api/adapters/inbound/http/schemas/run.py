@@ -111,6 +111,7 @@ class RunBody(Schema):
     id: UUID
     file_id: UUID
     status: RunStatus
+    rendering: bool
     options: RunOptionsBody
     steps: list[RunStepBody]
     cache_hit: bool | None
@@ -126,6 +127,7 @@ class RunBody(Schema):
             id=run.id,
             file_id=run.file_id,
             status=run.status,
+            rendering=run.rendering,
             options=RunOptionsBody.from_domain(run),
             steps=[RunStepBody.from_domain(step) for step in run.steps],
             cache_hit=run.cache_hit,

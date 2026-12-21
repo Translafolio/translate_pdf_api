@@ -6,8 +6,14 @@ from translate_pdf_api.adapters.outbound.postgres.execution_store import (
     PostgresExecutionStore,
 )
 from translate_pdf_api.adapters.outbound.postgres.run_store import PostgresRunStore
-from translate_pdf_api.application.ports import Claim, FinishedResult, RunStore
+from translate_pdf_api.application.ports import (
+    Claim,
+    EditableRun,
+    FinishedResult,
+    RunStore,
+)
 from translate_pdf_api.domain.errors import ApplicationError, ProblemCode
+from translate_pdf_api.domain.file import StorageQuota
 from translate_pdf_api.domain.run import (
     EventDetails,
     Run,
@@ -24,6 +30,7 @@ from ....support.factories import llm_settings
 from ....support.models import ModelTestCase
 
 _OPTIONS = RunOptions("eng", "es-MX")
+_QUOTA = StorageQuota(1024 * 1024)
 
 
 class RunStoreTestCase(DatabaseTestCase):
@@ -320,11 +327,202 @@ class ResultTest(RunStoreTestCase):
 
         self.assertEqual(
             self.store.get_result(self.user_id, run.id),
-            FinishedResult("a.pdf", "es-MX", key),
+            FinishedResult("a.pdf", "es-MX", key, None),
         )
         with self.admin() as cursor:
             cursor.execute("DELETE FROM public.text2pdf_cache")
         self.assertIsNone(self.store.get_result(self.user_id, run.id).cache_key)
+
+    def test_edited(self) -> None:
+        """The PDF rendered with edits comes too, and its use is noted once a day."""
+        run, _ = self.completed_run(self.user_id, b"%PDF-edited")
+        with self.admin() as cursor:
+            cursor.execute(
+                "INSERT INTO api.edited_results (run_id, content, used_at)"
+                " VALUES (%s, %s, CURRENT_TIMESTAMP - interval '2 days')",
+                (run.id, b"%PDF-mine"),
+            )
+
+        self.assertEqual(self.store.get_result(self.user_id, run.id).edited, b"%PDF-mine")
+        self.assertEqual(
+            self.value(
+                "SELECT used_at > CURRENT_TIMESTAMP - interval '1 minute'"
+                " FROM api.edited_results"
+            ),
+            True,
+        )
+        with self.admin() as cursor:
+            cursor.execute(
+                "UPDATE api.edited_results"
+                " SET used_at = CURRENT_TIMESTAMP - interval '1 hour'"
+            )
+        self.store.get_result(self.user_id, run.id)
+        self.assertEqual(
+            self.value(
+                "SELECT used_at < CURRENT_TIMESTAMP - interval '1 minute'"
+                " FROM api.edited_results"
+            ),
+            True,
+        )
+
+    def test_while_rendering(self) -> None:
+        """The previous PDF stays available."""
+        run, key = self.completed_run(self.user_id, b"%PDF-again")
+        self.store.request_render(self.user_id, run.id, None, 3, _QUOTA)
+
+        self.assertEqual(self.store.get_result(self.user_id, run.id).cache_key, key)
+
+    def test_someone_else(self) -> None:
+        """Not found."""
+        run, _ = self.completed_run(self.user_id, b"%PDF-theirs")
+
+        self.assert_refused(
+            ProblemCode.NOT_FOUND, self.store.get_result, self.new_user().id, run.id
+        )
+
+
+class EditableTest(RunStoreTestCase):
+    """What editing a run's text needs."""
+
+    def test_completed(self) -> None:
+        """The result's key, the chosen pages and the file's pages."""
+        run, key = self.completed_run(self.user_id, b"%PDF-editable")
+
+        self.assertEqual(
+            self.store.get_editable(self.user_id, run.id), EditableRun(key, None, 2)
+        )
+        with self.admin() as cursor:
+            cursor.execute(
+                "UPDATE api.runs SET options = options || '{\"pages\": [2]}'"
+            )
+        self.assertEqual(self.store.get_editable(self.user_id, run.id).pages, (2,))
+
+    def test_refused(self) -> None:
+        """Someone else's, unfinished, and gone from the cache."""
+        queued, _ = self.create()
+        run, _ = self.completed_run(self.user_id, b"%PDF-gone")
+
+        self.assert_refused(
+            ProblemCode.NOT_FOUND, self.store.get_editable, self.new_user().id, run.id
+        )
+        self.assert_refused(
+            ProblemCode.RESULT_NOT_READY, self.store.get_editable, self.user_id, queued.id
+        )
+        with self.admin() as cursor:
+            cursor.execute("DELETE FROM public.text2pdf_cache")
+        self.assert_refused(
+            ProblemCode.RESULT_UNAVAILABLE, self.store.get_editable, self.user_id, run.id
+        )
+
+
+class RenderRequestTest(RunStoreTestCase):
+    """Rendering the pages of a completed run again."""
+
+    def setUp(self) -> None:
+        """A completed run."""
+        super().setUp()
+        self.run, self.key = self.completed_run(self.user_id, b"%PDF-render")
+
+    def _render(
+        self, pages: tuple[int, ...] | None = (1,), max_active: int = 3
+    ) -> Run:
+        return self.store.request_render(
+            self.user_id, self.run.id, pages, max_active, _QUOTA
+        )
+
+    def test_queued_again(self) -> None:
+        """With the pages, the flag and a job, but the steps and result stay."""
+        run = self._render((1, 2))
+
+        self.assertEqual((run.status, run.rendering), (RunStatus.QUEUED, True))
+        self.assertIsNone(run.finished_at)
+        self.assertEqual(run.cache_hit, False)
+        self.assertEqual(
+            self.value("SELECT render_pages FROM api.runs WHERE id = %s", run.id),
+            [1, 2],
+        )
+        events = self.store.list_events(self.user_id, run.id, 0, 10)
+        self.assertEqual(events[-1].details.type, RunEventType.RUN_QUEUED)
+        self.assertIsNone(self._render_all().finished_at)
+
+    def _render_all(self) -> Run:
+        with self.admin() as cursor:
+            cursor.execute(
+                "UPDATE api.runs SET status = 'completed', rendering = FALSE,"
+                " render_pages = NULL, finished_at = CURRENT_TIMESTAMP"
+            )
+        run = self._render(None)
+        self.assertIsNone(
+            self.value("SELECT render_pages FROM api.runs WHERE id = %s", run.id)
+        )
+        return run
+
+    def test_refused(self) -> None:
+        """Someone else's, unfinished, active, failed or gone."""
+        self.assert_refused(
+            ProblemCode.NOT_FOUND,
+            self.store.request_render,
+            self.new_user().id,
+            self.run.id,
+            None,
+            3,
+            _QUOTA,
+        )
+        self._render()
+        self.assert_refused(ProblemCode.RUN_ACTIVE, self._render)
+        queued, _ = self.create()
+        self.store.request_cancel(self.user_id, queued.id)
+        self.assert_refused(
+            ProblemCode.RESULT_NOT_READY,
+            self.store.request_render,
+            self.user_id,
+            queued.id,
+            None,
+            3,
+            _QUOTA,
+        )
+
+    def test_gone(self) -> None:
+        """Without a PDF, there is nothing to render on."""
+        with self.admin() as cursor:
+            cursor.execute("DELETE FROM public.text2pdf_cache")
+
+        self.assert_refused(ProblemCode.RESULT_UNAVAILABLE, self._render)
+
+    def test_limits(self) -> None:
+        """Unfinished runs and storage."""
+        self.create()
+
+        self.assert_refused(ProblemCode.TOO_MANY_ACTIVE_RUNS, self._render, (1,), 1)
+        self.assert_refused(
+            ProblemCode.STORAGE_FULL,
+            self.store.request_render,
+            self.user_id,
+            self.run.id,
+            None,
+            3,
+            StorageQuota(len(b"%PDF-content")),
+        )
+
+    def test_not_reused_by_a_new_run(self) -> None:
+        """A run that renders is not the same work as a new run of the file."""
+        self._render()
+
+        self.assertTrue(self.create()[1])
+
+    def test_canceled_while_queued(self) -> None:
+        """The run is completed again, and keeps its result."""
+        self._render()
+
+        run = self.store.request_cancel(self.user_id, self.run.id)
+
+        self.assertEqual((run.status, run.rendering), (RunStatus.COMPLETED, False))
+        self.assertIsNotNone(run.finished_at)
+        events = self.store.list_events(self.user_id, run.id, 0, 20)
+        self.assertEqual(
+            [event.details.type for event in events[-2:]],
+            [RunEventType.RUN_QUEUED, RunEventType.RUN_COMPLETED],
+        )
 
 
 class RunStorePortTest(ModelTestCase):

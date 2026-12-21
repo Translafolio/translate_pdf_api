@@ -24,8 +24,29 @@ class ModelJson(TypedDict):
     max_output_tokens: int | None
 
 
+# The rendering process leaves the PDF in its working directory, under this name.
+RENDERED_FILE_NAME = "rendered.pdf"
+
+
+class RenderJson(TypedDict):
+    """Pages of a completed run to render again with its edits.
+
+    The PDF rendered before, if any, comes right after the job line, with the number of
+    bytes of ``base_size``.
+    """
+
+    run_id: str
+    cache_key: str
+    pages: list[int] | None
+    edits: dict[str, str]
+    base_size: int
+
+
 class JobJson(TypedDict):
-    """The first line that a translation process reads. The PDF follows it."""
+    """The first line that a translation process reads. The PDF follows it.
+
+    With ``render`` set, the process renders a completed run's pages again instead.
+    """
 
     database: DatabaseJson
     cache_scope: str
@@ -39,6 +60,7 @@ class JobJson(TypedDict):
     pages: list[int] | None
     series: str | None
     no_cache: bool
+    render: RenderJson | None
 
 
 class EventJson(TypedDict):
@@ -61,6 +83,12 @@ class ResultJson(TypedDict):
     cache_hit: bool
 
 
+class RenderedJson(TypedDict):
+    """The rendering is done, and its PDF is in RENDERED_FILE_NAME."""
+
+    page_count: int
+
+
 class FailureJson(TypedDict):
     """Why a translation stopped. The kind is a class name, for the log only."""
 
@@ -81,6 +109,7 @@ class UpdateJson(TypedDict, total=False):
 
     event: EventJson
     result: ResultJson
+    rendered: RenderedJson
     failure: FailureJson
     log: LogJson
 

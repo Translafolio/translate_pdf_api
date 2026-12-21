@@ -1,7 +1,14 @@
 """What the use cases need from the outside."""
 
 import asyncio
-from collections.abc import AsyncGenerator, Awaitable, Callable, Collection, Sequence
+from collections.abc import (
+    AsyncGenerator,
+    Awaitable,
+    Callable,
+    Collection,
+    Mapping,
+    Sequence,
+)
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -27,6 +34,7 @@ from ..domain.run import (
     RunEventType,
     RunOptions,
 )
+from ..domain.text_block import MachineBlock
 from ..domain.user import LoginRecord, Session, User
 
 
@@ -197,11 +205,30 @@ class PdfInspector(Protocol):
 
 @dataclass(frozen=True)
 class FinishedResult:
-    """Where a run's PDF is, and the name of the file it came from."""
+    """Where a run's PDF is, and the name of the file it came from.
+
+    ``edited`` is the PDF rendered with the run's edits, once there is one.
+    """
 
     file_name: str
     target_language: str
     cache_key: bytes | None
+    edited: bytes | None
+
+
+@dataclass(frozen=True)
+class EditableRun:
+    """A run whose machine translation can be read and edited."""
+
+    cache_key: bytes
+    pages: tuple[int, ...] | None
+    page_count: int
+
+    def has_page(self, page: int) -> bool:
+        """Tell whether the run translated a page of its file."""
+        if self.pages is None:
+            return 1 <= page <= self.page_count
+        return page in self.pages
 
 
 class RunStore(Protocol):
@@ -238,6 +265,55 @@ class RunStore(Protocol):
 
     def get_result(self, user_id: UUID, run_id: UUID) -> FinishedResult:
         """Find the PDF of a completed run, or raise while it isn't one."""
+        ...
+
+    def get_editable(self, user_id: UUID, run_id: UUID) -> EditableRun:
+        """Find a completed run's machine translation, or raise without one."""
+        ...
+
+    def request_render(
+        self,
+        user_id: UUID,
+        run_id: UUID,
+        pages: tuple[int, ...] | None,
+        max_active: int,
+        quota: StorageQuota,
+    ) -> Run:
+        """Queue the rendering of a completed run's pages, or raise when it can't be.
+
+        Raises when the user has too many unfinished runs, or their storage is full.
+        """
+        ...
+
+
+class EditStore(Protocol):
+    """The translations that users wrote for blocks of their runs."""
+
+    def load_edits(self, user_id: UUID, run_id: UUID) -> dict[UUID, str]:
+        """Return the run's edits by block ID."""
+        ...
+
+    def save_edit(self, user_id: UUID, run_id: UUID, block_id: UUID, text: str) -> None:
+        """Save or replace one edit, or raise when the run does not exist."""
+        ...
+
+    def delete_edit(self, user_id: UUID, run_id: UUID, block_id: UUID) -> None:
+        """Remove one edit, if there is one."""
+        ...
+
+    def delete_unused(self, unused_for: timedelta) -> int:
+        """Delete the PDFs rendered with edits of every user, unused for this long.
+
+        Return how many were deleted. The edits stay.
+        """
+        ...
+
+
+class BlockSource(Protocol):
+    """The text blocks that the SDK stored for a translated PDF."""
+
+    def load_blocks(self, cache_key: bytes, page: int) -> list[MachineBlock] | None:
+        """Return one page's blocks in reading order, or None when they are gone."""
         ...
 
 
@@ -329,8 +405,19 @@ class JobQueue(Protocol):
 
 
 @dataclass(frozen=True)
+class RenderJob:
+    """Pages of a completed run to render again with its edits.
+
+    ``cache_key`` is None when the run's stored PDF is gone by now.
+    """
+
+    cache_key: bytes | None
+    pages: tuple[int, ...] | None
+
+
+@dataclass(frozen=True)
 class Claim:
-    """A worker's right to execute one attempt of a run."""
+    """A worker's right to execute one attempt of a run, or of rendering its pages."""
 
     run_id: UUID
     attempt: int
@@ -338,6 +425,7 @@ class Claim:
     file_id: UUID
     options: RunOptions
     llm: LlmSettings
+    render: RenderJob | None = None
 
 
 @dataclass(frozen=True)
@@ -378,9 +466,21 @@ class ExecutionStore(Protocol):
         self, claim: Claim, cache_key: bytes, sdk_run_id: int | None, *, cache_hit: bool
     ) -> None: ...
 
-    def fail(self, claim: Claim, error: RunError) -> None: ...
+    def load_render_input(self, claim: Claim) -> tuple[dict[UUID, str], bytes | None]:
+        """Return the run's edits by block ID, and the PDF rendered with them before."""
+        ...
 
-    def cancel(self, claim: Claim) -> None: ...
+    def complete_render(self, claim: Claim, content: bytes) -> None:
+        """Keep the PDF rendered with the run's edits, and end the rendering."""
+        ...
+
+    def fail(self, claim: Claim, error: RunError) -> None:
+        """End a run that can't be completed, or a rendering, which keeps the result."""
+        ...
+
+    def cancel(self, claim: Claim) -> None:
+        """End a run that the user canceled, or a rendering, which keeps the result."""
+        ...
 
 
 class RecoveryStore(Protocol):
@@ -418,6 +518,24 @@ class TranslationFinished:
     cache_hit: bool
 
 
+@dataclass(frozen=True)
+class RenderInput:
+    """What rendering a run's pages again needs, apart from its file and models."""
+
+    run_id: UUID
+    cache_key: bytes
+    pages: tuple[int, ...] | None
+    edits: Mapping[UUID, str]
+    base_pdf: bytes | None
+
+
+@dataclass(frozen=True)
+class RenderFinished:
+    """The last thing a successful rendering reports: the whole PDF."""
+
+    content: bytes
+
+
 class TranslationFailed(Exception):
     """A translation stopped with an error that is safe to show."""
 
@@ -440,6 +558,23 @@ class Translator(Protocol):
 
         Only results of the same user's earlier runs are reused.
         Closing the iterator early stops the translation.
+        """
+        ...
+
+    def render(
+        self,
+        user_id: UUID,
+        content: bytes,
+        options: RunOptions,
+        models: dict[LlmStep, ModelAccess],
+        work: RenderInput,
+    ) -> AsyncGenerator[EventDetails | RenderFinished]:
+        """Render pages again with edits, reporting the rendering step, or raise.
+
+        The pages that were not chosen are copied from ``work.base_pdf``, or from the
+        stored PDF without one. Nothing is stored in the SDK's cache. Edits of blocks
+        that are read differently by now are left out. Closing the iterator early
+        stops the rendering.
         """
         ...
 

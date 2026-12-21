@@ -14,6 +14,7 @@ from ....domain.run import (
     RunError,
     RunEventType,
     RunOptions,
+    RunStatus,
     RunStepName,
 )
 
@@ -137,6 +138,67 @@ def insert_event(cursor: Cursor, run_id: UUID, event: EventDetails) -> None:
             "error": None if event.error is None else event.error.value,
         },
     )
+
+
+def finish_run(
+    cursor: Cursor, run_id: UUID, status: RunStatus, error: RunError | None = None
+) -> None:
+    """End a run that failed or was canceled. The caller holds the lock on its row.
+
+    The rendering of a completed run's pages ends otherwise: the run is completed
+    again and keeps its result. A failure is told by a ``step_failed`` event.
+    """
+    cursor.execute("SELECT rendering FROM api.runs WHERE id = %s", (run_id,))
+    row = cursor.fetchone()
+    if row is not None and row[0]:
+        end_rendering(cursor, run_id, error)
+        return
+    cursor.execute(
+        """
+        UPDATE api.runs
+        SET status = %s, error_code = %s, finished_at = CURRENT_TIMESTAMP
+        WHERE id = %s
+        """,
+        (status.value, None if error is None else error.value, run_id),
+    )
+    type_ = (
+        RunEventType.RUN_CANCELED
+        if status is RunStatus.CANCELED
+        else RunEventType.RUN_FAILED
+    )
+    insert_event(cursor, run_id, EventDetails(type_, error=error))
+
+
+def end_rendering(cursor: Cursor, run_id: UUID, error: RunError | None = None) -> None:
+    """Complete a run again after rendering its pages. The caller holds the lock."""
+    if error is not None:
+        cursor.execute(
+            """
+            SELECT type, step FROM api.run_events
+            WHERE run_id = %s ORDER BY sequence DESC LIMIT 1
+            """,
+            (run_id,),
+        )
+        last = cursor.fetchone()
+        # The SDK reports a failed step itself.
+        if last is None or (last[0], last[1]) != ("step_failed", "rendering"):
+            insert_event(
+                cursor,
+                run_id,
+                EventDetails(
+                    RunEventType.STEP_FAILED, step=RunStepName.RENDERING, error=error
+                ),
+            )
+    cursor.execute(
+        """
+        UPDATE api.runs SET
+            status = 'completed', finished_at = CURRENT_TIMESTAMP,
+            rendering = FALSE, render_pages = NULL
+        WHERE id = %s
+        """,
+        (run_id,),
+    )
+    insert_event(cursor, run_id, EventDetails(RunEventType.RUN_COMPLETED))
 
 
 def _count(value: object) -> int | None:

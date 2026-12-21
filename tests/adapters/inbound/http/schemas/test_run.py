@@ -115,6 +115,7 @@ class RunBodyTest(SchemaTestCase):
                 "id",
                 "file_id",
                 "status",
+                "rendering",
                 "options",
                 "steps",
                 "cache_hit",
@@ -137,7 +138,7 @@ class RunBodyTest(SchemaTestCase):
         options = RunOptions("eng", "es", pages=(1, 2), series="S", no_cache=True)
         steps = (RunStep(RunStepName.OCR, StepStatus.FAILED, 1, 2, 3),)
         value = replace(
-            run(RunStatus.FAILED, finished=True),
+            run(RunStatus.FAILED, finished=True, rendering=True),
             options=options,
             steps=steps,
             cache_hit=False,
@@ -157,6 +158,7 @@ class RunBodyTest(SchemaTestCase):
                 "id": value.id,
                 "file_id": value.file_id,
                 "status": RunStatus.FAILED,
+                "rendering": True,
                 "steps": [
                     {
                         "name": RunStepName.OCR,

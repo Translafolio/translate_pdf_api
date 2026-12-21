@@ -43,7 +43,8 @@ dev = [
 # The SDK's main branch holds its latest release. To move to a newer one:
 # uv sync --upgrade-package translate-pdf
 [tool.uv.sources]
-translate-pdf = { git = "https://github.com/Translafolio/translate_pdf.git", branch = "main" }
+# TEMPORARY: the local SDK branch feature/text-edits, until it is released on main.
+translate-pdf = { path = "../translate_pdf", editable = true }
 
 [tool.ruff.lint]
 # S is the Bandit security rule set.

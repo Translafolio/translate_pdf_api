@@ -31,6 +31,28 @@ tags:
     description: Credentials, and which model each processing step uses.
   - name: Files
   - name: Runs
+  - name: Editing
+    description: |
+      Correct the translated text of a completed run, and render its pages again.
+
+      **Edits belong to the run.** They never change your cache, so later runs of the same
+      PDF start from the machine translation again, and other runs of it keep their own
+      edits. Deleting the run, its file or your account deletes them.
+
+      **Blocks.** A block is a piece of text that the run read and translated, with its box
+      on the page. Its `id` stays the same for as long as the run's text is read the same
+      way. A rerun of the same PDF with the same settings and `no_cache` replaces the machine
+      translation that all your runs of it show, as it does for their result. Blocks that
+      it reads differently get new IDs, so their edits no longer apply and they show the
+      new machine translation.
+
+      **Plain text.** An edit is plain text. Line breaks are kept. Bold, italic, alignment,
+      font and size come from the original lettering of the block, so inline formatting
+      can't be applied.
+
+      **Rendering.** Edits show in the PDF after `POST /runs/{run_id}/render`. Until then
+      the result stays as it was. The rendered PDF counts toward your storage, and is
+      deleted after 90 days without use.
   - name: Glossary
     description: Series and their terms, shared by all users.
   - name: Service
@@ -105,6 +127,8 @@ paths:
         After 5 wrong passwords in a row, sign-in is blocked for a while
         (`too_many_attempts`), longer after each further one. A username without an account
         answers the same way, so this does not tell which names exist.
+
+        A session lasts 7 days, or 90 days with `remember_me`.
       security: []
       requestBody:
         required: true
@@ -268,8 +292,9 @@ paths:
         When your account already has this exact PDF, that file is returned instead, with
         status 200. It keeps its first name.
 
-        Refused when your files would take up more space than the server allows, or when
-        you have 10,000 of them (`storage_full`). Delete some first.
+        Refused when your files, and the PDFs rendered with your edits, would take up more
+        space than the server allows, or when you have 10,000 files (`storage_full`).
+        Delete some first.
       parameters:
         - name: X-File-Name
           in: header
@@ -428,6 +453,10 @@ paths:
       description: |
         A queued run is canceled at once. A running one stops shortly after, with a
         `run_canceled` event. Pages it already finished stay cached.
+
+        Canceling pages that are rendered again (`POST /runs/{run_id}/render`) ends that
+        with `run_completed` instead: the run stays completed and keeps its previous
+        result.
       responses:
         "202":
           description: Cancellation accepted.
@@ -476,9 +505,11 @@ paths:
         then sends each event as it happens. Every message has the event's `sequence` as `id`,
         its `type` as `event`, and a `RunEvent` as JSON in `data`.
 
-        The stream ends after `run_completed`, `run_failed` or `run_canceled`, and when your
-        session ends. After a disconnect, send the last `id` you received in `Last-Event-ID`
-        to continue from there.
+        The stream ends after `run_completed`, `run_failed` or `run_canceled` when no event
+        follows it, and when your session ends. Rendering pages again
+        (`POST /runs/{run_id}/render`) adds events after a run's `run_completed`. After a
+        disconnect, send the last `id` you received in `Last-Event-ID` to continue from
+        there.
 
         Browsers' `EventSource` can't send the `Authorization` header. Read the stream with
         `fetch` instead.
@@ -510,13 +541,135 @@ paths:
         is gone (`result_unavailable`). Running the file again recreates it. If you rerun the
         same PDF with the same settings and `no_cache`, the newer PDF is returned.
 
+        Once pages were rendered again with your edits, that PDF is returned instead. While
+        pages are being rendered, the previous result is returned.
+
         A translated PDF is deleted after 90 days without use. Downloading it, or running
-        the same PDF with the same settings, counts as use.
+        the same PDF with the same settings, counts as use. The same goes for a PDF
+        rendered with your edits. When it is deleted, the run's result is the machine
+        translation again; your edits stay, and rendering again recreates it.
       responses:
         "200": { $ref: "#/components/responses/Pdf" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+
+  /runs/{run_id}/pages/{page}/blocks:
+    parameters:
+      - $ref: "#/components/parameters/RunId"
+      - $ref: "#/components/parameters/Page"
+    get:
+      tags: [Editing]
+      operationId: listPageBlocks
+      summary: List the text blocks of a page, in reading order
+      description: |
+        Answers 409 until the run completes (`result_not_ready`), 404 if what the run read
+        is gone (`result_unavailable`), and 404 for a page that the run did not translate.
+        A page without text has no blocks. Also works while pages are rendered again.
+      responses:
+        "200":
+          description: The blocks.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/TextBlock" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /runs/{run_id}/pages/{page}/blocks/{block_id}/edit:
+    parameters:
+      - $ref: "#/components/parameters/RunId"
+      - $ref: "#/components/parameters/Page"
+      - $ref: "#/components/parameters/BlockId"
+    put:
+      tags: [Editing]
+      operationId: saveBlockEdit
+      summary: Replace the translation of a block
+      description: |
+        Saving the same text again changes nothing. Saving the machine translation
+        removes the edit. The PDF changes once its page is rendered again.
+
+        Answers like `listPageBlocks`, and 404 for a block that is not on this page.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BlockEdit" }
+      responses:
+        "200":
+          description: The block, with its new text.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TextBlock" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+    delete:
+      tags: [Editing]
+      operationId: deleteBlockEdit
+      summary: Go back to the machine translation of a block
+      description: |
+        Does nothing for a block without an edit. The PDF changes once its page is
+        rendered again.
+
+        Answers like `listPageBlocks`, and 404 for a block that is not on this page.
+      responses:
+        "200":
+          description: The block, with the machine translation.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TextBlock" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /runs/{run_id}/render:
+    parameters:
+      - $ref: "#/components/parameters/RunId"
+    post:
+      tags: [Editing]
+      operationId: renderRun
+      summary: Render pages again with your edits
+      description: |
+        Queues the rendering and returns at once. Only the `rendering` step runs again,
+        with the models the run used, and pages that were not chosen keep how they look
+        now.
+
+        Meanwhile the run is `queued` and then `running`, and the previous result stays
+        available. Follow it with the run's events: `run_queued`, then `step_started`,
+        `page_completed` and `step_completed` for `rendering`, then `run_completed`. The
+        rendering step then counts only the pages rendered again.
+
+        When the rendering fails, a `step_failed` event for `rendering` names the error,
+        and `run_completed` follows: the run stays completed with its previous result.
+
+        The PDF rendered with your edits counts toward your storage, like your files.
+
+        Refused before the run completes (`result_not_ready`), while it is queued or
+        running (`run_active`), when what the run read is gone (`result_unavailable`), for
+        a page that the run did not translate (`page_out_of_range`), when you have too
+        many unfinished runs (`too_many_active_runs`), and when your storage is full
+        (`storage_full`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RenderRequest" }
+      responses:
+        "202":
+          description: Rendering queued.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Run" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
 
   /series:
     post:
@@ -606,6 +759,17 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    BlockId:
+      name: block_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Page:
+      name: page
+      in: path
+      required: true
+      description: The page's number in the uploaded PDF.
+      schema: { type: integer, minimum: 1, maximum: 1500 }
     Limit:
       name: limit
       in: query
@@ -746,6 +910,10 @@ components:
       properties:
         username: { type: string, minLength: 1, maxLength: 64 }
         password: { type: string, format: password, minLength: 1, maxLength: 128 }
+        remember_me:
+          type: boolean
+          default: false
+          description: Keep the session for 90 days instead of 7.
     AccountDeletion:
       type: object
       additionalProperties: false
@@ -767,7 +935,10 @@ components:
       required: [token, expires_at]
       properties:
         token: { type: string }
-        expires_at: { type: string, format: date-time }
+        expires_at:
+          type: string
+          format: date-time
+          description: 7 days after sign-in, or 90 days with `remember_me`.
 
     LlmProvider:
       type: string
@@ -940,6 +1111,9 @@ components:
           default: null
     RunStatus:
       type: string
+      description: |
+        A completed run is `queued` and `running` again while its pages are rendered
+        again, and then `completed` once more, also when that fails.
       enum: [queued, running, completed, failed, canceled]
     RunStepName:
       type: string
@@ -980,11 +1154,16 @@ components:
     Run:
       type: object
       additionalProperties: false
-      required: [id, file_id, status, options, steps, cache_hit, error, created_at, started_at, finished_at]
+      required: [id, file_id, status, rendering, options, steps, cache_hit, error, created_at, started_at, finished_at]
       properties:
         id: { type: string, format: uuid }
         file_id: { type: string, format: uuid }
         status: { $ref: "#/components/schemas/RunStatus" }
+        rendering:
+          type: boolean
+          description: |
+            Whether the `queued` or `running` status is that of rendering pages again. The
+            run then has its previous result, so it can be shown as completed.
         options:
           $ref: "#/components/schemas/RunOptions"
           description: The options used. `llm` always holds the models the run uses.
@@ -996,12 +1175,15 @@ components:
           items: { $ref: "#/components/schemas/RunStep" }
         cache_hit:
           type: [boolean, "null"]
-          description: Whether the whole PDF came from the cache. Null until completed.
+          description: Whether the whole PDF came from the cache. Null until first completed.
         error:
           anyOf: [{ $ref: "#/components/schemas/RunError" }, { type: "null" }]
         created_at: { type: string, format: date-time }
         started_at: { type: [string, "null"], format: date-time }
-        finished_at: { type: [string, "null"], format: date-time }
+        finished_at:
+          type: [string, "null"]
+          format: date-time
+          description: Null while the run, or the rendering of its pages again, is unfinished.
     RunPage:
       type: object
       additionalProperties: false
@@ -1020,6 +1202,9 @@ components:
           description: |
             `run_queued` can appear again later in a run, when its worker stopped or was
             lost. The steps then start over, and pages that were finished come from the cache.
+
+            After `run_completed`, rendering pages again adds `run_queued`, the events of the
+            `rendering` step and another `run_completed`, without `run_started`.
           enum:
             - run_queued
             - run_started
@@ -1041,6 +1226,52 @@ components:
         error:
           anyOf: [{ $ref: "#/components/schemas/RunError" }, { type: "null" }]
         created_at: { type: string, format: date-time }
+
+    BoundingBox:
+      type: object
+      description: In PDF points (1/72 inch), from the top left corner of the page.
+      additionalProperties: false
+      required: [x, y, width, height]
+      properties:
+        x: { type: number }
+        y: { type: number }
+        width: { type: number }
+        height: { type: number }
+    TextBlock:
+      type: object
+      additionalProperties: false
+      required: [id, page, order, source_text, translated_text, edited, bbox]
+      properties:
+        id: { type: string, format: uuid }
+        page: { type: integer, description: The page's number in the uploaded PDF. }
+        order: { type: integer, description: "Position on the page in reading order, from 1." }
+        source_text: { type: string, description: The text as it was read. }
+        translated_text: { type: string, description: "Your edit, or else the machine translation." }
+        edited: { type: boolean, description: Whether `translated_text` is your edit. }
+        bbox: { $ref: "#/components/schemas/BoundingBox" }
+    BlockEdit:
+      type: object
+      additionalProperties: false
+      required: [translated_text]
+      properties:
+        translated_text:
+          type: string
+          description: Plain text, not only spaces. Line breaks are kept.
+          minLength: 1
+          maxLength: 10000
+          pattern: "\\S"
+    RenderRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        pages:
+          type: [array, "null"]
+          items: { type: integer, minimum: 1, maximum: 1500 }
+          minItems: 1
+          maxItems: 1500
+          uniqueItems: true
+          default: null
+          description: Pages to render, by their number in the uploaded PDF. Null renders every page of the run.
 
     Series:
       type: object

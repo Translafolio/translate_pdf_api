@@ -24,6 +24,7 @@ class AppTest(unittest.TestCase):
                 [
                     "DELETE /v1/files/{file_id}",
                     "DELETE /v1/llm-credentials/{credential_id}",
+                    "DELETE /v1/runs/{run_id}/pages/{page}/blocks/{block_id}/edit",
                     "DELETE /v1/sessions/current",
                     "GET /v1/files",
                     "GET /v1/files/{file_id}",
@@ -36,6 +37,7 @@ class AppTest(unittest.TestCase):
                     "GET /v1/runs/{run_id}",
                     "GET /v1/runs/{run_id}/events",
                     "GET /v1/runs/{run_id}/events/stream",
+                    "GET /v1/runs/{run_id}/pages/{page}/blocks",
                     "GET /v1/runs/{run_id}/result",
                     "GET /v1/users/me",
                     "POST /v1/files",
@@ -43,12 +45,14 @@ class AppTest(unittest.TestCase):
                     "POST /v1/glossary-terms",
                     "POST /v1/llm-credentials",
                     "POST /v1/runs/{run_id}/cancel",
+                    "POST /v1/runs/{run_id}/render",
                     "POST /v1/series",
                     "POST /v1/sessions",
                     "POST /v1/users",
                     "POST /v1/users/me/delete",
                     "PUT /v1/llm-credentials/{credential_id}",
                     "PUT /v1/llm-settings",
+                    "PUT /v1/runs/{run_id}/pages/{page}/blocks/{block_id}/edit",
                 ]
             ),
         )

@@ -10,6 +10,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from ....application.accounts import Accounts, unauthenticated
+from ....application.editing import TextEditing
 from ....application.files import Files
 from ....application.glossary import Glossary
 from ....application.live import LiveRuns
@@ -27,6 +28,7 @@ class Services:
     llm: LlmConfiguration
     files: Files
     runs: Runs
+    editing: TextEditing
     live: LiveRuns
     glossary: Glossary
     is_healthy: Callable[[], bool]

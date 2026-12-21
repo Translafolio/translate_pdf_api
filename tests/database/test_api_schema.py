@@ -22,6 +22,12 @@ from ..support.database import DatabaseTestCase, connect
 
 # Each column as "type", with "?" when it may be null and "=" when it has a default.
 _COLUMNS = {
+    "edited_results": {
+        "run_id": "uuid",
+        "content": "bytea",
+        "size_bytes": "int4",
+        "used_at": "timestamptz=",
+    },
     "file_contents": {
         "sha256": "bytea",
         "content": "bytea",
@@ -63,6 +69,11 @@ _COLUMNS = {
         "locked_until": "timestamptz?",
         "failed_at": "timestamptz=",
     },
+    "run_edits": {
+        "run_id": "uuid",
+        "block_id": "uuid",
+        "translated_text": "text",
+    },
     "run_events": {
         "run_id": "uuid",
         "sequence": "int4",
@@ -89,6 +100,8 @@ _COLUMNS = {
         "result_cache_key": "bytea?",
         "cache_hit": "bool?",
         "error_code": "varchar(50)?",
+        "rendering": "bool=",
+        "render_pages": "_int4?",
         "created_at": "timestamptz=",
         "started_at": "timestamptz?",
         "finished_at": "timestamptz?",
@@ -110,6 +123,7 @@ _COLUMNS = {
 
 # Named constraints, apart from primary and foreign keys that keep their default name.
 _CONSTRAINTS = [
+    "chk_edited_result_header",
     "chk_file_content_header",
     "chk_file_content_pages",
     "chk_file_content_sha256_len",
@@ -129,6 +143,7 @@ _CONSTRAINTS = [
     "chk_login_failures",
     "chk_run_attempts",
     "chk_run_cache_hit",
+    "chk_run_edit_text",
     "chk_run_error",
     "chk_run_event_counts",
     "chk_run_event_page",
@@ -138,6 +153,8 @@ _CONSTRAINTS = [
     "chk_run_heartbeat",
     "chk_run_llm_settings",
     "chk_run_options",
+    "chk_run_render_pages",
+    "chk_run_rendering",
     "chk_session_expiry",
     "chk_session_token_len",
     "chk_user_email",
@@ -151,6 +168,7 @@ _CONSTRAINTS = [
 ]
 
 _INDEXES = [
+    "idx_edited_result_use",
     "idx_file_owner",
     "idx_llm_setting_credential",
     "idx_login_failure_age",
@@ -164,11 +182,13 @@ _INDEXES = [
 ]
 
 _PRIVILEGES = {
+    "edited_results": ["DELETE", "INSERT", "SELECT", "UPDATE"],
     "file_contents": ["DELETE", "INSERT", "SELECT"],
     "files": ["DELETE", "INSERT", "SELECT"],
     "llm_credentials": ["DELETE", "INSERT", "SELECT", "UPDATE"],
     "llm_settings": ["DELETE", "INSERT", "SELECT", "UPDATE"],
     "login_failures": ["DELETE", "INSERT", "SELECT", "UPDATE"],
+    "run_edits": ["DELETE", "INSERT", "SELECT", "UPDATE"],
     "run_events": ["INSERT", "SELECT"],
     "runs": ["INSERT", "SELECT", "UPDATE"],
     "sessions": ["DELETE", "INSERT", "SELECT"],
@@ -288,8 +308,17 @@ class ConstraintTest(DatabaseTestCase):
         user = self.new_user("first")
         self.user_id = user.id
         self.credential_id = self.new_credential(user.id).id
-        self.new_run(user.id)
+        run_id = self.new_run(user.id).id
         with self.admin() as cursor:
+            cursor.execute(
+                "INSERT INTO api.run_edits (run_id, block_id, translated_text)"
+                " VALUES (%s, %s, 'text')",
+                (run_id, uuid7()),
+            )
+            cursor.execute(
+                "INSERT INTO api.edited_results (run_id, content) VALUES (%s, %s)",
+                (run_id, b"%PDF-edited"),
+            )
             cursor.execute(
                 "INSERT INTO api.llm_settings (user_id, step, credential_id, model)"
                 " VALUES (%s, 'default', %s, 'm')",
@@ -402,8 +431,37 @@ class ConstraintTest(DatabaseTestCase):
                 "chk_run_finished": "status = 'canceled'",
                 "chk_run_error": "error_code = 'x'",
                 "chk_run_cache_hit": "cache_hit = TRUE",
+                "chk_run_rendering": (
+                    "status = 'failed', error_code = 'x', finished_at = now(),"
+                    " rendering = TRUE, cache_hit = TRUE"
+                ),
+                "chk_run_render_pages": "render_pages = '{1}'",
             },
         )
+        for pages in ("{}", "{0}", "{1501}", "{1,NULL}"):
+            with self.subTest(pages=pages):
+                with self.assertRaises(CheckViolation) as caught, self.admin() as cursor:
+                    cursor.execute(
+                        "UPDATE api.runs SET rendering = TRUE, cache_hit = FALSE,"
+                        " render_pages = %s::integer[]",
+                        (pages,),
+                    )
+                self.assertEqual(
+                    caught.exception.diag.constraint_name, "chk_run_render_pages"
+                )
+
+    def test_edits(self) -> None:
+        """Edits hold some text, and edited results are PDFs."""
+        self.assert_violates("run_edits", {"chk_run_edit_text": "translated_text = ' '"})
+        self.assert_violates(
+            "run_edits", {"chk_run_edit_text": "translated_text = repeat('a', 10001)"}
+        )
+        self.assert_violates(
+            "edited_results", {"chk_edited_result_header": "content = 'text'"}
+        )
+        with self.admin() as cursor:
+            cursor.execute("SELECT size_bytes FROM api.edited_results")
+            self.assertEqual(cursor.fetchone(), (len(b"%PDF-edited"),))
 
     def test_events(self) -> None:
         """Steps and pages only where they belong."""

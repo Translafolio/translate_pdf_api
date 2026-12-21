@@ -7,10 +7,18 @@ import os
 import signal
 import sys
 from collections.abc import AsyncGenerator, Mapping
+from contextlib import aclosing
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import UUID
 
-from ....application.ports import ModelAccess, TranslationFailed, TranslationFinished
+from ....application.ports import (
+    ModelAccess,
+    RenderFinished,
+    RenderInput,
+    TranslationFailed,
+    TranslationFinished,
+)
 from ....domain.llm import LlmStep
 from ....domain.run import (
     EventDetails,
@@ -19,7 +27,15 @@ from ....domain.run import (
     RunOptions,
     RunStepName,
 )
-from .messages import DatabaseJson, EventJson, JobJson, LogJson, UpdateJson
+from .messages import (
+    RENDERED_FILE_NAME,
+    DatabaseJson,
+    EventJson,
+    JobJson,
+    LogJson,
+    RenderJson,
+    UpdateJson,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +67,43 @@ class ProcessTranslator:
         models: dict[LlmStep, ModelAccess],
     ) -> AsyncGenerator[EventDetails | TranslationFinished]:
         """Report progress and then the result, or raise TranslationFailed."""
-        job = json.dumps(self._job(user_id, options, models)).encode("utf-8") + b"\n"
+        job = self._job(user_id, options, models, None)
+        # Closing this generator then stops the process at once.
+        async with aclosing(self._exchange(job, content)) as updates:
+            async for update, _ in updates:
+                yield _read_translation(update)
+
+    async def render(
+        self,
+        user_id: UUID,
+        content: bytes,
+        options: RunOptions,
+        models: dict[LlmStep, ModelAccess],
+        work: RenderInput,
+    ) -> AsyncGenerator[EventDetails | RenderFinished]:
+        """Report the rendering step and then the PDF, or raise TranslationFailed."""
+        base_pdf = work.base_pdf or b""
+        render: RenderJson = {
+            "run_id": str(work.run_id),
+            "cache_key": work.cache_key.hex(),
+            "pages": None if work.pages is None else list(work.pages),
+            "edits": {str(block_id): text for block_id, text in work.edits.items()},
+            "base_size": len(base_pdf),
+        }
+        job = self._job(user_id, options, models, render)
+        async with aclosing(self._exchange(job, base_pdf, content)) as updates:
+            async for update, directory in updates:
+                yield _read_render(update, directory)
+
+    async def _exchange(
+        self, job: JobJson, *parts: bytes
+    ) -> AsyncGenerator[tuple[UpdateJson, Path]]:
+        """Start a process, send it the job, and pass on what it reports.
+
+        Each update comes with the process's working directory, which exists until the
+        next one is asked for.
+        """
+        line = json.dumps(job).encode("utf-8") + b"\n"
         with TemporaryDirectory(prefix="translate-pdf-api-") as directory:
             process = await asyncio.create_subprocess_exec(
                 sys.executable,
@@ -75,14 +127,14 @@ class ProcessTranslator:
                 start_new_session=True,
             )
             try:
-                await _send(process, job, content)
+                await _send(process, line, *parts)
                 if process.stdout is not None:
-                    async for line in process.stdout:
-                        update: UpdateJson = json.loads(line)
+                    async for output in process.stdout:
+                        update: UpdateJson = json.loads(output)
                         if "log" in update:
                             _log(update["log"])
                         else:
-                            yield _read(update)
+                            yield update, Path(directory)
                 logger.warning(
                     "Translation process died exit_code: %s", await process.wait()
                 )
@@ -92,7 +144,11 @@ class ProcessTranslator:
                 await process.wait()
 
     def _job(
-        self, user_id: UUID, options: RunOptions, models: dict[LlmStep, ModelAccess]
+        self,
+        user_id: UUID,
+        options: RunOptions,
+        models: dict[LlmStep, ModelAccess],
+        render: RenderJson | None,
     ) -> JobJson:
         return {
             "database": self._database,
@@ -117,6 +173,7 @@ class ProcessTranslator:
             "pages": None if options.pages is None else list(options.pages),
             "series": options.series,
             "no_cache": options.no_cache,
+            "render": render,
         }
 
 
@@ -136,11 +193,8 @@ def _log(line: LogJson) -> None:
     logging.getLogger(line["logger"]).log(line["level"], "%s", line["message"])
 
 
-def _read(update: UpdateJson) -> EventDetails | TranslationFinished:
-    if "failure" in update:
-        failure = update["failure"]
-        logger.warning("Translation failed kind: %s", failure["kind"])
-        raise TranslationFailed(RunError(failure["error"]))
+def _read_translation(update: UpdateJson) -> EventDetails | TranslationFinished:
+    _raise_failure(update)
     if "result" in update:
         result = update["result"]
         return TranslationFinished(
@@ -149,6 +203,20 @@ def _read(update: UpdateJson) -> EventDetails | TranslationFinished:
             cache_hit=result["cache_hit"],
         )
     return _event(update["event"])
+
+
+def _read_render(update: UpdateJson, directory: Path) -> EventDetails | RenderFinished:
+    _raise_failure(update)
+    if "rendered" in update:
+        return RenderFinished(content=(directory / RENDERED_FILE_NAME).read_bytes())
+    return _event(update["event"])
+
+
+def _raise_failure(update: UpdateJson) -> None:
+    if "failure" in update:
+        failure = update["failure"]
+        logger.warning("Translation failed kind: %s", failure["kind"])
+        raise TranslationFailed(RunError(failure["error"]))
 
 
 def _event(value: EventJson) -> EventDetails:

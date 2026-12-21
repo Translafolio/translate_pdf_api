@@ -2,12 +2,13 @@
 
 import asyncio
 import logging
+from collections.abc import AsyncGenerator, Callable
 from contextlib import aclosing
 from uuid import UUID
 
 from ..domain.errors import ApplicationError
 from ..domain.llm import LlmProvider, LlmStep, StoredCredential
-from ..domain.run import HEARTBEAT_INTERVAL, RUN_TIME_LIMIT, RunError
+from ..domain.run import HEARTBEAT_INTERVAL, RUN_TIME_LIMIT, EventDetails, RunError
 from .ports import (
     Claim,
     EndpointPolicy,
@@ -18,6 +19,9 @@ from .ports import (
     LlmStore,
     Messenger,
     ModelAccess,
+    RenderFinished,
+    RenderInput,
+    RenderJob,
     RunLost,
     TranslationFailed,
     TranslationFinished,
@@ -103,8 +107,12 @@ class RunExecutor:
         self._messenger.events_saved()
 
     async def _translate_alive(self, claim: Claim) -> None:
-        """Translate while showing signs of life, so that nobody else takes the run."""
-        work = asyncio.create_task(self._translate(claim))
+        """Work while showing signs of life, so that nobody else takes the run."""
+        work = asyncio.create_task(
+            self._translate(claim)
+            if claim.render is None
+            else self._render(claim, claim.render)
+        )
         heartbeat = asyncio.create_task(self._until_canceled(claim))
         tasks = {work, heartbeat}
         try:
@@ -139,16 +147,37 @@ class RunExecutor:
         updates = self._translator.translate(
             claim.user_id, source, claim.options, models
         )
+        await self._follow(claim, updates, self._complete_translation)
+
+    async def _render(self, claim: Claim, job: RenderJob) -> None:
+        """Render pages of a completed run again, with its edits."""
+        if job.cache_key is None:
+            raise TranslationFailed(RunError.RENDERING_FAILED)
+        models = await asyncio.to_thread(self._model_access, claim)
+        source = await asyncio.to_thread(
+            self._files.load_content, claim.user_id, claim.file_id
+        )
+        edits, base_pdf = await asyncio.to_thread(self._runs.load_render_input, claim)
+        updates = self._translator.render(
+            claim.user_id,
+            source,
+            claim.options,
+            models,
+            RenderInput(claim.run_id, job.cache_key, job.pages, edits, base_pdf),
+        )
+        await self._follow(claim, updates, self._complete_render)
+
+    async def _follow[T](
+        self,
+        claim: Claim,
+        updates: AsyncGenerator[EventDetails | T],
+        complete: Callable[[Claim, T], None],
+    ) -> None:
+        """Save each event until the work finishes, or stop it when canceled."""
         async with aclosing(updates):
             async for update in updates:
-                if isinstance(update, TranslationFinished):
-                    await asyncio.to_thread(
-                        self._runs.complete,
-                        claim,
-                        update.cache_key,
-                        update.sdk_run_id,
-                        cache_hit=update.cache_hit,
-                    )
+                if not isinstance(update, EventDetails):
+                    await asyncio.to_thread(complete, claim, update)
                     self._messenger.events_saved()
                     logger.info("Run completed run_id: %s", claim.run_id)
                     return
@@ -158,8 +187,16 @@ class RunExecutor:
                     break
             else:
                 raise TranslationFailed(RunError.INTERNAL_ERROR)
-        # The translation has stopped by now, so it stores nothing after this.
+        # The work has stopped by now, so it stores nothing after this.
         await self.cancel(claim)
+
+    def _complete_translation(self, claim: Claim, update: TranslationFinished) -> None:
+        self._runs.complete(
+            claim, update.cache_key, update.sdk_run_id, cache_hit=update.cache_hit
+        )
+
+    def _complete_render(self, claim: Claim, update: RenderFinished) -> None:
+        self._runs.complete_render(claim, update.content)
 
     async def _fail(self, claim: Claim, error: RunError) -> None:
         try:

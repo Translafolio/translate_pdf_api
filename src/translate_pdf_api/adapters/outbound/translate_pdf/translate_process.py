@@ -8,8 +8,10 @@ import json
 import os
 import resource
 import sys
+from pathlib import Path
 from threading import Lock
 from typing import TextIO
+from uuid import UUID
 
 from translate_pdf.sdk.v1 import (
     DatabaseConfig,
@@ -26,15 +28,25 @@ from translate_pdf.sdk.v1 import (
     RunStep,
     SdkConfig,
     Text2PdfConfig,
+    TextEdit,
     TranslationProviderConfig,
     TranslationSDK,
 )
 
 from ....domain.llm import LlmStep
 from ....domain.run import OcrEngine, RunError, RunEventType, RunStepName
+from ....domain.text_block import edited_blocks
 from .connection_guard import ConnectionGuard
+from .library import machine_block
 from .log_forwarder import LogForwarder
-from .messages import DatabaseJson, JobJson, ModelJson, UpdateJson
+from .messages import (
+    RENDERED_FILE_NAME,
+    DatabaseJson,
+    JobJson,
+    ModelJson,
+    RenderJson,
+    UpdateJson,
+)
 from .sandbox import isolate
 
 # The same for every file: the SDK stores it where all users' runs can meet.
@@ -107,7 +119,7 @@ class Reporter:
 
 
 def main() -> None:
-    """Translate the PDF and report its progress and result."""
+    """Translate the PDF, or render a run's pages again, and report the progress."""
     # It needs the database and the LLM provider.
     isolate(network=True)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
@@ -116,6 +128,12 @@ def main() -> None:
     os.dup2(2, 1)
     LogForwarder(reporter.write).install()
     job: JobJson = json.loads(sys.stdin.buffer.readline())
+    render = job["render"]
+    base_pdf = (
+        sys.stdin.buffer.read(render["base_size"])
+        if render is not None and render["base_size"]
+        else None
+    )
     content = sys.stdin.buffer.read()
     guard = ConnectionGuard()
     if not job["allow_private_hosts"]:
@@ -133,6 +151,9 @@ def main() -> None:
             }
         )
         return
+    if render is not None:
+        _render(sdk, reporter, guard, render, content, base_pdf)
+        return
     try:
         result = sdk.translate(
             content, file_name=_FILE_NAME, on_event=reporter.on_event
@@ -141,12 +162,7 @@ def main() -> None:
         # The worker is gone, so nobody waits for the result.
         sys.exit(1)
     except Exception as error:
-        # Provider errors can hold document text, so only their kind is passed on.
-        step_error = reporter.step_error or RunError.INTERNAL_ERROR
-        if guard.refused:
-            step_error = RunError.ENDPOINT_NOT_ALLOWED
-        kind = reporter.step_error_kind or type(error).__name__
-        reporter.write({"failure": {"error": step_error.value, "kind": kind}})
+        _report_failure(reporter, guard, error, RunError.INTERNAL_ERROR)
         raise SystemExit(1) from error
     reporter.write(
         {
@@ -157,6 +173,63 @@ def main() -> None:
             }
         }
     )
+
+
+def _render(
+    sdk: TranslationSDK,
+    reporter: Reporter,
+    guard: ConnectionGuard,
+    render: RenderJson,
+    content: bytes,
+    base_pdf: bytes | None,
+) -> None:
+    """Render pages of a completed run again with its edits, and leave the PDF here.
+
+    Edits are matched to the blocks as they are read now. Those of blocks that a rerun
+    read differently match none and are left out.
+    """
+    cache_key = render["cache_key"]
+    pages = render["pages"]
+    try:
+        blocks = sdk.load_text_blocks(cache_key)
+        if blocks is None:
+            raise LookupError("The stored PDF is gone")
+        edits = edited_blocks(
+            UUID(render["run_id"]),
+            [machine_block(block) for block in blocks],
+            {UUID(block_id): text for block_id, text in render["edits"].items()},
+        )
+        rendered = sdk.render_pdf(
+            content,
+            cache_key,
+            [
+                TextEdit(block.page, block.order - 1, block.source_text, block.translated_text)
+                for block in edits
+            ],
+            pages=None if pages is None else tuple(pages),
+            base_pdf=base_pdf,
+            file_name=_FILE_NAME,
+            on_event=reporter.on_event,
+        )
+    except BrokenPipeError:
+        sys.exit(1)
+    except Exception as error:
+        _report_failure(reporter, guard, error, RunError.RENDERING_FAILED)
+        raise SystemExit(1) from error
+    Path(RENDERED_FILE_NAME).write_bytes(rendered.content)
+    reporter.write({"rendered": {"page_count": rendered.page_count}})
+
+
+def _report_failure(
+    reporter: Reporter, guard: ConnectionGuard, error: Exception, default: RunError
+) -> None:
+    """Report why the work stopped."""
+    # Provider errors can hold document text, so only their kind is passed on.
+    step_error = reporter.step_error or default
+    if guard.refused:
+        step_error = RunError.ENDPOINT_NOT_ALLOWED
+    kind = reporter.step_error_kind or type(error).__name__
+    reporter.write({"failure": {"error": step_error.value, "kind": kind}})
 
 
 def _database(value: DatabaseJson) -> DatabaseConfig:

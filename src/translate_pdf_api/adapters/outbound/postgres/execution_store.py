@@ -5,7 +5,7 @@ from uuid import UUID
 
 from psycopg2.extensions import cursor as Cursor
 
-from ....application.ports import Claim, Recovered, RunLost
+from ....application.ports import Claim, Recovered, RenderJob, RunLost
 from ....domain.run import (
     MAX_RUN_ATTEMPTS,
     EventDetails,
@@ -14,7 +14,13 @@ from ....domain.run import (
     RunStatus,
 )
 from .database import Database
-from .run_rows import insert_event, llm_from_json, options_from_json
+from .run_rows import (
+    end_rendering,
+    finish_run,
+    insert_event,
+    llm_from_json,
+    options_from_json,
+)
 
 # Runs taken from lost workers in one transaction. The next sweep finds the others.
 _RECOVERY_BATCH = 100
@@ -35,7 +41,8 @@ class PostgresExecutionStore:
         with self._database.transaction() as cursor:
             cursor.execute(
                 """
-                SELECT r.attempts, f.owner_id, r.file_id, r.options, r.llm_settings
+                SELECT r.attempts, f.owner_id, r.file_id, r.options, r.llm_settings,
+                       r.rendering, r.render_pages, r.result_cache_key
                 FROM api.runs r JOIN api.files f ON f.id = r.file_id
                 WHERE r.id = %s AND r.status = 'queued' FOR UPDATE OF r
                 """,
@@ -55,13 +62,23 @@ class PostgresExecutionStore:
                 """,
                 (run_id,),
             )
-            insert_event(
-                cursor,
-                run_id,
-                EventDetails(
-                    RunEventType.RUN_RETRIED if attempts else RunEventType.RUN_STARTED
-                ),
-            )
+            render: RenderJob | None = None
+            if row[5]:
+                # Rendering keeps the steps that ran before, so it does not start over.
+                render = RenderJob(
+                    cache_key=None if row[7] is None else bytes(row[7]),
+                    pages=None if row[6] is None else tuple(row[6]),
+                )
+            else:
+                insert_event(
+                    cursor,
+                    run_id,
+                    EventDetails(
+                        RunEventType.RUN_RETRIED
+                        if attempts
+                        else RunEventType.RUN_STARTED
+                    ),
+                )
             return Claim(
                 run_id=run_id,
                 attempt=attempts + 1,
@@ -69,6 +86,7 @@ class PostgresExecutionStore:
                 file_id=row[2],
                 options=options_from_json(row[3]),
                 llm=llm_from_json(row[4]),
+                render=render,
             )
 
     def heartbeat(self, claim: Claim) -> bool:
@@ -85,7 +103,7 @@ class PostgresExecutionStore:
         """Queue the run again, without counting this attempt."""
         with self._database.transaction() as cursor:
             if _lock(cursor, claim):
-                _finish(cursor, claim.run_id, RunStatus.CANCELED)
+                finish_run(cursor, claim.run_id, RunStatus.CANCELED)
                 return
             cursor.execute(
                 "UPDATE api.runs SET attempts = attempts - 1 WHERE id = %s",
@@ -109,9 +127,9 @@ class PostgresExecutionStore:
             lost = cursor.fetchall()
             for run_id, attempts, cancel_requested in lost:
                 if cancel_requested:
-                    _finish(cursor, run_id, RunStatus.CANCELED)
+                    finish_run(cursor, run_id, RunStatus.CANCELED)
                 elif attempts >= MAX_RUN_ATTEMPTS:
-                    _finish(cursor, run_id, RunStatus.FAILED, RunError.WORKER_LOST)
+                    finish_run(cursor, run_id, RunStatus.FAILED, RunError.WORKER_LOST)
                 else:
                     _requeue(cursor, run_id)
             # The outbox sends every event that is not marked as published.
@@ -157,17 +175,47 @@ class PostgresExecutionStore:
                 cursor, claim.run_id, EventDetails(RunEventType.RUN_COMPLETED)
             )
 
-    def fail(self, claim: Claim, error: RunError) -> None:
-        """Finish a run that can't be completed."""
+    def load_render_input(self, claim: Claim) -> tuple[dict[UUID, str], bytes | None]:
+        """Return the run's edits by block ID, and the PDF rendered with them before."""
         with self._database.transaction() as cursor:
             _lock(cursor, claim)
-            _finish(cursor, claim.run_id, RunStatus.FAILED, error)
+            cursor.execute(
+                "SELECT block_id, translated_text FROM api.run_edits WHERE run_id = %s",
+                (claim.run_id,),
+            )
+            edits = {row[0]: str(row[1]) for row in cursor.fetchall()}
+            cursor.execute(
+                "SELECT content FROM api.edited_results WHERE run_id = %s",
+                (claim.run_id,),
+            )
+            row = cursor.fetchone()
+            return edits, None if row is None else bytes(row[0])
+
+    def complete_render(self, claim: Claim, content: bytes) -> None:
+        """Keep the PDF rendered with the run's edits, and complete the run again."""
+        with self._database.transaction() as cursor:
+            _lock(cursor, claim)
+            cursor.execute(
+                """
+                INSERT INTO api.edited_results (run_id, content) VALUES (%s, %s)
+                ON CONFLICT (run_id) DO UPDATE
+                    SET content = EXCLUDED.content, used_at = CURRENT_TIMESTAMP
+                """,
+                (claim.run_id, content),
+            )
+            end_rendering(cursor, claim.run_id)
+
+    def fail(self, claim: Claim, error: RunError) -> None:
+        """Finish a run that can't be completed, or a rendering, which keeps the result."""
+        with self._database.transaction() as cursor:
+            _lock(cursor, claim)
+            finish_run(cursor, claim.run_id, RunStatus.FAILED, error)
 
     def cancel(self, claim: Claim) -> None:
-        """Finish a run that the user canceled."""
+        """Finish a run that the user canceled, or a rendering, which keeps the result."""
         with self._database.transaction() as cursor:
             _lock(cursor, claim)
-            _finish(cursor, claim.run_id, RunStatus.CANCELED)
+            finish_run(cursor, claim.run_id, RunStatus.CANCELED)
 
 
 def _lock(cursor: Cursor, claim: Claim) -> bool:
@@ -190,21 +238,3 @@ def _requeue(cursor: Cursor, run_id: UUID) -> None:
     cursor.execute("UPDATE api.runs SET status = 'queued' WHERE id = %s", (run_id,))
     insert_event(cursor, run_id, EventDetails(RunEventType.RUN_QUEUED))
 
-
-def _finish(
-    cursor: Cursor, run_id: UUID, status: RunStatus, error: RunError | None = None
-) -> None:
-    cursor.execute(
-        """
-        UPDATE api.runs
-        SET status = %s, error_code = %s, finished_at = CURRENT_TIMESTAMP
-        WHERE id = %s
-        """,
-        (status.value, None if error is None else error.value, run_id),
-    )
-    type_ = (
-        RunEventType.RUN_CANCELED
-        if status is RunStatus.CANCELED
-        else RunEventType.RUN_FAILED
-    )
-    insert_event(cursor, run_id, EventDetails(type_, error=error))

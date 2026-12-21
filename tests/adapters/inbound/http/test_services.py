@@ -19,6 +19,7 @@ class ServicesModelTest(ModelTestCase):
                 "llm",
                 "files",
                 "runs",
+                "editing",
                 "live",
                 "glossary",
                 "is_healthy",

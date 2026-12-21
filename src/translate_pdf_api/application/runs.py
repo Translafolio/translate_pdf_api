@@ -82,13 +82,11 @@ class Runs:
         return run
 
     def result(self, user_id: UUID, run_id: UUID) -> Download:
-        """Return the translated PDF of a completed run."""
+        """Return the translated PDF of a completed run, with its edits once rendered."""
         result = self._store.get_result(user_id, run_id)
-        content = (
-            None
-            if result.cache_key is None
-            else self._results.load_pdf(result.cache_key)
-        )
+        content = result.edited
+        if content is None and result.cache_key is not None:
+            content = self._results.load_pdf(result.cache_key)
         if content is None:
             raise ApplicationError(
                 ProblemCode.RESULT_UNAVAILABLE,
