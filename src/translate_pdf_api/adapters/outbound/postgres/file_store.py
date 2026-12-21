@@ -5,8 +5,10 @@ from collections.abc import Iterator
 from pathlib import Path
 from uuid import UUID, uuid7
 
+from psycopg2.extensions import cursor as Cursor
+
 from ....domain.errors import ApplicationError, ProblemCode, not_found
-from ....domain.file import StoredFile, StreamedDownload
+from ....domain.file import StorageQuota, StoredFile, StreamedDownload
 from .content_copy import ContentCopy
 from .content_lock import lock_content
 from .database import Database
@@ -22,16 +24,22 @@ class PostgresFileStore:
         self._database = database
 
     def add_file(
-        self, user_id: UUID, name: str, content: Path, page_count: int
+        self,
+        user_id: UUID,
+        name: str,
+        content: Path,
+        page_count: int,
+        quota: StorageQuota,
     ) -> tuple[StoredFile, bool]:
         """Add a file unless the user has it, and its content unless anyone has it."""
         with content.open("rb") as source:
             sha256 = hashlib.file_digest(source, "sha256").digest()
         size_bytes = content.stat().st_size
         with self._database.transaction() as cursor:
+            # Uploads of one user take turns, so that they can't outrun the quota.
             # Deletions lock the account before the content, so this does as well.
             cursor.execute(
-                "SELECT 1 FROM api.users WHERE id = %s FOR KEY SHARE", (user_id,)
+                "SELECT 1 FROM api.users WHERE id = %s FOR NO KEY UPDATE", (user_id,)
             )
             if cursor.fetchone() is None:
                 # The account was deleted during the upload.
@@ -49,6 +57,7 @@ class PostgresFileStore:
             existing = cursor.fetchone()
             if existing is not None:
                 return StoredFile(*existing), False
+            _check_quota(cursor, user_id, size_bytes, quota)
             cursor.execute(
                 "SELECT 1 FROM api.file_contents WHERE sha256 = %s", (sha256,)
             )
@@ -192,3 +201,30 @@ class PostgresFileStore:
                 """,
                 {"sha256": sha256},
             )
+
+
+def _check_quota(
+    cursor: Cursor, user_id: UUID, new_bytes: int, quota: StorageQuota
+) -> None:
+    """Raise when a new file does not fit.
+
+    Files count in full even when their content is shared. A smaller number would
+    reveal that someone else has the same PDF.
+    """
+    cursor.execute(
+        """
+        SELECT count(*), COALESCE(sum(c.size_bytes), 0)
+        FROM api.files f JOIN api.file_contents c ON c.sha256 = f.content_sha256
+        WHERE f.owner_id = %s
+        """,
+        (user_id,),
+    )
+    row = cursor.fetchone()
+    if row is None:
+        raise RuntimeError("The database did not count the files")
+    if not quota.has_room(int(row[0]), int(row[1]), new_bytes):
+        raise ApplicationError(
+            ProblemCode.STORAGE_FULL,
+            f"You can store {quota.max_files} files with "
+            f"{quota.max_bytes // (1024 * 1024)} MiB in total; delete some first",
+        )

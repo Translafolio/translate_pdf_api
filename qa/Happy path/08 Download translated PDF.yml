@@ -1,0 +1,31 @@
+info:
+  name: Download translated PDF
+  type: http
+  seq: 8
+
+http:
+  method: GET
+  url: "{{base_url}}/runs/{{run_id}}/result"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() !== 200) {
+          bru.runner.stopExecution();
+          return;
+        }
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+docs: Returns the translated PDF. Save it from the response menu.

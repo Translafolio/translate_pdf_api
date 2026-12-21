@@ -1,0 +1,61 @@
+info:
+  name: Choose model
+  type: http
+  seq: 4
+
+http:
+  method: PUT
+  url: "{{base_url}}/llm-settings"
+  body:
+    type: json
+    data: |-
+      {
+        "default": {
+          "credential_id": "{{credential_id}}",
+          "model": "{{llm_model}}",
+          "context_window_tokens": null,
+          "max_output_tokens": null
+        },
+        "ocr": null,
+        "translation": null,
+        "layout": null,
+        "font_selection": null
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() !== 200) {
+          bru.runner.stopExecution();
+          return;
+        }
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+
+docs: |-
+  Uses one model for every step. A run needs these settings.
+
+  - `context_window_tokens`, `max_output_tokens`: `null` uses the model's own limits.
+  - `ocr`, `translation`, `layout`, `font_selection`: `null` uses `default`. To give a step its own
+    model, replace `null` with:
+
+  ```json
+  {
+    "credential_id": "{{credential_id}}",
+    "model": "{{llm_model}}",
+    "context_window_tokens": null,
+    "max_output_tokens": null
+  }
+  ```
+
+  The model must accept images, because the layout step sends it pages.

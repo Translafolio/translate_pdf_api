@@ -11,13 +11,14 @@ from fastapi.responses import StreamingResponse
 
 from .....domain.file import StreamedDownload
 from .....domain.run import RunEvent
+from ..authenticated_route import AuthenticatedRoute
 from ..paging import DEFAULT_LIMIT, Cursor, Limit, split_page
 from ..pdf_response import PDF_RESPONSE, PdfResponse, on_disk
 from ..problems import Responses, problems
 from ..schemas.run import RunBody, RunEventBody, RunOptionsBody, RunPageBody
 from ..services import ServicesDependency, SessionDependency
 
-router = APIRouter(tags=["Runs"])
+router = APIRouter(tags=["Runs"], route_class=AuthenticatedRoute)
 
 _STREAM_MEDIA_TYPE = "text/event-stream"
 _STREAM_RESPONSE: Responses = {

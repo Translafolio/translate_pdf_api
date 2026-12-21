@@ -1,0 +1,35 @@
+info:
+  name: "T0012-26 Octet stream media type (415)"
+  type: http
+  seq: 26
+
+http:
+  method: POST
+  url: "{{base_url}}/files"
+  headers:
+    - name: "X-File-Name"
+      value: "valid_1p.pdf"
+    - name: "Content-Type"
+      value: "application/octet-stream"
+  body:
+    type: file
+    data:
+      - filePath: "fixtures/valid_1p.pdf"
+        contentType: "application/octet-stream"
+        selected: true
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "415"
+    - expression: res.body.code
+      operator: eq
+      value: "unsupported_media_type"
+
+settings:
+  encodeUrl: false
+  timeout: 120000
+  followRedirects: false
+  maxRedirects: 0

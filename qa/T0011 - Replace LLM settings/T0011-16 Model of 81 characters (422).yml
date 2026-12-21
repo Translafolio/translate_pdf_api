@@ -1,0 +1,36 @@
+info:
+  name: "T0011-16 Model of 81 characters (422)"
+  type: http
+  seq: 16
+
+http:
+  method: PUT
+  url: "{{base_url}}/llm-settings"
+  body:
+    type: json
+    data: |-
+      {
+        "default": {
+          "credential_id": "{{credential_id}}",
+          "model": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm"
+        }
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: "test(\"names the field\", () => expect(res.getBody().errors[0].field).to.equal(\"default.model\"));"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "422"
+    - expression: res.body.code
+      operator: eq
+      value: "invalid_request"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

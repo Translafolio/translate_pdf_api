@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 ENCRYPTION_KEY_BYTES = 32
 # The SDK's own limit.
 MAX_UPLOAD_MIB = 200
+# 1 TiB.
+MAX_USER_STORAGE_MIB = 1024 * 1024
 _TOOL_VARIABLES = ("PATH", "TESSDATA_PREFIX", "SSL_CERT_FILE")
 
 
@@ -38,6 +40,7 @@ class Config:
         signup_enabled: Whether anyone may create an account.
         allow_private_llm_hosts: Whether credentials may use local endpoints.
         max_upload_bytes: Largest PDF accepted.
+        max_user_storage_bytes: What all files of one user may take up together.
         tool_environment: Variables that help child processes find their tools. These
             processes get no other variable, so they can't leak a secret.
     """
@@ -59,6 +62,7 @@ class Config:
     signup_enabled: bool
     allow_private_llm_hosts: bool
     max_upload_bytes: int
+    max_user_storage_bytes: int
     tool_environment: Mapping[str, str]
 
 
@@ -84,6 +88,11 @@ def load_config(environment: Mapping[str, str] = os.environ) -> Config:
             environment, "ALLOW_PRIVATE_LLM_HOSTS", default=False
         ),
         max_upload_bytes=_integer(environment, "MAX_UPLOAD_MIB", 50, MAX_UPLOAD_MIB)
+        * 1024
+        * 1024,
+        max_user_storage_bytes=_integer(
+            environment, "MAX_USER_STORAGE_MIB", 1024, MAX_USER_STORAGE_MIB
+        )
         * 1024
         * 1024,
         tool_environment={

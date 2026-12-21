@@ -1,0 +1,28 @@
+info:
+  name: "T0028-12 Wrong method says which are allowed (405)"
+  type: http
+  seq: 12
+
+http:
+  method: DELETE
+  url: "{{base_url}}/users"
+
+runtime:
+  scripts:
+    - type: tests
+      code: "test(\"Allow header\", () => expect(res.getHeader(\"allow\")).to.contain(\"POST\"));"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "405"
+    - expression: res.body.code
+      operator: eq
+      value: "invalid_request"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0
+
+docs: "The contract answers 405 with invalid_request."

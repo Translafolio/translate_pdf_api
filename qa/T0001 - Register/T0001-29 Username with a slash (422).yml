@@ -1,0 +1,32 @@
+info:
+  name: "T0001-29 Username with a slash (422)"
+  type: http
+  seq: 29
+
+http:
+  method: POST
+  url: "{{base_url}}/users"
+  headers:
+    - name: "Content-Type"
+      value: "application/JSON"
+  body:
+    type: text
+    data: "{\"username\": \"{{u}}/admin\", \"email\": \"{{u}}@example.com\", \"password\": \"{{password}}\"}"
+
+runtime:
+  scripts:
+    - type: before-request
+      code: "bru.setVar(\"u\", \"qa-reg-\" + Date.now() + Math.floor(Math.random() * 1000));"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "422"
+    - expression: res.body.code
+      operator: eq
+      value: "invalid_request"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from datetime import timedelta
 from uuid import UUID
 
 from psycopg2.extensions import connection as Connection
@@ -52,6 +53,10 @@ class SdkLibrary:
     def load_pdf(self, cache_key: bytes) -> bytes | None:
         """Return a translated PDF, or None when it is gone."""
         return self._sdk.load_pdf(cache_key.hex())
+
+    def delete_unused(self, unused_for: timedelta) -> int:
+        """Delete the results of every user that were unused for this long."""
+        return self._sdk.delete_unused_cache(unused_for)
 
 
 class _OpenTransaction:

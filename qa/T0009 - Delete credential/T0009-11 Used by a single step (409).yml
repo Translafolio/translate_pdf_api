@@ -1,0 +1,24 @@
+info:
+  name: "T0009-11 Used by a single step (409)"
+  type: http
+  seq: 11
+
+http:
+  method: DELETE
+  url: "{{base_url}}/llm-credentials/{{spare_id}}"
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "409"
+    - expression: res.body.code
+      operator: eq
+      value: "credential_in_use"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

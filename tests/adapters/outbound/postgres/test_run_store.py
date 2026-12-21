@@ -1,0 +1,335 @@
+"""Runs and events, as their owner sees them."""
+
+from uuid import uuid7
+
+from translate_pdf_api.adapters.outbound.postgres.execution_store import (
+    PostgresExecutionStore,
+)
+from translate_pdf_api.adapters.outbound.postgres.run_store import PostgresRunStore
+from translate_pdf_api.application.ports import Claim, FinishedResult, RunStore
+from translate_pdf_api.domain.errors import ApplicationError, ProblemCode
+from translate_pdf_api.domain.run import (
+    EventDetails,
+    Run,
+    RunError,
+    RunEventType,
+    RunOptions,
+    RunStatus,
+    RunStepName,
+    StepStatus,
+)
+
+from ....support.database import DatabaseTestCase
+from ....support.factories import llm_settings
+from ....support.models import ModelTestCase
+
+_OPTIONS = RunOptions("eng", "es-MX")
+
+
+class RunStoreTestCase(DatabaseTestCase):
+    """A user with a file."""
+
+    def setUp(self) -> None:
+        """Create the stores."""
+        super().setUp()
+        self.user_id = self.new_user().id
+        self.file_id = self.new_file(self.user_id).id
+        self.store = PostgresRunStore(self.database)
+        self.executions = PostgresExecutionStore(self.database)
+        self.settings = llm_settings()
+
+    def create(
+        self, options: RunOptions = _OPTIONS, max_active: int = 3
+    ) -> tuple[Run, bool]:
+        """Queue a run of the file."""
+        return self.store.create_run(
+            self.user_id, self.file_id, options, self.settings, max_active
+        )
+
+    def claim(self, run: Run) -> Claim:
+        """Start a run."""
+        claim = self.executions.claim(run.id)
+        if claim is None:
+            self.fail("Not queued")
+        return claim
+
+    def assert_refused(self, code: ProblemCode, call: object, *values: object) -> None:
+        """Check that a call raises with a code."""
+        if not callable(call):
+            self.fail("Not a call")
+        with self.assertRaises(ApplicationError) as caught:
+            call(*values)
+        self.assertEqual(caught.exception.code, code)
+
+
+class CreateRunTest(RunStoreTestCase):
+    """Queuing."""
+
+    def test_new_run(self) -> None:
+        """Queued, with its first event."""
+        run, is_new = self.create()
+
+        self.assertTrue(is_new)
+        self.assertEqual(
+            (run.file_id, run.status, run.options, run.llm),
+            (self.file_id, RunStatus.QUEUED, _OPTIONS, self.settings),
+        )
+        self.assertEqual(
+            (run.cache_hit, run.error, run.started_at, run.finished_at),
+            (None, None, None, None),
+        )
+        self.assertEqual(
+            [step.status for step in run.steps], [StepStatus.PENDING] * 3
+        )
+        events = self.store.list_events(self.user_id, run.id, 0, 10)
+        self.assertEqual(
+            [(event.sequence, event.details.type) for event in events],
+            [(1, RunEventType.RUN_QUEUED)],
+        )
+
+    def test_same_run_again(self) -> None:
+        """The unfinished one is returned."""
+        run, _ = self.create()
+
+        self.assertEqual(self.create(), (run, False))
+
+    def test_different_or_uncached_runs(self) -> None:
+        """Other options, or no cache, start a new one."""
+        self.create()
+
+        self.assertTrue(self.create(RunOptions("eng", "fra"))[1])
+        self.assertTrue(self.create(RunOptions("eng", "es-MX", no_cache=True))[1])
+
+    def test_canceled_run_is_not_reused(self) -> None:
+        """A run that is stopping does not count."""
+        run, _ = self.create()
+        self.claim(run)
+        self.store.request_cancel(self.user_id, run.id)
+
+        self.assertTrue(self.create()[1])
+
+    def test_too_many(self) -> None:
+        """Finished ones don't count."""
+        run, _ = self.create(max_active=1)
+        other = RunOptions("eng", "fra")
+
+        self.assert_refused(
+            ProblemCode.TOO_MANY_ACTIVE_RUNS, self.create, other, 1
+        )
+        self.store.request_cancel(self.user_id, run.id)
+
+        self.assertTrue(self.create(other, 1)[1])
+
+    def test_file_of_someone_else(self) -> None:
+        """Not found."""
+        self.assert_refused(
+            ProblemCode.NOT_FOUND,
+            self.store.create_run,
+            self.new_user().id,
+            self.file_id,
+            _OPTIONS,
+            self.settings,
+            3,
+        )
+
+
+class OtherUsersRunsTest(RunStoreTestCase):
+    """One user's runs change nothing for another."""
+
+    def setUp(self) -> None:
+        """A second user with a run of their own."""
+        super().setUp()
+        self.other_id = self.new_user().id
+        self.theirs = self.new_run(self.other_id, b"%PDF-theirs")
+
+    def test_the_limit_counts_only_your_own(self) -> None:
+        """Others' unfinished runs leave yours free."""
+        self.assertTrue(self.create(max_active=1)[1])
+
+    def test_their_file_looks_like_no_file(self) -> None:
+        """Even at your limit, where one of your own would be refused otherwise."""
+        self.create(max_active=1)
+
+        self.assert_refused(
+            ProblemCode.NOT_FOUND,
+            self.store.create_run,
+            self.user_id,
+            self.theirs.file_id,
+            _OPTIONS,
+            self.settings,
+            1,
+        )
+
+    def test_pages_hold_only_your_runs(self) -> None:
+        """Newer runs of others take no place on a page."""
+        mine, _ = self.create()
+        self.new_run(self.other_id, b"%PDF-newer")
+
+        self.assertEqual(self.store.list_runs(self.user_id, None, 1, None), [mine])
+
+    def test_their_finished_run_looks_like_no_run(self) -> None:
+        """Canceling doesn't tell that it has ended."""
+        self.store.request_cancel(self.other_id, self.theirs.id)
+
+        self.assert_refused(
+            ProblemCode.NOT_FOUND,
+            self.store.request_cancel,
+            self.user_id,
+            self.theirs.id,
+        )
+
+
+class ReadRunTest(RunStoreTestCase):
+    """Runs, events and their steps."""
+
+    def test_list(self) -> None:
+        """Newest first, by file and cursor."""
+        first, _ = self.create()
+        second, _ = self.create(RunOptions("eng", "fra"))
+        other = self.new_run(self.user_id, b"%PDF-other")
+
+        listed = self.store.list_runs(self.user_id, None, 10, None)
+        self.assertEqual(
+            [run.id for run in listed], [other.id, second.id, first.id]
+        )
+        by_file = self.store.list_runs(self.user_id, self.file_id, 1, None)
+        self.assertEqual(by_file, [second])
+        self.assertEqual(
+            self.store.list_runs(self.user_id, self.file_id, 10, second.id), [first]
+        )
+        self.assertEqual(self.store.list_runs(self.new_user().id, None, 10, None), [])
+
+    def test_others_are_not_found(self) -> None:
+        """Every read and write."""
+        run, _ = self.create()
+        other = self.new_user().id
+        for call, values in (
+            (self.store.get_run, (other, run.id)),
+            (self.store.request_cancel, (other, run.id)),
+            (self.store.list_events, (other, run.id, 0, 10)),
+            (self.store.get_result, (other, run.id)),
+            (self.store.get_run, (self.user_id, uuid7())),
+        ):
+            with self.subTest(call=call.__name__):
+                self.assert_refused(ProblemCode.NOT_FOUND, call, *values)
+
+    def test_events_after_a_sequence(self) -> None:
+        """In order and limited."""
+        run, _ = self.create()
+        claim = self.claim(run)
+        self.executions.add_event(claim, EventDetails(RunEventType.CACHE_HIT))
+
+        events = self.store.list_events(self.user_id, run.id, 1, 1)
+
+        self.assertEqual([event.sequence for event in events], [2])
+        self.assertEqual(events[0].run_id, run.id)
+
+    def test_progress_of_the_last_attempt(self) -> None:
+        """Steps of an attempt that was replaced don't count."""
+        run, _ = self.create()
+        claim = self.claim(run)
+        self.executions.add_event(
+            claim, EventDetails(RunEventType.STEP_COMPLETED, RunStepName.OCR)
+        )
+        self.executions.release(claim)
+        claim = self.claim(run)
+        self.executions.add_event(
+            claim,
+            EventDetails(
+                RunEventType.STEP_STARTED, RunStepName.TRANSLATION, total_pages=2
+            ),
+        )
+
+        steps = self.store.get_run(self.user_id, run.id).steps
+
+        self.assertEqual(
+            [(step.status, step.total_pages) for step in steps],
+            [
+                (StepStatus.PENDING, None),
+                (StepStatus.RUNNING, 2),
+                (StepStatus.PENDING, None),
+            ],
+        )
+
+    def test_cache_hit_and_failure(self) -> None:
+        """A full hit completes every step, and errors are read."""
+        run, _ = self.create()
+        claim = self.claim(run)
+        self.executions.add_event(
+            claim,
+            EventDetails(
+                RunEventType.CACHE_HIT,
+                completed_pages=2,
+                cached_pages=2,
+                total_pages=2,
+            ),
+        )
+        self.executions.fail(claim, RunError.TIMED_OUT)
+
+        stored = self.store.get_run(self.user_id, run.id)
+
+        self.assertEqual(stored.error, RunError.TIMED_OUT)
+        self.assertEqual(
+            [step.status for step in stored.steps], [StepStatus.COMPLETED] * 3
+        )
+
+
+class CancelTest(RunStoreTestCase):
+    """Queued, running and finished runs."""
+
+    def test_queued(self) -> None:
+        """Over at once."""
+        run, _ = self.create()
+
+        canceled = self.store.request_cancel(self.user_id, run.id)
+
+        self.assertEqual(canceled.status, RunStatus.CANCELED)
+        self.assertIsNotNone(canceled.finished_at)
+
+    def test_running_and_finished(self) -> None:
+        """A running one is asked to stop; a finished one can't be."""
+        run, _ = self.create()
+        claim = self.claim(run)
+
+        asked = self.store.request_cancel(self.user_id, run.id)
+        self.assertEqual((asked.status, asked.finished_at), (RunStatus.RUNNING, None))
+        self.executions.cancel(claim)
+
+        self.assert_refused(
+            ProblemCode.RUN_FINISHED, self.store.request_cancel, self.user_id, run.id
+        )
+
+
+class ResultTest(RunStoreTestCase):
+    """Where the PDF of a run is."""
+
+    def test_not_ready(self) -> None:
+        """Before the run completes."""
+        run, _ = self.create()
+
+        self.assert_refused(
+            ProblemCode.RESULT_NOT_READY, self.store.get_result, self.user_id, run.id
+        )
+
+    def test_completed(self) -> None:
+        """With the key, or without once the SDK deleted the PDF."""
+        run, _ = self.create()
+        claim = self.claim(run)
+        key = self.cache_pdf(b"%PDF-result")
+        self.executions.complete(claim, key, None, cache_hit=False)
+
+        self.assertEqual(
+            self.store.get_result(self.user_id, run.id),
+            FinishedResult("a.pdf", "es-MX", key),
+        )
+        with self.admin() as cursor:
+            cursor.execute("DELETE FROM public.text2pdf_cache")
+        self.assertIsNone(self.store.get_result(self.user_id, run.id).cache_key)
+
+
+class RunStorePortTest(ModelTestCase):
+    """The adapter follows its port."""
+
+    def test_port(self) -> None:
+        """Same methods and parameters."""
+        self.assert_implements(PostgresRunStore, RunStore)

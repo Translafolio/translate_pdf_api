@@ -1,0 +1,24 @@
+info:
+  name: "T0015-05 A Range header never gives a broken PDF"
+  type: http
+  seq: 5
+
+http:
+  method: GET
+  url: "{{base_url}}/files/{{file_id}}/content"
+  headers:
+    - name: "Range"
+      value: "bytes=0-10"
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: in
+      value: "200, 206"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

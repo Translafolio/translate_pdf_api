@@ -1,0 +1,36 @@
+info:
+  name: "T0017-65 A canceled run is not reused (202)"
+  type: http
+  seq: 65
+
+http:
+  method: POST
+  url: "{{base_url}}/files/{{file_id}}/runs"
+  body:
+    type: json
+    data: |-
+      {
+        "source_language": "eng",
+        "target_language": "es-MX",
+        "pages": [
+          3
+        ]
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: "bru.setVar(\"run_d\", res.getBody().id);"
+    - type: tests
+      code: "test(\"new\", () => expect(res.getBody().id).to.not.equal(bru.getVar(\"run_b\")));"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "202"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

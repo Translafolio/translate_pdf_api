@@ -1,0 +1,30 @@
+info:
+  name: "T0002-05 Username in upper case (201)"
+  type: http
+  seq: 5
+
+http:
+  method: POST
+  url: "{{base_url}}/sessions"
+  body:
+    type: json
+    data: |-
+      {
+        "username": "{{upper}}",
+        "password": "{{password}}"
+      }
+
+runtime:
+  scripts:
+    - type: before-request
+      code: "bru.setVar(\"upper\", bru.getVar(\"username\").toUpperCase());"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "201"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

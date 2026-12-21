@@ -1,0 +1,28 @@
+info:
+  name: "T0003-03 Own account (200)"
+  type: http
+  seq: 3
+
+http:
+  method: GET
+  url: "{{base_url}}/users/me"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("only documented fields, no password hash", () => {
+          expect(Object.keys(res.getBody()).sort()).to.eql(["created_at", "email", "id", "username"]);
+          expect(res.getBody().id).to.equal(bru.getVar("user_id"));
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

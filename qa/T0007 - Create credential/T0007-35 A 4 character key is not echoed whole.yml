@@ -1,0 +1,39 @@
+info:
+  name: "T0007-35 A 4 character key is not echoed whole"
+  type: http
+  seq: 35
+
+http:
+  method: POST
+  url: "{{base_url}}/llm-credentials"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "{{name}}",
+        "provider": "openai",
+        "api_key": "abcd"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: before-request
+      code: "bru.setVar(\"name\", \"qa-\" + Date.now() + \"-\" + Math.floor(Math.random() * 1e6));"
+    - type: tests
+      code: |-
+        test("last four never equals the whole key", () => {
+          if (res.getStatus() === 201) expect(res.getBody().api_key_last_four).to.not.equal("abcd");
+        });
+  assertions:
+    - expression: res.status
+      operator: in
+      value: "201, 422"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0
+
+docs: "The contract says the key can't be read back. For keys of up to 4 characters, 'the last four' is the whole key."

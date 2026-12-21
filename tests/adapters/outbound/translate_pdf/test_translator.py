@@ -1,0 +1,359 @@
+"""Translations in child processes."""
+
+import asyncio
+import json
+import logging
+import os
+import sys
+import tempfile
+import unittest
+from collections.abc import Iterator, Mapping
+from contextlib import aclosing, contextmanager
+from pathlib import Path
+from unittest.mock import Mock, patch
+from uuid import uuid7
+
+from translate_pdf_api.adapters.outbound.translate_pdf import translator
+from translate_pdf_api.adapters.outbound.translate_pdf.messages import (
+    DatabaseJson,
+    UpdateJson,
+)
+from translate_pdf_api.adapters.outbound.translate_pdf.translator import (
+    ProcessTranslator,
+)
+from translate_pdf_api.application.ports import (
+    ModelAccess,
+    TranslationFailed,
+    TranslationFinished,
+    Translator,
+)
+from translate_pdf_api.domain.llm import LlmStep
+from translate_pdf_api.domain.run import (
+    DocumentType,
+    EventDetails,
+    OcrEngine,
+    OcrQuality,
+    RunError,
+    RunEventType,
+    RunOptions,
+    RunStepName,
+)
+
+from ....support.broker import until
+from ....support.database import DatabaseTestCase
+from ....support.models import ModelTestCase
+from ....support.pdfs import write_pdf
+
+_DATABASE: DatabaseJson = {
+    "host": "host",
+    "port": 1,
+    "database": "name",
+    "user": "user",
+    "password": "password",
+}
+_MODEL = ModelAccess("openai/model", None, True, "secret-key", 10, 5)
+_MODELS = {step: _MODEL for step in LlmStep}
+_RESULT: UpdateJson = {
+    "result": {"cache_key": "ab", "sdk_run_id": None, "cache_hit": True}
+}
+
+
+@contextmanager
+def _child(script: str) -> Iterator[list[asyncio.subprocess.Process]]:
+    """Start a script instead of the translation module."""
+    start = asyncio.create_subprocess_exec
+    started: list[asyncio.subprocess.Process] = []
+
+    async def replaced(
+        *_: str,
+        stdin: int,
+        stdout: int,
+        stderr: int | None = None,
+        env: Mapping[str, str],
+        cwd: str,
+        start_new_session: bool = False,
+    ) -> asyncio.subprocess.Process:
+        process = await start(
+            sys.executable,
+            "-c",
+            script,
+            stdin=stdin,
+            stdout=stdout,
+            stderr=stderr,
+            env=env,
+            cwd=cwd,
+            start_new_session=start_new_session,
+        )
+        started.append(process)
+        return process
+
+    with patch.object(asyncio, "create_subprocess_exec", replaced):
+        yield started
+
+
+def _writing(*updates: UpdateJson) -> str:
+    """A script that reads its input and writes these lines."""
+    lines = "".join(json.dumps(update) + "\n" for update in updates)
+    return (
+        "import sys; sys.stdin.buffer.read(); "
+        f"sys.stdout.write({lines!r}); sys.stdout.flush()"
+    )
+
+
+class ProcessTranslatorTest(unittest.IsolatedAsyncioTestCase):
+    """Children that stand in for the SDK."""
+
+    def setUp(self) -> None:
+        """A translator with an almost empty environment."""
+        self.translator = ProcessTranslator(
+            _DATABASE, {"PATH": os.environ["PATH"]}, allow_private_hosts=False
+        )
+        self.user_id = uuid7()
+
+    async def _translate(
+        self, content: bytes = b"%PDF"
+    ) -> list[EventDetails | TranslationFinished]:
+        updates = self.translator.translate(
+            self.user_id, content, RunOptions("eng", "es-MX"), _MODELS
+        )
+        found: list[EventDetails | TranslationFinished] = []
+        async with asyncio.timeout(30):
+            async for update in updates:
+                found.append(update)
+                if isinstance(update, TranslationFinished):
+                    break
+        await updates.aclose()
+        return found
+
+    async def test_job_and_updates(self) -> None:
+        """The job and the PDF come through the pipe; updates come back."""
+        script = """
+import json, os, sys
+job = json.loads(sys.stdin.buffer.readline())
+content = sys.stdin.buffer.read()
+pages = len(content)
+print(json.dumps({"event": {"type": "page_completed", "step": "ocr", "page": pages,
+    "completed_pages": 1, "cached_pages": 0, "total_pages": 1, "error": None}}))
+safe = "secret-key" not in str(sys.argv) + str(dict(os.environ))
+scoped = os.environ["HOME"] == os.environ["TMPDIR"] == os.getcwd()
+local = os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] == "True"
+group = os.getpgrp() == os.getpid()
+print(json.dumps({"result": {"cache_key": job["models"]["ocr"]["api_key"].encode().hex(),
+    "sdk_run_id": 3, "cache_hit": safe and scoped and local and group}}))
+"""
+        with _child(script):
+            updates = await self._translate(b"%PDF-content")
+
+        self.assertEqual(
+            updates,
+            [
+                EventDetails(
+                    RunEventType.PAGE_COMPLETED, RunStepName.OCR, 12, 1, 0, 1
+                ),
+                TranslationFinished(b"secret-key", 3, True),
+            ],
+        )
+
+    async def test_job(self) -> None:
+        """Every option and model."""
+        options = RunOptions(
+            "jpn",
+            "es",
+            DocumentType.DOCUMENT,
+            OcrEngine.PYMUPDF,
+            OcrQuality.HIGH,
+            (2,),
+            "S",
+            True,
+        )
+
+        job = self.translator._job(self.user_id, options, {LlmStep.OCR: _MODEL})
+
+        self.assertEqual(
+            job,
+            {
+                "database": _DATABASE,
+                "cache_scope": str(self.user_id),
+                "allow_private_hosts": False,
+                "models": {
+                    "ocr": {
+                        "model": "openai/model",
+                        "base_url": None,
+                        "verify_tls": True,
+                        "api_key": "secret-key",
+                        "context_window_tokens": 10,
+                        "max_output_tokens": 5,
+                    }
+                },
+                "source_language": "jpn",
+                "target_language": "es",
+                "document_type": "document",
+                "ocr_engine": "pymupdf",
+                "ocr_quality": "high",
+                "pages": [2],
+                "series": "S",
+                "no_cache": True,
+            },
+        )
+        self.assertIsNone(
+            self.translator._job(self.user_id, RunOptions("a", "b"), {})["pages"]
+        )
+
+    async def test_log_lines(self) -> None:
+        """The SDK's lines appear in the worker's log."""
+        log: UpdateJson = {
+            "log": {"logger": "translate_pdf.x", "level": 30, "message": "slow %s"}
+        }
+
+        with _child(_writing(log, _RESULT)), self.assertLogs(
+            "translate_pdf.x", "WARNING"
+        ) as logs:
+            await self._translate()
+
+        self.assertEqual(logs.records[0].getMessage(), "slow %s")
+
+    async def test_failure(self) -> None:
+        """The error of the child, with its kind only in the log."""
+        failure: UpdateJson = {
+            "failure": {"error": "ocr_failed", "kind": "ReadError"}
+        }
+
+        with _child(_writing(failure)), self.assertLogs(
+            translator.logger, "WARNING"
+        ), self.assertRaises(TranslationFailed) as caught:
+            await self._translate()
+
+        self.assertEqual(caught.exception.error, RunError.OCR_FAILED)
+
+    async def test_died(self) -> None:
+        """Without a result, also before it read the job."""
+        for content in (b"%PDF", b"%PDF" * 1_000_000):
+            with self.subTest(size=len(content)):
+                with _child("raise SystemExit(7)"), self.assertLogs(
+                    translator.logger, "WARNING"
+                ), self.assertRaises(TranslationFailed) as caught:
+                    await self._translate(content)
+                self.assertEqual(caught.exception.error, RunError.INTERNAL_ERROR)
+
+    async def test_stopping_kills_the_whole_group(self) -> None:
+        """Also processes that the SDK started."""
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "pid"
+            script = (
+                "import subprocess, sys, time; "
+                "child = subprocess.Popen([sys.executable, '-c', "
+                "'import time; time.sleep(60)']); "
+                f"open({str(marker)!r}, 'w').write(str(child.pid)); time.sleep(60)"
+            )
+            with _child(script) as started:
+                task = asyncio.create_task(self._translate())
+                await until(lambda: marker.exists() and bool(marker.read_text()))
+                grandchild = int(marker.read_text())
+                task.cancel()
+                await asyncio.wait({task})
+
+            self.assertIsNotNone(started[0].returncode)
+            status = Path(f"/proc/{grandchild}/status")
+            await until(
+                lambda: not status.exists() or "\tZ" in status.read_text()
+            )
+
+
+class PipeTest(unittest.IsolatedAsyncioTestCase):
+    """Cases that real processes rarely show."""
+
+    async def test_without_a_pipe(self) -> None:
+        """Nothing to send."""
+        await translator._send(Mock(stdin=None), b"job")
+
+    async def test_closed_pipe(self) -> None:
+        """Reading the output reports it."""
+        process = Mock()
+        process.stdin.writelines.side_effect = BrokenPipeError
+
+        await translator._send(process, b"job")
+
+        process.stdin.close.assert_not_called()
+
+    async def test_group_already_gone(self) -> None:
+        """Nothing to kill."""
+        with patch.object(os, "killpg", side_effect=ProcessLookupError):
+            translator._kill_group(1)
+
+    async def test_without_output(self) -> None:
+        """Counts as a process that died."""
+
+        async def wait() -> int:
+            return 1
+
+        process = Mock(stdin=None, stdout=None, pid=1, wait=wait)
+
+        async def start(*_: str, **__: object) -> Mock:
+            return process
+
+        updates = ProcessTranslator(
+            _DATABASE, {}, allow_private_hosts=False
+        ).translate(uuid7(), b"", RunOptions("a", "b"), {})
+        with (
+            patch.object(asyncio, "create_subprocess_exec", start),
+            patch.object(os, "killpg"),
+            self.assertLogs(translator.logger, logging.WARNING),
+            self.assertRaises(TranslationFailed),
+        ):
+            await anext(updates)
+
+
+class RealChildTest(DatabaseTestCase):
+    """The real translation process, without any model to call."""
+
+    def test_blank_page(self) -> None:
+        """The SDK runs isolated and stores a PDF for the user's scope."""
+        sdk_user: DatabaseJson = {
+            "host": "127.0.0.1",
+            "port": int(os.environ["TEST_DB_PORT"]),
+            "database": os.environ["TEST_DB_NAME"],
+            "user": os.environ["TEST_DB_SDK_USER"],
+            "password": os.environ["TEST_DB_SDK_PASSWORD"],
+        }
+        environment = {
+            name: os.environ[name]
+            for name in ("PATH", "TESSDATA_PREFIX", "SSL_CERT_FILE")
+            if name in os.environ
+        }
+        child = ProcessTranslator(sdk_user, environment, allow_private_hosts=False)
+        with tempfile.TemporaryDirectory() as directory:
+            content = write_pdf(Path(directory) / "blank.pdf").read_bytes()
+
+        model = ModelAccess("openai/model", None, True, "unused", None, None)
+        models = {step: model for step in LlmStep}
+
+        async def translate() -> TranslationFinished | None:
+            updates = child.translate(
+                uuid7(), content, RunOptions("eng", "es-MX"), models
+            )
+            try:
+                async with asyncio.timeout(120), aclosing(updates):
+                    async for update in updates:
+                        if isinstance(update, TranslationFinished):
+                            # The caller stops here, as the executor does.
+                            return update
+            except TranslationFailed as failure:
+                self.fail(f"The translation failed: {failure.error}")
+            return None
+
+        finished = asyncio.run(translate())
+
+        if finished is None:
+            self.fail("No result")
+        self.assertFalse(finished.cache_hit)
+        self.assertEqual(
+            self.value("SELECT cache_scope IS NOT NULL FROM public.documents"), True
+        )
+
+
+class TranslatorPortTest(ModelTestCase):
+    """The adapter follows its port."""
+
+    def test_port(self) -> None:
+        """Same methods and parameters."""
+        self.assert_implements(ProcessTranslator, Translator)

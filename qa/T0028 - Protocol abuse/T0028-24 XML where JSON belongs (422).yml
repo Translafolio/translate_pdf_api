@@ -1,0 +1,29 @@
+info:
+  name: "T0028-24 XML where JSON belongs (422)"
+  type: http
+  seq: 24
+
+http:
+  method: POST
+  url: "{{base_url}}/users"
+  headers:
+    - name: "Content-Type"
+      value: "application/xml"
+  body:
+    type: text
+    data: "<?xml version=\"1.0\"?><!DOCTYPE x [<!ENTITY e SYSTEM \"file:///etc/passwd\">]><x>&e;</x>"
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "422"
+    - expression: res.body.code
+      operator: eq
+      value: "invalid_request"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

@@ -22,9 +22,24 @@ from translate_pdf_api.adapters.outbound.postgres.execution_store import (
 from translate_pdf_api.adapters.outbound.postgres.file_store import PostgresFileStore
 from translate_pdf_api.adapters.outbound.postgres.run_store import PostgresRunStore
 from translate_pdf_api.adapters.outbound.postgres.user_store import PostgresUserStore
-from translate_pdf_api.application.ports import Claim, RunLost
+from translate_pdf_api.application.ports import (
+    Claim,
+    ExecutionStore,
+    Recovered,
+    RecoveryStore,
+    RunLost,
+)
+from translate_pdf_api.domain.file import StorageQuota
 from translate_pdf_api.domain.llm import LlmSettings, LlmStepSettings
-from translate_pdf_api.domain.run import RunOptions
+from translate_pdf_api.domain.run import (
+    EventDetails,
+    RunError,
+    RunEventType,
+    RunOptions,
+)
+
+from ....support.database import DatabaseTestCase
+from ....support.models import ModelTestCase
 
 _LOST_AFTER = timedelta(minutes=2)
 _RESEND_AFTER = timedelta(minutes=10)
@@ -53,7 +68,11 @@ class PostgresExecutionStoreTest(unittest.TestCase):
             content.write(b"%PDF-" + name.encode())
             content.flush()
             file, _ = PostgresFileStore(self.database).add_file(
-                self.user_id, "a.pdf", Path(content.name), 1
+                self.user_id,
+                "a.pdf",
+                Path(content.name),
+                1,
+                StorageQuota(1024),
             )
         run, _ = self.runs.create_run(
             self.user_id,
@@ -178,3 +197,104 @@ class PostgresExecutionStoreTest(unittest.TestCase):
         self._recover()
 
         self.assertEqual(self._unsent_jobs(), 1)
+
+
+class PostgresExecutionWriteTest(DatabaseTestCase):
+    """What the worker writes for its attempt."""
+
+    def setUp(self) -> None:
+        """Claim a run."""
+        super().setUp()
+        self.user_id = self.new_user().id
+        self.run_id = self.new_run(self.user_id).id
+        self.store = PostgresExecutionStore(self.database)
+        claim = self.store.claim(self.run_id)
+        if claim is None:
+            self.fail("The run was not queued")
+        self.claim = claim
+
+    def _events(self) -> list[str]:
+        runs = PostgresRunStore(self.database)
+        events = runs.list_events(self.user_id, self.run_id, 0, 100)
+        return [event.details.type.value for event in events]
+
+    def test_claim_holds_everything_for_the_work(self) -> None:
+        """User, file, options and models."""
+        run = PostgresRunStore(self.database).get_run(self.user_id, self.run_id)
+
+        self.assertEqual(
+            self.claim,
+            Claim(self.run_id, 1, self.user_id, run.file_id, run.options, run.llm),
+        )
+        self.assertIsNotNone(run.started_at)
+        self.assertIsNone(self.store.claim(uuid4()))
+
+    def test_add_event_and_complete(self) -> None:
+        """A completed run has a result and no more writes."""
+        self.assertFalse(
+            self.store.add_event(self.claim, EventDetails(RunEventType.CACHE_HIT))
+        )
+        key = self.cache_pdf(b"%PDF-result")
+
+        self.store.complete(self.claim, key, None, cache_hit=True)
+
+        self.assertEqual(
+            self._events(),
+            ["run_queued", "run_started", "cache_hit", "run_completed"],
+        )
+        for write, values in (
+            (self.store.add_event, (EventDetails(RunEventType.CACHE_HIT),)),
+            (self.store.fail, (RunError.TIMED_OUT,)),
+            (self.store.cancel, ()),
+            (self.store.release, ()),
+        ):
+            with self.subTest(write=write.__name__), self.assertRaises(RunLost):
+                write(self.claim, *values)
+
+    def test_fail_and_cancel(self) -> None:
+        """Both finish the run with their event."""
+        self.store.fail(self.claim, RunError.OCR_FAILED)
+
+        self.assertEqual(self._events()[-1], "run_failed")
+        self.assertEqual(
+            self.value("SELECT error_code FROM api.runs"), "ocr_failed"
+        )
+
+        other = self.new_run(self.user_id, b"%PDF-2")
+        claim = self.store.claim(other.id)
+        if claim is None:
+            self.fail("The run was not queued")
+        self.store.cancel(claim)
+        self.assertEqual(
+            self.value("SELECT status FROM api.runs WHERE id = %s", other.id),
+            "canceled",
+        )
+
+    def test_recovery_counts(self) -> None:
+        """Lost runs and jobs that are sent again."""
+        with self.admin() as cursor:
+            cursor.execute(
+                "UPDATE api.runs SET heartbeat_at = heartbeat_at - %s",
+                (_LOST_AFTER * 2,),
+            )
+
+        self.assertEqual(
+            self.store.recover(_LOST_AFTER, _RESEND_AFTER), Recovered(1, 0)
+        )
+        with self.admin() as cursor:
+            cursor.execute(
+                "UPDATE api.run_events SET published_at = CURRENT_TIMESTAMP - %s",
+                (_RESEND_AFTER * 2,),
+            )
+        self.assertEqual(
+            self.store.recover(_LOST_AFTER, _RESEND_AFTER), Recovered(0, 1)
+        )
+
+
+class ExecutionStorePortTest(ModelTestCase):
+    """The adapter follows its ports."""
+
+    def test_ports(self) -> None:
+        """Both the worker's and the recovery's."""
+        self.assert_implements(PostgresExecutionStore, ExecutionStore)
+        self.assert_implements(PostgresExecutionStore, RecoveryStore)

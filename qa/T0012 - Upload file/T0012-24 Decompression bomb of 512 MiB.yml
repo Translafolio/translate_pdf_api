@@ -1,0 +1,35 @@
+info:
+  name: "T0012-24 Decompression bomb of 512 MiB"
+  type: http
+  seq: 24
+
+http:
+  method: POST
+  url: "{{base_url}}/files"
+  headers:
+    - name: "X-File-Name"
+      value: "bomb.pdf"
+    - name: "Content-Type"
+      value: "application/pdf"
+  body:
+    type: file
+    data:
+      - filePath: "fixtures/bomb.pdf"
+        contentType: "application/pdf"
+        selected: true
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: "test(\"answered within 60 s\", () => expect(res.getResponseTime()).to.be.below(60000));"
+  assertions:
+    - expression: res.status
+      operator: in
+      value: "201, 422"
+
+settings:
+  encodeUrl: false
+  timeout: 120000
+  followRedirects: false
+  maxRedirects: 0

@@ -23,6 +23,7 @@ class ProblemCode(StrEnum):
     LLM_SETTINGS_REQUIRED = "llm_settings_required"
     FILE_TOO_LARGE = "file_too_large"
     REQUEST_TOO_LARGE = "request_too_large"
+    STORAGE_FULL = "storage_full"
     UNSUPPORTED_MEDIA_TYPE = "unsupported_media_type"
     INVALID_PDF = "invalid_pdf"
     UNKNOWN_LANGUAGE = "unknown_language"

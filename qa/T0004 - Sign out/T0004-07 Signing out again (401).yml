@@ -1,0 +1,26 @@
+info:
+  name: "T0004-07 Signing out again (401)"
+  type: http
+  seq: 7
+
+http:
+  method: DELETE
+  url: "{{base_url}}/sessions/current"
+  auth:
+    type: bearer
+    token: "{{token2}}"
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "401"
+    - expression: res.body.code
+      operator: eq
+      value: "unauthenticated"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

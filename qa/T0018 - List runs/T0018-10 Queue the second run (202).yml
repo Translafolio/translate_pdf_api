@@ -1,0 +1,34 @@
+info:
+  name: "T0018-10 Queue the second run (202)"
+  type: http
+  seq: 10
+
+http:
+  method: POST
+  url: "{{base_url}}/files/{{file_id}}/runs"
+  body:
+    type: json
+    data: |-
+      {
+        "source_language": "eng",
+        "target_language": "es-MX",
+        "pages": [
+          2
+        ]
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: "bru.setVar(\"second\", res.getBody().id);"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "202"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

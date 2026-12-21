@@ -1,0 +1,38 @@
+info:
+  name: "T0007-70 SSRF - Name of the database container (422)"
+  type: http
+  seq: 70
+
+http:
+  method: POST
+  url: "{{base_url}}/llm-credentials"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "{{name}}",
+        "provider": "openai",
+        "api_key": "sk-qa-xxxxxxxx-9876",
+        "base_url": "https://postgres:5432/v1"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: before-request
+      code: "bru.setVar(\"name\", \"qa-\" + Date.now() + \"-\" + Math.floor(Math.random() * 1e6));"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "422"
+    - expression: res.body.code
+      operator: eq
+      value: "endpoint_not_allowed"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0
+
+docs: "Assumes ALLOW_PRIVATE_LLM_HOSTS=false."

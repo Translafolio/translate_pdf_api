@@ -1,0 +1,39 @@
+info:
+  name: "T0012-04 Same content again, other name (200)"
+  type: http
+  seq: 4
+
+http:
+  method: POST
+  url: "{{base_url}}/files"
+  headers:
+    - name: "X-File-Name"
+      value: "second-name.pdf"
+    - name: "Content-Type"
+      value: "application/pdf"
+  body:
+    type: file
+    data:
+      - filePath: "fixtures/valid_1p.pdf"
+        contentType: "application/pdf"
+        selected: true
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("the existing file, under its first name", () => {
+          expect(res.getBody().id).to.equal(bru.getVar("file_id"));
+          expect(res.getBody().name).to.equal("valid_1p.pdf");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 120000
+  followRedirects: false
+  maxRedirects: 0

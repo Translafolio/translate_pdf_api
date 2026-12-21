@@ -1,0 +1,49 @@
+info:
+  name: "T0012-52 Overlong encoded slash (422)"
+  type: http
+  seq: 52
+
+http:
+  method: POST
+  url: "{{base_url}}/files"
+  headers:
+    - name: "X-File-Name"
+      value: "%C0%AF.pdf"
+    - name: "Content-Type"
+      value: "application/pdf"
+  body:
+    type: text
+    data: "%PDF"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        const makePdf = (label) => {
+          const objs = ["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>",
+            "<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>", "<</Title(" + label + ")>>"];
+          let out = "%PDF-1.7\n";
+          const offsets = [];
+          objs.forEach((o, i) => { offsets.push(out.length); out += (i + 1) + " 0 obj\n" + o + "\nendobj\n"; });
+          const xref = out.length;
+          out += "xref\n0 " + (objs.length + 1) + "\n0000000000 65535 f \n";
+          offsets.forEach((o) => { out += String(o).padStart(10, "0") + " 00000 n \n"; });
+          out += "trailer\n<</Size " + (objs.length + 1) + "/Root 1 0 R/Info 4 0 R>>\nstartxref\n" + xref + "\n%%EOF\n";
+          return out;
+        };
+        const unique = () => "qa" + Date.now() + Math.floor(Math.random() * 1e6);
+        req.setBody(makePdf(unique()));
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "422"
+    - expression: res.body.code
+      operator: eq
+      value: "invalid_request"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

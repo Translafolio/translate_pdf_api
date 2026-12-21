@@ -1,7 +1,7 @@
 """What the use cases need from the outside."""
 
 import asyncio
-from collections.abc import AsyncGenerator, Callable, Collection, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Collection, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Protocol
 from uuid import UUID
 
-from ..domain.file import StoredFile, StreamedDownload
+from ..domain.file import StorageQuota, StoredFile, StreamedDownload
 from ..domain.glossary import GlossaryTerm, Language
 from ..domain.llm import (
     CredentialInput,
@@ -19,7 +19,14 @@ from ..domain.llm import (
     LlmStep,
     StoredCredential,
 )
-from ..domain.run import EventDetails, Run, RunError, RunEvent, RunOptions
+from ..domain.run import (
+    EventDetails,
+    Run,
+    RunError,
+    RunEvent,
+    RunEventType,
+    RunOptions,
+)
 from ..domain.user import LoginRecord, Session, User
 
 
@@ -34,10 +41,24 @@ class UserStore(Protocol):
 
     def find_login(self, username: str) -> LoginRecord | None: ...
 
-    def record_failed_login(
-        self, user_id: UUID, delay: Callable[[int], timedelta]
-    ) -> None:
-        """Count a failure and block sign-in for the delay it earns."""
+    def login_blocked_until(self, username: str) -> datetime | None:
+        """Return until when sign-in is blocked for this name, if it is now."""
+        ...
+
+    def record_login_attempt(
+        self,
+        username: str,
+        *,
+        failed: bool,
+        delay: Callable[[int], timedelta],
+        memory: timedelta,
+    ) -> datetime | None:
+        """Settle a checked password, as one step that others can't slip into.
+
+        When sign-in is blocked by now, return until when, and count nothing. Else count
+        a failure and block for the delay it earns. Failures older than ``memory`` are
+        forgotten.
+        """
         ...
 
     def create_session(self, session: Session) -> None:
@@ -86,8 +107,11 @@ class LlmStore(Protocol):
         previous: LlmCredential,
         value: CredentialInput,
         key: EncryptedKey | None,
-    ) -> LlmCredential:
-        """Replace a credential. The stored key stays when no key is given."""
+    ) -> LlmCredential | None:
+        """Replace a credential. The stored key stays when no key is given.
+
+        Return None when its endpoint is no longer that of ``previous``.
+        """
         ...
 
     def delete_credential(self, user_id: UUID, credential_id: UUID) -> None: ...
@@ -131,9 +155,17 @@ class FileStore(Protocol):
     """Uploaded PDFs."""
 
     def add_file(
-        self, user_id: UUID, name: str, content: Path, page_count: int
+        self,
+        user_id: UUID,
+        name: str,
+        content: Path,
+        page_count: int,
+        quota: StorageQuota,
     ) -> tuple[StoredFile, bool]:
-        """Return the user's file with this content and whether it is new."""
+        """Return the user's file with this content and whether it is new.
+
+        Raises when a new file would exceed the quota.
+        """
         ...
 
     def get_file(self, user_id: UUID, file_id: UUID) -> StoredFile: ...
@@ -215,6 +247,17 @@ class ResultStore(Protocol):
     def load_pdf(self, cache_key: bytes) -> bytes | None: ...
 
 
+class ResultCleaner(Protocol):
+    """Removal of what the SDK's cache keeps longer than needed."""
+
+    def delete_unused(self, unused_for: timedelta) -> int:
+        """Delete the results of every user that were unused for this long.
+
+        Return how many documents were deleted.
+        """
+        ...
+
+
 class EventFeed(Protocol):
     """News about runs, as it happens."""
 
@@ -245,6 +288,43 @@ class Messenger(Protocol):
 
     def cancel_requested(self, run_id: UUID) -> None:
         """Tell the workers to stop a run."""
+        ...
+
+
+@dataclass(frozen=True)
+class UnsentEvent:
+    """What a message says about an event. Clients get the rest from the API."""
+
+    run_id: UUID
+    sequence: int
+    type: RunEventType
+
+
+class Outbox(Protocol):
+    """Saved events that still have to be sent."""
+
+    def pending(self) -> list[UnsentEvent]:
+        """Return the oldest unsent events, or an empty list when all were sent."""
+        ...
+
+    def mark_published(self, events: Sequence[UnsentEvent]) -> None:
+        """Remember that events were sent."""
+        ...
+
+
+class JobQueue(Protocol):
+    """Runs that wait for a worker, and requests to stop one."""
+
+    async def consume(
+        self,
+        process: Callable[[UUID], Awaitable[bool]],
+        cancel: Callable[[UUID], None],
+    ) -> None:
+        """Hand out jobs one at a time, for as long as the process lives.
+
+        A job is confirmed once it was processed, or delivered again when that returns
+        False. Every worker is told about every run that is to be canceled.
+        """
         ...
 
 

@@ -1,0 +1,34 @@
+info:
+  name: "T0007-07 Same name in another case"
+  type: http
+  seq: 7
+
+http:
+  method: POST
+  url: "{{base_url}}/llm-credentials"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "{{upper}}",
+        "provider": "openai",
+        "api_key": "sk-qa-xxxxxxxx-9876"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: before-request
+      code: "bru.setVar(\"upper\", bru.getVar(\"taken\").toUpperCase());"
+  assertions:
+    - expression: res.status
+      operator: in
+      value: "201, 409"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0
+
+docs: "Observation: names are case-sensitive here, unlike usernames."

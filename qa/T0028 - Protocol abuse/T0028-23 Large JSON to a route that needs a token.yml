@@ -1,0 +1,29 @@
+info:
+  name: "T0028-23 Large JSON to a route that needs a token"
+  type: http
+  seq: 23
+
+http:
+  method: POST
+  url: "{{base_url}}/series"
+  headers:
+    - name: "Content-Type"
+      value: "application/JSON"
+  body:
+    type: text
+    data: "{}"
+
+runtime:
+  scripts:
+    - type: before-request
+      code: "req.setBody(JSON.stringify({ title: \"a\".repeat(400 * 1024) }));"
+  assertions:
+    - expression: res.status
+      operator: in
+      value: "401, 413"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

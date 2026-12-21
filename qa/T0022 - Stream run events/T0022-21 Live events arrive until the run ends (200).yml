@@ -1,0 +1,46 @@
+info:
+  name: "T0022-21 Live events arrive until the run ends (200)"
+  type: http
+  seq: 21
+
+http:
+  method: GET
+  url: "{{base_url}}/health"
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        const base = bru.getEnvVar("base_url");
+        const call = async (method, path, o = {}) => {
+          const headers = { ...(o.headers || {}) };
+          if (o.token) headers.authorization = "Bearer " + o.token;
+          if (o.json !== undefined) headers["content-type"] = "application/json";
+          const data = o.json !== undefined ? JSON.stringify(o.json) : o.data;
+          try {
+            const r = await bru.sendRequest({ method, url: base + path, headers, data, timeout: o.timeout || 30000 });
+            return { status: r.status, body: r.data };
+          } catch (e) {
+            return { status: e.status || 0 };
+          }
+        };
+        const count = (list, status) => list.filter((r) => r.status === status).length;
+        const token = bru.getVar("token");
+        const queued = await call("POST", "/files/" + bru.getVar("file_id") + "/runs", { token, json: { source_language: "eng", target_language: "de-DE" } });
+        const stream = call("GET", "/runs/" + queued.body.id + "/events/stream", { token, timeout: 40000 });
+        await bru.sleep(2000);
+        await call("POST", "/runs/" + queued.body.id + "/cancel", { token });
+        const result = await stream;
+        bru.setVar("live", JSON.stringify([result.status, String(result.body).includes("event: run_canceled")]));
+    - type: tests
+      code: "test(\"the stream delivered the cancellation and closed\", () => expect(JSON.parse(bru.getVar(\"live\"))).to.eql([200, true]));"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

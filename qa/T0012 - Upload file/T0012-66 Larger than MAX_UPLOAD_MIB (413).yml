@@ -1,0 +1,45 @@
+info:
+  name: "T0012-66 Larger than MAX_UPLOAD_MIB (413)"
+  type: http
+  seq: 66
+
+http:
+  method: POST
+  url: "{{base_url}}/files"
+  headers:
+    - name: "X-File-Name"
+      value: "oversize.pdf"
+    - name: "Content-Type"
+      value: "application/pdf"
+  body:
+    type: file
+    data:
+      - filePath: "fixtures/oversize.pdf"
+        contentType: "application/pdf"
+        selected: true
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: before-request
+      code: "if (bru.getEnvVar(\"oversize\") !== \"true\") { bru.runner.skipRequest(); }"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "413"
+    - expression: res.body.code
+      operator: eq
+      value: "file_too_large"
+
+settings:
+  encodeUrl: false
+  timeout: 120000
+  followRedirects: false
+  maxRedirects: 0
+
+docs: |-
+  Skipped unless you build the file and pass `--env-var oversize=true`:
+
+      python fixtures/make_fixtures.py --oversize 151
+
+  Use one MiB more than the server's MAX_UPLOAD_MIB.

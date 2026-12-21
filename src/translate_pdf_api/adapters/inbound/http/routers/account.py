@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter
 
+from ..authenticated_route import AuthenticatedRoute
 from ..problems import problems
 from ..schemas.account import (
     AccountDeletionBody,
@@ -12,7 +13,7 @@ from ..schemas.account import (
 )
 from ..services import ServicesDependency, SessionDependency
 
-router = APIRouter(tags=["Account"])
+router = APIRouter(tags=["Account"], route_class=AuthenticatedRoute)
 
 
 @router.post(

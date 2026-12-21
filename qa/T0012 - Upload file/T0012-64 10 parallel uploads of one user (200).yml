@@ -1,0 +1,61 @@
+info:
+  name: "T0012-64 10 parallel uploads of one user (200)"
+  type: http
+  seq: 64
+
+http:
+  method: GET
+  url: "{{base_url}}/health"
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        const base = bru.getEnvVar("base_url");
+        const call = async (method, path, o = {}) => {
+          const headers = { ...(o.headers || {}) };
+          if (o.token) headers.authorization = "Bearer " + o.token;
+          if (o.json !== undefined) headers["content-type"] = "application/json";
+          const data = o.json !== undefined ? JSON.stringify(o.json) : o.data;
+          try {
+            const r = await bru.sendRequest({ method, url: base + path, headers, data, timeout: o.timeout || 30000 });
+            return { status: r.status, body: r.data };
+          } catch (e) {
+            return { status: e.status || 0 };
+          }
+        };
+        const count = (list, status) => list.filter((r) => r.status === status).length;
+        const makePdf = (label) => {
+          const objs = ["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>",
+            "<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>", "<</Title(" + label + ")>>"];
+          let out = "%PDF-1.7\n";
+          const offsets = [];
+          objs.forEach((o, i) => { offsets.push(out.length); out += (i + 1) + " 0 obj\n" + o + "\nendobj\n"; });
+          const xref = out.length;
+          out += "xref\n0 " + (objs.length + 1) + "\n0000000000 65535 f \n";
+          offsets.forEach((o) => { out += String(o).padStart(10, "0") + " 00000 n \n"; });
+          out += "trailer\n<</Size " + (objs.length + 1) + "/Root 1 0 R/Info 4 0 R>>\nstartxref\n" + xref + "\n%%EOF\n";
+          return out;
+        };
+        const unique = () => "qa" + Date.now() + Math.floor(Math.random() * 1e6);
+        const token = bru.getVar("token");
+        const results = await Promise.all([...Array(10).keys()].map((i) => call("POST", "/files", {
+          token, data: makePdf(unique() + i), headers: { "content-type": "application/pdf", "x-file-name": "p" + i + ".pdf" } })));
+        bru.setVar("race", JSON.stringify(results.map((r) => r.status)));
+    - type: tests
+      code: |-
+        test("each one is 201, or 503 past 4 at a time", () => {
+          for (const s of JSON.parse(bru.getVar("race"))) expect([201, 503]).to.include(s);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0
+
+docs: "The server lets 4 transfers of one user wait on disk. The others answer 503 unavailable."

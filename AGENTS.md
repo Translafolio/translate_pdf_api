@@ -16,7 +16,8 @@ users, private files, encrypted LLM credentials, queued runs and their progress.
 - Never add or change an endpoint, field, status code or error code that the contract does not describe.
 - Give every request string and list a minimum and maximum length, and every number a range, in the contract, in the
   HTTP schemas and in the database.
-- `scripts/check_contract.py` checks both rules.
+- `scripts/check_contract.py` checks that the API matches the contract and that the contract gives every limit. It does
+  not check the database.
 
 ## Architecture
 

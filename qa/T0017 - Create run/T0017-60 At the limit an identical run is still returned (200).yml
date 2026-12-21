@@ -1,0 +1,35 @@
+info:
+  name: "T0017-60 At the limit an identical run is still returned (200)"
+  type: http
+  seq: 60
+
+http:
+  method: POST
+  url: "{{base_url}}/files/{{file_id}}/runs"
+  body:
+    type: json
+    data: |-
+      {
+        "source_language": "eng",
+        "target_language": "es-MX",
+        "pages": [
+          1,
+          2
+        ]
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: "test(\"the same run\", () => expect(res.getBody().id).to.equal(bru.getVar(\"run_a\")));"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

@@ -1,0 +1,46 @@
+info:
+  name: "T0011-05 Every step (200)"
+  type: http
+  seq: 5
+
+http:
+  method: PUT
+  url: "{{base_url}}/llm-settings"
+  body:
+    type: json
+    data: |-
+      {
+        "default": {
+          "credential_id": "{{credential_id}}",
+          "model": "m-default"
+        },
+        "ocr": {
+          "credential_id": "{{credential_id}}",
+          "model": "m-ocr"
+        },
+        "translation": {
+          "credential_id": "{{credential_id}}",
+          "model": "m-translation"
+        },
+        "layout": {
+          "credential_id": "{{credential_id}}",
+          "model": "m-layout"
+        },
+        "font_selection": {
+          "credential_id": "{{credential_id}}",
+          "model": "m-font_selection"
+        }
+      }
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

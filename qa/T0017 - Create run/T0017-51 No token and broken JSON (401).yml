@@ -1,0 +1,31 @@
+info:
+  name: "T0017-51 No token and broken JSON (401)"
+  type: http
+  seq: 51
+
+http:
+  method: POST
+  url: "{{base_url}}/files/{{file_id}}/runs"
+  headers:
+    - name: "Content-Type"
+      value: "application/JSON"
+  body:
+    type: text
+    data: "{"
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "401"
+    - expression: res.body.code
+      operator: eq
+      value: "unauthenticated"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0
+
+docs: "Who you are comes before what you sent: an anonymous caller should not learn how the body parses."

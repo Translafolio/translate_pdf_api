@@ -1,0 +1,26 @@
+info:
+  name: "T0003-18 Token in a cookie is ignored (401)"
+  type: http
+  seq: 18
+
+http:
+  method: GET
+  url: "{{base_url}}/users/me"
+  headers:
+    - name: "Cookie"
+      value: "token={{token}}"
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "401"
+    - expression: res.body.code
+      operator: eq
+      value: "unauthenticated"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

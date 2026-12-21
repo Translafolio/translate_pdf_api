@@ -1,0 +1,54 @@
+info:
+  name: "T0008-27 A kept key never moves while others change the endpoint (200)"
+  type: http
+  seq: 27
+
+http:
+  method: GET
+  url: "{{base_url}}/health"
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        const base = bru.getEnvVar("base_url");
+        const call = async (method, path, o = {}) => {
+          const headers = { ...(o.headers || {}) };
+          if (o.token) headers.authorization = "Bearer " + o.token;
+          if (o.json !== undefined) headers["content-type"] = "application/json";
+          const data = o.json !== undefined ? JSON.stringify(o.json) : o.data;
+          try {
+            const r = await bru.sendRequest({ method, url: base + path, headers, data, timeout: o.timeout || 30000 });
+            return { status: r.status, body: r.data };
+          } catch (e) {
+            return { status: e.status || 0 };
+          }
+        };
+        const count = (list, status) => list.filter((r) => r.status === status).length;
+        const token = bru.getVar("token");
+        const made = await call("POST", "/llm-credentials", { token, json: { name: "moving", provider: "openai", base_url: "https://example.com/v1", api_key: "sk-qa-old-1111" } });
+        const path = "/llm-credentials/" + made.body.id;
+        const results = await Promise.all([...Array(12).keys()].map((i) => call("PUT", path, { token, json: i % 2
+          ? { name: "moving", provider: "openai", base_url: "https://example.org/v1", api_key: "sk-qa-new-2222" }
+          : { name: "moving", provider: "openai", base_url: "https://example.com/v1" } })));
+        const end = (await call("GET", "/llm-credentials", { token })).body.find((c) => c.id === made.body.id);
+        bru.setVar("moved", JSON.stringify([results.map((r) => r.status), end.base_url, end.api_key_last_four]));
+    - type: tests
+      code: |-
+        const [statuses, base, lastFour] = JSON.parse(bru.getVar("moved"));
+        test("each one is 200, or 422 when the key has to be typed again", () => {
+          for (const s of statuses) expect([200, 422]).to.include(s);
+        });
+        test("the new endpoint never ends up with the old key", () => {
+          expect([base, lastFour]).to.eql(["https://example.org/v1", "2222"]);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

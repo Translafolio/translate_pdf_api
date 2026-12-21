@@ -1,0 +1,25 @@
+info:
+  name: "T0027-03 HEAD"
+  type: http
+  seq: 3
+
+http:
+  method: HEAD
+  url: "{{base_url}}/health"
+  headers:
+    - name: "X-QA-Raw"
+      value: "1"
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: in
+      value: "200, 405"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0
+
+docs: "Observation: monitors often use HEAD."

@@ -29,11 +29,13 @@ from .adapters.outbound.postgres.run_store import PostgresRunStore
 from .adapters.outbound.postgres.user_store import PostgresUserStore
 from .adapters.outbound.rabbitmq.broker import Broker
 from .adapters.outbound.rabbitmq.event_feed import RabbitEventFeed
+from .adapters.outbound.rabbitmq.job_queue import RabbitJobQueue
 from .adapters.outbound.rabbitmq.messenger import RabbitMessenger
 from .adapters.outbound.translate_pdf.pdf_inspector import ProcessPdfInspector
 from .adapters.outbound.translate_pdf.sandbox import landlock_version
 from .adapters.outbound.translate_pdf.translator import ProcessTranslator
 from .application.accounts import Accounts
+from .application.cache_cleanup import CacheCleanup
 from .application.execution import RunExecutor
 from .application.files import Files
 from .application.glossary import Glossary
@@ -42,6 +44,7 @@ from .application.llm import LlmConfiguration
 from .application.recovery import RunRecovery
 from .application.runs import Runs
 from .config import Config, ConfigurationError, load_config
+from .domain.file import StorageQuota
 from .logs import configure_logging
 
 _MAX_UPLOAD_CHECKS = 2
@@ -114,7 +117,11 @@ async def _serve(app: FastAPI, config: Config) -> AsyncIterator[None]:
     app.state.services = Services(
         accounts=accounts,
         llm=llm,
-        files=Files(files, ProcessPdfInspector(config.tool_environment)),
+        files=Files(
+            files,
+            ProcessPdfInspector(config.tool_environment),
+            StorageQuota(config.max_user_storage_bytes),
+        ),
         runs=Runs(runs, files, library, llm, glossary, messenger),
         live=LiveRuns(runs, accounts, feed),
         glossary=glossary,
@@ -130,6 +137,8 @@ async def _serve(app: FastAPI, config: Config) -> AsyncIterator[None]:
         asyncio.create_task(messenger.run()),
         asyncio.create_task(feed.run()),
         asyncio.create_task(recovery.run()),
+        # Here as well, since only this process loads the SDK.
+        asyncio.create_task(CacheCleanup(library).run()),
     )
     try:
         with own_temporary_directory():
@@ -166,7 +175,7 @@ async def _work(config: Config) -> None:
     )
     tasks = (
         asyncio.create_task(messenger.run()),
-        asyncio.create_task(RunWorker(broker, executor).run()),
+        asyncio.create_task(RunWorker(RabbitJobQueue(broker), executor).run()),
     )
     loop = asyncio.get_running_loop()
     for number in (signal.SIGINT, signal.SIGTERM):

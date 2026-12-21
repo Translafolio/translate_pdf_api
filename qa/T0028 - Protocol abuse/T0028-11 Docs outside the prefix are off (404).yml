@@ -1,0 +1,23 @@
+info:
+  name: "T0028-11 Docs outside the prefix are off (404)"
+  type: http
+  seq: 11
+
+http:
+  method: GET
+  url: "{{root}}/docs"
+
+runtime:
+  scripts:
+    - type: before-request
+      code: "bru.setVar(\"root\", bru.getEnvVar(\"base_url\").replace(/\\/v1\\/?$/, \"\"));"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "404"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

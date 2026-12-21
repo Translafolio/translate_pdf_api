@@ -1,0 +1,35 @@
+info:
+  name: "T0012-25 Plain text media type (415)"
+  type: http
+  seq: 25
+
+http:
+  method: POST
+  url: "{{base_url}}/files"
+  headers:
+    - name: "X-File-Name"
+      value: "valid_1p.pdf"
+    - name: "Content-Type"
+      value: "text/plain"
+  body:
+    type: file
+    data:
+      - filePath: "fixtures/valid_1p.pdf"
+        contentType: "text/plain"
+        selected: true
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "415"
+    - expression: res.body.code
+      operator: eq
+      value: "unsupported_media_type"
+
+settings:
+  encodeUrl: false
+  timeout: 120000
+  followRedirects: false
+  maxRedirects: 0

@@ -1,0 +1,39 @@
+info:
+  name: "T0001-01 Valid account (201)"
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{base_url}}/users"
+  body:
+    type: json
+    data: |-
+      {
+        "username": "{{u}}",
+        "email": "{{u}}@example.com",
+        "password": "{{password}}"
+      }
+
+runtime:
+  scripts:
+    - type: before-request
+      code: "bru.setVar(\"u\", \"qa-t0001-\" + Date.now());"
+    - type: after-response
+      code: "bru.setVar(\"taken\", bru.getVar(\"u\"));"
+    - type: tests
+      code: |-
+        test("returns only the documented fields", () => {
+          expect(Object.keys(res.getBody()).sort()).to.eql(["created_at", "email", "id", "username"]);
+          expect(res.getBody().username).to.equal(bru.getVar("u"));
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "201"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

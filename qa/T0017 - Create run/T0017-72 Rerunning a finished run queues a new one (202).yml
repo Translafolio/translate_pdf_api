@@ -1,0 +1,53 @@
+info:
+  name: "T0017-72 Rerunning a finished run queues a new one (202)"
+  type: http
+  seq: 72
+
+http:
+  method: POST
+  url: "{{base_url}}/files/{{file_id}}/runs"
+  body:
+    type: json
+    data: |-
+      {
+        "source_language": "eng",
+        "target_language": "es-MX"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        bru.setVar("cached_run", res.getBody().id);
+        const base = bru.getEnvVar("base_url");
+        const call = async (method, path, o = {}) => {
+          const headers = { ...(o.headers || {}) };
+          if (o.token) headers.authorization = "Bearer " + o.token;
+          if (o.json !== undefined) headers["content-type"] = "application/json";
+          const data = o.json !== undefined ? JSON.stringify(o.json) : o.data;
+          try {
+            const r = await bru.sendRequest({ method, url: base + path, headers, data, timeout: o.timeout || 30000 });
+            return { status: r.status, body: r.data };
+          } catch (e) {
+            return { status: e.status || 0 };
+          }
+        };
+        const count = (list, status) => list.filter((r) => r.status === status).length;
+        for (let i = 0; i < 90; i++) {
+          const r = await call("GET", "/runs/" + bru.getVar("cached_run"), { token: bru.getVar("token") });
+          if (r.body && ["completed", "failed", "canceled"].includes(r.body.status)) break;
+          await bru.sleep(1000);
+        }
+    - type: tests
+      code: "test(\"new\", () => expect(res.getBody().id).to.not.equal(bru.getVar(\"done_run\")));"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "202"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

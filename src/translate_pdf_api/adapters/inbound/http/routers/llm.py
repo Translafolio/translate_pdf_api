@@ -4,11 +4,12 @@ from uuid import UUID
 
 from fastapi import APIRouter
 
+from ..authenticated_route import AuthenticatedRoute
 from ..problems import problems
 from ..schemas.llm import CredentialBody, CredentialInputBody, SettingsBody
 from ..services import ServicesDependency, SessionDependency
 
-router = APIRouter(tags=["LLM"])
+router = APIRouter(tags=["LLM"], route_class=AuthenticatedRoute)
 
 
 @router.get(

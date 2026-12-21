@@ -1,0 +1,46 @@
+info:
+  name: "T0017-68 10 parallel identical requests make one run (200)"
+  type: http
+  seq: 68
+
+http:
+  method: GET
+  url: "{{base_url}}/health"
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        const base = bru.getEnvVar("base_url");
+        const call = async (method, path, o = {}) => {
+          const headers = { ...(o.headers || {}) };
+          if (o.token) headers.authorization = "Bearer " + o.token;
+          if (o.json !== undefined) headers["content-type"] = "application/json";
+          const data = o.json !== undefined ? JSON.stringify(o.json) : o.data;
+          try {
+            const r = await bru.sendRequest({ method, url: base + path, headers, data, timeout: o.timeout || 30000 });
+            return { status: r.status, body: r.data };
+          } catch (e) {
+            return { status: e.status || 0 };
+          }
+        };
+        const count = (list, status) => list.filter((r) => r.status === status).length;
+        const token = bru.getVar("token");
+        const path = "/files/" + bru.getVar("file_id") + "/runs";
+        const json = { source_language: "eng", target_language: "fr-FR" };
+        const results = await Promise.all([...Array(10).keys()].map(() => call("POST", path, { token, json })));
+        const ids = new Set(results.map((r) => r.body && r.body.id));
+        bru.setVar("race", JSON.stringify([count(results, 202), count(results, 200), ids.size]));
+        for (const id of ids) await call("POST", "/runs/" + id + "/cancel", { token });
+    - type: tests
+      code: "test(\"one 202, nine 200, one ID\", () => expect(JSON.parse(bru.getVar(\"race\"))).to.eql([1, 9, 1]));"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

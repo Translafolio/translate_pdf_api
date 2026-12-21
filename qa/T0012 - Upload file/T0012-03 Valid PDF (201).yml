@@ -1,0 +1,41 @@
+info:
+  name: "T0012-03 Valid PDF (201)"
+  type: http
+  seq: 3
+
+http:
+  method: POST
+  url: "{{base_url}}/files"
+  headers:
+    - name: "X-File-Name"
+      value: "valid_1p.pdf"
+    - name: "Content-Type"
+      value: "application/pdf"
+  body:
+    type: file
+    data:
+      - filePath: "fixtures/valid_1p.pdf"
+        contentType: "application/pdf"
+        selected: true
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: "bru.setVar(\"file_id\", res.getBody().id);"
+    - type: tests
+      code: |-
+        test("documented fields only, no hash or SDK ID", () => {
+          expect(Object.keys(res.getBody()).sort()).to.eql(["created_at", "id", "name", "page_count", "size_bytes"]);
+          expect(res.getBody().page_count).to.equal(1);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "201"
+
+settings:
+  encodeUrl: false
+  timeout: 120000
+  followRedirects: false
+  maxRedirects: 0
