@@ -6,22 +6,32 @@ from ..domain.errors import ApplicationError, FieldError, ProblemCode, not_found
 from ..domain.llm import (
     CredentialInput,
     EncryptedKey,
+    KnownModel,
     LlmCredential,
     LlmProvider,
     LlmSettings,
 )
-from .ports import EndpointPolicy, KeyCipher, LlmStore
+from .ports import EndpointPolicy, KeyCipher, LlmStore, ModelCatalog
 
 
 class LlmConfiguration:
     """Manage a user's credentials, and the model of each step."""
 
     def __init__(
-        self, store: LlmStore, cipher: KeyCipher, endpoints: EndpointPolicy
+        self,
+        store: LlmStore,
+        cipher: KeyCipher,
+        endpoints: EndpointPolicy,
+        catalog: ModelCatalog,
     ) -> None:
         self._store = store
         self._cipher = cipher
         self._endpoints = endpoints
+        self._catalog = catalog
+
+    def known_models(self, provider: LlmProvider) -> list[KnownModel]:
+        """Return the models known for a provider, to suggest as model names."""
+        return list(self._catalog.models(provider))
 
     def list_credentials(self, user_id: UUID) -> list[LlmCredential]:
         """Return the user's credentials, by name."""

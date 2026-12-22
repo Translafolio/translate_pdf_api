@@ -13,8 +13,10 @@ from translate_pdf_api.domain.run import (
     OcrQuality,
     Run,
     RunError,
+    RunErrorCause,
     RunEvent,
     RunEventType,
+    RunKind,
     RunOptions,
     RunStatus,
     RunStep,
@@ -22,6 +24,7 @@ from translate_pdf_api.domain.run import (
     StepStatus,
     step_progress,
 )
+from translate_pdf_api.domain.token_usage import StepTokens, TokenUsage
 
 from ..support.models import ModelTestCase
 
@@ -45,6 +48,7 @@ class RunModelsTest(ModelTestCase):
             DocumentType: ["manga", "document"],
             OcrEngine: ["rapidocr", "llm_ocr", "pymupdf", "pymupdf4llm", "rapidtess"],
             OcrQuality: ["low", "medium_low", "medium", "medium_high", "high"],
+            RunKind: ["translation", "text_extraction"],
             RunStatus: ["queued", "running", "completed", "failed", "canceled"],
             RunStepName: ["ocr", "translation", "rendering"],
             StepStatus: ["pending", "running", "completed", "failed", "stopped"],
@@ -58,6 +62,16 @@ class RunModelsTest(ModelTestCase):
                 "timed_out",
                 "worker_lost",
                 "internal_error",
+            ],
+            RunErrorCause: [
+                "provider_auth_failed",
+                "model_not_found",
+                "rate_limited",
+                "provider_unavailable",
+                "context_too_long",
+                "content_refused",
+                "request_rejected",
+                "provider_error",
             ],
             RunEventType: [
                 "run_queued",
@@ -76,6 +90,13 @@ class RunModelsTest(ModelTestCase):
         for enum, values in cases.items():
             with self.subTest(enum=enum.__name__):
                 self.assertEqual([member.value for member in enum], values)
+
+    def test_final_states(self) -> None:
+        """Everything but waiting and working."""
+        self.assertEqual(
+            [status.value for status in RunStatus if status.is_final],
+            ["completed", "failed", "canceled"],
+        )
 
     def test_options(self) -> None:
         """Only the languages are required."""
@@ -113,6 +134,7 @@ class RunModelsTest(ModelTestCase):
                 "cached_pages": int | None,
                 "total_pages": int | None,
                 "error": RunError | None,
+                "tokens_so_far": tuple[StepTokens, ...],
             },
             {
                 "step": None,
@@ -121,6 +143,7 @@ class RunModelsTest(ModelTestCase):
                 "cached_pages": None,
                 "total_pages": None,
                 "error": None,
+                "tokens_so_far": (),
             },
         )
         self.assert_dataclass(
@@ -157,15 +180,19 @@ class RunModelsTest(ModelTestCase):
                 "id": UUID,
                 "file_id": UUID,
                 "status": RunStatus,
+                "rendering": bool,
                 "options": RunOptions,
                 "llm": LlmSettings,
                 "steps": tuple[RunStep, ...],
                 "cache_hit": bool | None,
                 "error": RunError | None,
+                "error_cause": RunErrorCause | None,
                 "created_at": datetime,
                 "started_at": datetime | None,
                 "finished_at": datetime | None,
+                "token_usage": tuple[TokenUsage, ...],
             },
+            {"token_usage": ()},
         )
 
     def test_which_events_end_a_run(self) -> None:
@@ -200,6 +227,43 @@ class StepProgressTest(ModelTestCase):
             step_progress(RunStatus.COMPLETED, {}, hit),
             tuple(RunStep(n, StepStatus.COMPLETED, 2, 2, 2) for n in RunStepName),
         )
+
+    def test_rendering_after_a_cache_hit(self) -> None:
+        """Pages rendered again report the rendering step, which then counts."""
+        hit = EventDetails(
+            RunEventType.CACHE_HIT, completed_pages=2, cached_pages=2, total_pages=2
+        )
+        started = EventDetails(
+            RunEventType.STEP_STARTED, RunStepName.RENDERING, total_pages=1
+        )
+
+        steps = step_progress(
+            RunStatus.RUNNING, {RunStepName.RENDERING: started}, hit
+        )
+
+        self.assertEqual(steps[0], RunStep(RunStepName.OCR, StepStatus.COMPLETED, 2, 2, 2))
+        self.assertEqual(
+            steps[2], RunStep(RunStepName.RENDERING, StepStatus.RUNNING, 0, 0, 1)
+        )
+
+    def test_rendering_that_has_not_started(self) -> None:
+        """It waits, and stops when it is canceled, whatever was rendered before."""
+        hit = EventDetails(
+            RunEventType.CACHE_HIT, completed_pages=2, cached_pages=2, total_pages=2
+        )
+        queued = EventDetails(RunEventType.RUN_QUEUED, RunStepName.RENDERING)
+        for status, expected in (
+            (RunStatus.QUEUED, StepStatus.PENDING),
+            (RunStatus.RUNNING, StepStatus.PENDING),
+            (RunStatus.CANCELED, StepStatus.PENDING),
+            (RunStatus.COMPLETED, StepStatus.STOPPED),
+        ):
+            for cache_hit in (None, hit):
+                with self.subTest(status=status, cache_hit=cache_hit):
+                    steps = step_progress(
+                        status, {RunStepName.RENDERING: queued}, cache_hit
+                    )
+                    self.assertEqual(steps[2], RunStep(RunStepName.RENDERING, expected))
 
     def test_cache_hit_without_counts(self) -> None:
         """Missing counts are zero."""

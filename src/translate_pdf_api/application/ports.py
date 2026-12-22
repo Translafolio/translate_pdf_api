@@ -1,32 +1,59 @@
 """What the use cases need from the outside."""
 
 import asyncio
-from collections.abc import AsyncGenerator, Awaitable, Callable, Collection, Sequence
+from collections.abc import (
+    AsyncGenerator,
+    Awaitable,
+    Callable,
+    Collection,
+    Mapping,
+    Sequence,
+)
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Protocol
+from typing import IO, Protocol
 from uuid import UUID
 
-from ..domain.file import StorageQuota, StoredFile, StreamedDownload
-from ..domain.glossary import GlossaryTerm, Language
+from ..domain.file import (
+    ByteRange,
+    StorageQuota,
+    StorageTotals,
+    StoredFile,
+    StreamedDownload,
+)
+from ..domain.file_filter import FileFilter
+from ..domain.folder import Folder
+from ..domain.glossary import GlossaryTerm, Language, SavedSeries, SavedTerm
 from ..domain.llm import (
     CredentialInput,
     EncryptedKey,
+    KnownModel,
     LlmCredential,
+    LlmProvider,
     LlmSettings,
     LlmStep,
+    LlmStepSettings,
     StoredCredential,
 )
 from ..domain.run import (
     EventDetails,
     Run,
     RunError,
+    RunErrorCause,
     RunEvent,
     RunEventType,
     RunOptions,
 )
+from ..domain.text_block import MachineBlock
+from ..domain.text_extraction import (
+    ExtractedPage,
+    TextExtraction,
+    TextExtractionOptions,
+)
+from ..domain.token_usage import TokenUsage
+from ..domain.tools import PdfTool
 from ..domain.user import LoginRecord, Session, User
 
 
@@ -143,6 +170,14 @@ class KeyCipher(Protocol):
         ...
 
 
+class ModelCatalog(Protocol):
+    """The chat models known for each provider, for completing model names."""
+
+    def models(self, provider: LlmProvider) -> Sequence[KnownModel]:
+        """Return the provider's known models, by name."""
+        ...
+
+
 class EndpointPolicy(Protocol):
     """Which custom LLM endpoints the server may contact."""
 
@@ -171,19 +206,64 @@ class FileStore(Protocol):
     def get_file(self, user_id: UUID, file_id: UUID) -> StoredFile: ...
 
     def list_files(
-        self, user_id: UUID, limit: int, before: UUID | None
-    ) -> list[StoredFile]: ...
+        self, user_id: UUID, limit: int, before: UUID | None, file_filter: FileFilter
+    ) -> list[StoredFile]:
+        """Return the user's files that match the filter, newest first."""
+        ...
+
+    def storage_totals(self, user_id: UUID) -> StorageTotals:
+        """Count what the user's storage holds."""
+        ...
 
     def load_content(self, user_id: UUID, file_id: UUID) -> bytes:
         """Return a whole PDF at once."""
         ...
 
-    def stream_content(self, user_id: UUID, file_id: UUID) -> StreamedDownload:
-        """Return a PDF that is read while it is sent."""
+    def stream_content(
+        self, user_id: UUID, file_id: UUID, part: ByteRange | None = None
+    ) -> StreamedDownload:
+        """Return a PDF, or some of its bytes, read while it is sent."""
         ...
 
     def delete_file(self, user_id: UUID, file_id: UUID) -> None:
         """Delete a file and its runs, or raise while one is active."""
+        ...
+
+    def get_thumbnail(self, user_id: UUID, file_id: UUID) -> bytes | None:
+        """Return the picture of the first page, or None before it is drawn.
+
+        Raises when drawing it has failed before.
+        """
+        ...
+
+    def save_thumbnail(
+        self, user_id: UUID, file_id: UUID, image: bytes | None
+    ) -> None:
+        """Keep the picture of the first page, or with None that it can't be drawn."""
+        ...
+
+
+class FolderStore(Protocol):
+    """Folders, and which files are in them."""
+
+    def list_folders(self, user_id: UUID) -> list[Folder]:
+        """Return the user's folders, by name."""
+        ...
+
+    def create_folder(self, user_id: UUID, name: str, max_folders: int) -> Folder:
+        """Create a folder, or raise when its name is taken or there are too many."""
+        ...
+
+    def rename_folder(self, user_id: UUID, folder_id: UUID, name: str) -> Folder:
+        """Rename a folder, or raise when another one has the name."""
+        ...
+
+    def delete_folder(self, user_id: UUID, folder_id: UUID) -> None:
+        """Delete a folder. Its files stay, in no folder."""
+        ...
+
+    def move_file(self, user_id: UUID, file_id: UUID, folder_id: UUID | None) -> None:
+        """Put a file into a folder, or raise when either does not exist."""
         ...
 
 
@@ -194,18 +274,72 @@ class PdfInspector(Protocol):
         """Return the page count, or raise when the PDF is unusable."""
         ...
 
+    async def draw_thumbnail(self, content: Path) -> bytes | None:
+        """Return a JPEG of the first page, or None when it can't be drawn."""
+        ...
+
+
+class PdfTools(Protocol):
+    """Safe changes of untrusted PDFs and pictures."""
+
+    async def run(
+        self, tool: PdfTool, sources: Sequence[Path], result: IO[bytes]
+    ) -> None:
+        """Check the sources, use the tool on them and write the new file.
+
+        Raises when a source is unusable or the new file is too large. Canceling
+        stops the tool.
+        """
+        ...
+
 
 @dataclass(frozen=True)
 class FinishedResult:
-    """Where a run's PDF is, and the name of the file it came from."""
+    """Where a run's PDF is, and the name of the file it came from.
+
+    ``edited`` is the PDF rendered with the run's edits, once there is one.
+    """
 
     file_name: str
     target_language: str
     cache_key: bytes | None
+    edited: bytes | None
 
 
-class RunStore(Protocol):
-    """Runs and events, as their owner sees them."""
+@dataclass(frozen=True)
+class EditableRun:
+    """A run whose machine translation can be read and edited."""
+
+    cache_key: bytes
+    pages: tuple[int, ...] | None
+    page_count: int
+
+    def has_page(self, page: int) -> bool:
+        """Tell whether the run translated a page of its file."""
+        if self.pages is None:
+            return 1 <= page <= self.page_count
+        return page in self.pages
+
+
+class EventSource(Protocol):
+    """Runs of one kind, whose events can be followed."""
+
+    def has_finished(self, user_id: UUID, run_id: UUID) -> bool:
+        """Tell whether a run is over, or raise when the user has no such run."""
+        ...
+
+    def list_events(
+        self, user_id: UUID, run_id: UUID, after: int, limit: int
+    ) -> list[RunEvent]:
+        """Return the events that follow a sequence number."""
+        ...
+
+
+class RunStore(EventSource, Protocol):
+    """Translation runs and their events, as their owner sees them.
+
+    Runs of another kind don't exist here.
+    """
 
     def create_run(
         self,
@@ -228,16 +362,120 @@ class RunStore(Protocol):
         self, user_id: UUID, file_id: UUID | None, limit: int, before: UUID | None
     ) -> list[Run]: ...
 
+    def latest_runs(self, user_id: UUID, file_ids: list[UUID]) -> dict[UUID, Run]:
+        """Return the newest run of each of these files that has one, by file."""
+        ...
+
+    def translated_pages(self, user_id: UUID, file_ids: list[UUID]) -> dict[UUID, int]:
+        """Count the pages of each file that are in the result of a completed run."""
+        ...
+
     def request_cancel(self, user_id: UUID, run_id: UUID) -> Run:
         """Cancel a queued run, or ask for a running one to be stopped."""
         ...
 
-    def list_events(
-        self, user_id: UUID, run_id: UUID, after: int, limit: int
-    ) -> list[RunEvent]: ...
-
     def get_result(self, user_id: UUID, run_id: UUID) -> FinishedResult:
         """Find the PDF of a completed run, or raise while it isn't one."""
+        ...
+
+    def get_editable(self, user_id: UUID, run_id: UUID) -> EditableRun:
+        """Find a completed run's machine translation, or raise without one."""
+        ...
+
+    def request_render(
+        self,
+        user_id: UUID,
+        run_id: UUID,
+        pages: tuple[int, ...] | None,
+        max_active: int,
+        quota: StorageQuota,
+    ) -> Run:
+        """Queue the rendering of a completed run's pages, or raise when it can't be.
+
+        Raises when the user has too many unfinished runs, or their storage is full.
+        """
+        ...
+
+
+class TextExtractionStore(EventSource, Protocol):
+    """Text extractions, their events and texts, as their owner sees them.
+
+    Runs of another kind don't exist here.
+    """
+
+    def create_extraction(
+        self,
+        user_id: UUID,
+        file_id: UUID,
+        options: TextExtractionOptions,
+        ocr_model: LlmStepSettings | None,
+        max_active: int,
+        quota: StorageQuota,
+    ) -> tuple[TextExtraction, bool]:
+        """Return an extraction and whether it is new.
+
+        An unfinished one that does the same is returned instead of a new one. Raises
+        when the user has too many unfinished runs of any kind, or no storage left.
+        """
+        ...
+
+    def get_extraction(self, user_id: UUID, extraction_id: UUID) -> TextExtraction: ...
+
+    def list_extractions(
+        self, user_id: UUID, file_id: UUID | None, limit: int, before: UUID | None
+    ) -> list[TextExtraction]: ...
+
+    def request_cancel(self, user_id: UUID, extraction_id: UUID) -> TextExtraction:
+        """Cancel a queued extraction, or ask for a running one to be stopped."""
+        ...
+
+    def delete_extraction(self, user_id: UUID, extraction_id: UUID) -> None:
+        """Delete an extraction and its text, or raise while it is unfinished."""
+        ...
+
+    def list_pages(
+        self, user_id: UUID, extraction_id: UUID, after: int, limit: int
+    ) -> list[ExtractedPage]:
+        """Return the pages that follow a page number, or raise before completion."""
+        ...
+
+
+class TokenUsageStore(Protocol):
+    """What the runs of each user used, also those that were deleted."""
+
+    def recent_usage(self, user_id: UUID, days: int) -> list[TokenUsage]:
+        """Return the totals of the last days in UTC, most tokens first."""
+        ...
+
+
+class EditStore(Protocol):
+    """The translations that users wrote for blocks of their runs."""
+
+    def load_edits(self, user_id: UUID, run_id: UUID) -> dict[UUID, str]:
+        """Return the run's edits by block ID."""
+        ...
+
+    def save_edit(self, user_id: UUID, run_id: UUID, block_id: UUID, text: str) -> None:
+        """Save or replace one edit, or raise when the run does not exist."""
+        ...
+
+    def delete_edit(self, user_id: UUID, run_id: UUID, block_id: UUID) -> None:
+        """Remove one edit, if there is one."""
+        ...
+
+    def delete_unused(self, unused_for: timedelta) -> int:
+        """Delete the PDFs rendered with edits of every user, unused for this long.
+
+        Return how many were deleted. The edits stay.
+        """
+        ...
+
+
+class BlockSource(Protocol):
+    """The text blocks that the SDK stored for a translated PDF."""
+
+    def load_blocks(self, cache_key: bytes, page: int) -> list[MachineBlock] | None:
+        """Return one page's blocks in reading order, or None when they are gone."""
         ...
 
 
@@ -270,6 +508,16 @@ class Catalog(Protocol):
     """Languages, series and glossaries of the SDK."""
 
     def languages(self) -> Sequence[Language]: ...
+
+    def list_series(
+        self, search: str | None, limit: int, offset: int
+    ) -> list[SavedSeries]: ...
+
+    def list_terms(
+        self, series: str, search: str | None, limit: int, offset: int
+    ) -> list[SavedTerm] | None:
+        """Return terms of a series, or None when it is not registered."""
+        ...
 
     def save_series(self, title: str, aliases: Sequence[str]) -> None: ...
 
@@ -329,15 +577,44 @@ class JobQueue(Protocol):
 
 
 @dataclass(frozen=True)
-class Claim:
-    """A worker's right to execute one attempt of a run."""
+class RenderJob:
+    """Pages of a completed run to render again with its edits.
+
+    ``cache_key`` is None when the run's stored PDF is gone by now.
+    """
+
+    cache_key: bytes | None
+    pages: tuple[int, ...] | None
+
+
+@dataclass(frozen=True)
+class RunClaim:
+    """A worker's right to execute one attempt of a run of any kind."""
 
     run_id: UUID
     attempt: int
     user_id: UUID
     file_id: UUID
+
+
+@dataclass(frozen=True)
+class Claim(RunClaim):
+    """The right to execute a translation, or to render its pages again."""
+
     options: RunOptions
     llm: LlmSettings
+    render: RenderJob | None = None
+
+
+@dataclass(frozen=True)
+class ExtractionClaim(RunClaim):
+    """The right to execute a text extraction. Only the LLM engine uses a model."""
+
+    options: TextExtractionOptions
+    ocr_model: LlmStepSettings | None
+
+
+type AnyClaim = Claim | ExtractionClaim
 
 
 @dataclass(frozen=True)
@@ -358,29 +635,60 @@ class ExecutionStore(Protocol):
     Every write raises RunLost when the claim is no longer the current attempt.
     """
 
-    def claim(self, run_id: UUID) -> Claim | None:
+    def claim(self, run_id: UUID) -> AnyClaim | None:
         """Start an attempt of a queued run, or return None when it isn't queued."""
         ...
 
-    def heartbeat(self, claim: Claim) -> bool:
+    def heartbeat(self, claim: RunClaim) -> bool:
         """Show that the worker is alive, and tell whether the user asked to cancel."""
         ...
 
-    def release(self, claim: Claim) -> None:
-        """Queue the run again, without counting this attempt."""
+    def release(self, claim: RunClaim) -> None:
+        """Queue the run again, without counting its worker as lost."""
         ...
 
-    def add_event(self, claim: Claim, event: EventDetails) -> bool:
-        """Save an event and tell whether the user asked to cancel."""
+    def add_event(
+        self, claim: RunClaim, event: EventDetails, usage: Sequence[TokenUsage] = ()
+    ) -> bool:
+        """Save an event and tell whether the user asked to cancel.
+
+        ``usage`` is what the run's models used since the event before, and is added up
+        in the same step.
+        """
         ...
 
     def complete(
         self, claim: Claim, cache_key: bytes, sdk_run_id: int | None, *, cache_hit: bool
     ) -> None: ...
 
-    def fail(self, claim: Claim, error: RunError) -> None: ...
+    def complete_extraction(
+        self,
+        claim: ExtractionClaim,
+        pages: Sequence[ExtractedPage],
+        sdk_run_id: int,
+        *,
+        cache_hit: bool,
+    ) -> None:
+        """Keep the text of the pages and end the extraction, all or nothing."""
+        ...
 
-    def cancel(self, claim: Claim) -> None: ...
+    def load_render_input(self, claim: Claim) -> tuple[dict[UUID, str], bytes | None]:
+        """Return the run's edits by block ID, and the PDF rendered with them before."""
+        ...
+
+    def complete_render(self, claim: Claim, content: bytes) -> None:
+        """Keep the PDF rendered with the run's edits, and end the rendering."""
+        ...
+
+    def fail(
+        self, claim: RunClaim, error: RunError, cause: RunErrorCause | None = None
+    ) -> None:
+        """End a run that can't be completed, or a rendering, which keeps the result."""
+        ...
+
+    def cancel(self, claim: RunClaim) -> None:
+        """End a run that the user canceled, or a rendering, which keeps the result."""
+        ...
 
 
 class RecoveryStore(Protocol):
@@ -403,6 +711,9 @@ class ModelAccess:
     api_key: str | None
     context_window_tokens: int | None
     max_output_tokens: int | None
+    # As the user chose them, for the token usage.
+    provider: LlmProvider
+    model: str
 
     def __repr__(self) -> str:
         """Keep the key out of logs and tracebacks."""
@@ -418,12 +729,41 @@ class TranslationFinished:
     cache_hit: bool
 
 
-class TranslationFailed(Exception):
-    """A translation stopped with an error that is safe to show."""
+@dataclass(frozen=True)
+class RenderInput:
+    """What rendering a run's pages again needs, apart from its file and models."""
 
-    def __init__(self, error: RunError) -> None:
+    run_id: UUID
+    cache_key: bytes
+    pages: tuple[int, ...] | None
+    edits: Mapping[UUID, str]
+    base_pdf: bytes | None
+
+
+@dataclass(frozen=True)
+class RenderFinished:
+    """The last thing a successful rendering reports: the whole PDF."""
+
+    content: bytes
+
+
+@dataclass(frozen=True)
+class ExtractionFinished:
+    """The last thing a successful text extraction reports."""
+
+    pages: tuple[ExtractedPage, ...]
+    sdk_run_id: int
+    # Whether every page came from the cache.
+    cache_hit: bool
+
+
+class TranslationFailed(Exception):
+    """The work of a run stopped with an error that is safe to show."""
+
+    def __init__(self, error: RunError, cause: RunErrorCause | None = None) -> None:
         super().__init__(error.value)
         self.error = error
+        self.cause = cause
 
 
 class Translator(Protocol):
@@ -440,6 +780,37 @@ class Translator(Protocol):
 
         Only results of the same user's earlier runs are reused.
         Closing the iterator early stops the translation.
+        """
+        ...
+
+    def render(
+        self,
+        user_id: UUID,
+        content: bytes,
+        options: RunOptions,
+        models: dict[LlmStep, ModelAccess],
+        work: RenderInput,
+    ) -> AsyncGenerator[EventDetails | RenderFinished]:
+        """Render pages again with edits, reporting the rendering step, or raise.
+
+        The pages that were not chosen are copied from ``work.base_pdf``, or from the
+        stored PDF without one. Nothing is stored in the SDK's cache. Edits of blocks
+        that are read differently by now are left out. Closing the iterator early
+        stops the rendering.
+        """
+        ...
+
+    def extract_text(
+        self,
+        user_id: UUID,
+        content: bytes,
+        options: TextExtractionOptions,
+        ocr_model: ModelAccess | None,
+    ) -> AsyncGenerator[EventDetails | ExtractionFinished]:
+        """Report the OCR step and then the text, or raise TranslationFailed.
+
+        Only results of the same user's earlier runs are reused. Closing the iterator
+        early stops the reading.
         """
         ...
 

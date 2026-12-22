@@ -12,6 +12,8 @@ from translate_pdf_api.adapters.outbound.postgres.run_rows import (
     llm_to_json,
     options_from_json,
     options_to_json,
+    step_from_json,
+    step_to_json,
 )
 from translate_pdf_api.domain.llm import LlmSettings, LlmStepSettings
 from translate_pdf_api.domain.run import (
@@ -84,6 +86,23 @@ class RunRowsTest(ModelTestCase):
         self.assertEqual(sorted(stored), ["default", "layout"])
         self.assertEqual(stored["default"]["credential_id"], str(default.credential_id))
         self.assertEqual(llm_from_json(stored), settings)
+
+    def test_step_settings(self) -> None:
+        """One model, in both directions."""
+        settings = LlmStepSettings(uuid7(), "a", 100, 10)
+
+        stored = step_to_json(settings)
+
+        self.assertEqual(
+            stored,
+            {
+                "credential_id": str(settings.credential_id),
+                "model": "a",
+                "context_window_tokens": 100,
+                "max_output_tokens": 10,
+            },
+        )
+        self.assertEqual(step_from_json(stored), settings)
 
     def test_event(self) -> None:
         """From a row with all values, and with none."""

@@ -1,0 +1,26 @@
+info:
+  name: "T0038-16 B undoes A's edit (404)"
+  type: http
+  seq: 16
+
+http:
+  method: DELETE
+  url: "{{base_url}}/runs/{{run}}/pages/1/blocks/{{block}}/edit"
+  auth:
+    type: bearer
+    token: "{{b}}"
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "404"
+    - expression: res.body.code
+      operator: eq
+      value: "not_found"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

@@ -23,13 +23,25 @@ from psycopg2.extensions import cursor as Cursor
 from psycopg2.sql import SQL, Composable, Identifier
 
 from translate_pdf_api.adapters.outbound.postgres.database import Database
+from translate_pdf_api.adapters.outbound.postgres.execution_store import (
+    PostgresExecutionStore,
+)
+from translate_pdf_api.adapters.outbound.postgres.extraction_store import (
+    PostgresTextExtractionStore,
+)
 from translate_pdf_api.adapters.outbound.postgres.file_store import PostgresFileStore
 from translate_pdf_api.adapters.outbound.postgres.llm_store import PostgresLlmStore
 from translate_pdf_api.adapters.outbound.postgres.run_store import PostgresRunStore
 from translate_pdf_api.adapters.outbound.postgres.user_store import PostgresUserStore
+from translate_pdf_api.application.ports import ExtractionClaim
 from translate_pdf_api.domain.file import StorageQuota, StoredFile
 from translate_pdf_api.domain.llm import CredentialInput, LlmCredential, LlmProvider
 from translate_pdf_api.domain.run import Run, RunOptions
+from translate_pdf_api.domain.text_extraction import (
+    ExtractedPage,
+    TextExtraction,
+    TextExtractionOptions,
+)
 from translate_pdf_api.domain.user import User
 
 from .factories import llm_settings
@@ -170,3 +182,55 @@ class DatabaseTestCase(unittest.TestCase):
             user_id, file.id, RunOptions("eng", "es-MX"), llm_settings(), 100
         )
         return run
+
+    def completed_run(
+        self, user_id: UUID, content: bytes = b"%PDF-content"
+    ) -> tuple[Run, bytes]:
+        """Run a new file to the end, and return the run and its result's cache key."""
+        run = self.new_run(user_id, content)
+        executions = PostgresExecutionStore(self.database)
+        claim = executions.claim(run.id)
+        if claim is None:
+            self.fail("The run was not queued")
+        key = self.cache_pdf(b"%PDF-result-" + content)
+        executions.complete(claim, key, None, cache_hit=False)
+        return run, key
+
+    def new_extraction(self, user_id: UUID, file_id: UUID) -> TextExtraction:
+        """Queue the reading of a file, without a model."""
+        extraction, _ = PostgresTextExtractionStore(self.database).create_extraction(
+            user_id, file_id, TextExtractionOptions("eng"), None, 100, StorageQuota(2**30)
+        )
+        return extraction
+
+    def completed_extraction(self, user_id: UUID, file_id: UUID) -> TextExtraction:
+        """Read a file of two pages to the end."""
+        extraction = self.new_extraction(user_id, file_id)
+        executions = PostgresExecutionStore(self.database)
+        claim = executions.claim(extraction.id)
+        if not isinstance(claim, ExtractionClaim):
+            self.fail("The extraction was not queued")
+        pages = (ExtractedPage(1, "one"), ExtractedPage(2, "two"))
+        executions.complete_extraction(claim, pages, self.sdk_run(), cache_hit=False)
+        return PostgresTextExtractionStore(self.database).get_extraction(
+            user_id, extraction.id
+        )
+
+    def sdk_run(self) -> int:
+        """Store a processing run as the SDK does, and return its ID."""
+        with self.admin() as cursor:
+            cursor.execute(
+                """
+                WITH document AS (
+                    INSERT INTO public.documents (file_name, file_sha256, total_pages)
+                    VALUES ('document.pdf', %s, 1) RETURNING id
+                )
+                INSERT INTO public.processing_runs (document_id)
+                SELECT id FROM document RETURNING id
+                """,
+                (uuid4().bytes * 2,),
+            )
+            row = cursor.fetchone()
+        if row is None:
+            self.fail("The database did not return the run")
+        return int(row[0])

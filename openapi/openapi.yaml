@@ -30,7 +30,46 @@ tags:
   - name: LLM
     description: Credentials, and which model each processing step uses.
   - name: Files
+  - name: Folders
+    description: Your own folders. A file is in one folder or in none.
+  - name: Text extraction
+    description: Read the text of a file without translating it.
+  - name: Tools
+    description: |
+      Change PDFs without keeping them: the answer is the new file, and nothing is stored.
+
+      A request is `multipart/form-data` with an `options` part, which is JSON, and `files`
+      parts. Send `options` first. A `ToolInput` with a `file_id` takes the original PDF of
+      that file of yours. One with `file_id: null` takes the next `files` part, in order, so
+      there must be as many parts as such inputs.
+
+      The parts of a request can be as large as one upload, all together (`file_too_large`),
+      and so can the answer be up to 200 MiB. PDFs are checked like uploads (`invalid_pdf`).
+      A page that a PDF does not have answers `page_out_of_range`.
   - name: Runs
+  - name: Editing
+    description: |
+      Correct the translated text of a completed run, and render its pages again.
+
+      **Edits belong to the run.** They never change your cache, so later runs of the same
+      PDF start from the machine translation again, and other runs of it keep their own
+      edits. Deleting the run, its file or your account deletes them.
+
+      **Blocks.** A block is a piece of text that the run read and translated, with its box
+      on the page. Its `id` stays the same for as long as the run's text is read the same
+      way. A rerun of the same PDF with the same settings and `no_cache` replaces the machine
+      translation that all your runs of it show, as it does for their result. Blocks that
+      it reads differently get new IDs, so their edits no longer apply and they show the
+      new machine translation.
+
+      **Text and style.** Line breaks are kept. Alignment, font and size come from the
+      original lettering of the block. In a run with the `document` type, formulas and
+      styled words that the edit leaves unchanged stay as printed, and `<b>`, `<i>`, `<sub>`
+      and `<sup>` style the text up to their closing tag. Everything else is drawn as typed.
+
+      **Rendering.** Edits show in the PDF after `POST /runs/{run_id}/render`. Until then
+      the result stays as it was. The rendered PDF counts toward your storage, and is
+      deleted after 90 days without use.
   - name: Glossary
     description: Series and their terms, shared by all users.
   - name: Service
@@ -71,6 +110,52 @@ paths:
               schema: { $ref: "#/components/schemas/User" }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
+  /users/me/usage:
+    get:
+      tags: [Account]
+      operationId: getStorageUsage
+      summary: Show your storage and its limits
+      description: |
+        `used_bytes` is what the quota counts: every file in full, even when its content is
+        shared, edited PDFs and extracted text. Uploads, renders and text extractions that
+        don't fit fail with `storage_full`.
+
+        `translated_bytes` and `in_progress_bytes` split the files by their latest run:
+        `completed`, and `queued` or `running`. The rest of the files' bytes have no run, or a
+        failed or canceled one.
+      responses:
+        "200":
+          description: Your storage.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StorageUsage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /users/me/token-usage:
+    get:
+      tags: [Account]
+      operationId: getTokenUsage
+      summary: Show the tokens your runs used
+      description: |
+        Adds up what your LLM providers reported, by step and model, most tokens first. It
+        includes runs that failed, were canceled or whose file was deleted. Work that came
+        from the cache used no tokens. The last page of a canceled run may be missing.
+      parameters:
+        - name: days
+          in: query
+          description: How many days to add up, in UTC, today included.
+          schema: { type: integer, minimum: 1, maximum: 366, default: 30 }
+      responses:
+        "200":
+          description: The totals, or an empty list.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/TokenUsage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+
   /users/me/delete:
     post:
       tags: [Account]
@@ -105,6 +190,8 @@ paths:
         After 5 wrong passwords in a row, sign-in is blocked for a while
         (`too_many_attempts`), longer after each further one. A username without an account
         answers the same way, so this does not tell which names exist.
+
+        A session lasts 7 days, or 90 days with `remember_me`.
       security: []
       requestBody:
         required: true
@@ -205,6 +292,30 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
 
+  /llm-models:
+    get:
+      tags: [LLM]
+      operationId: listLlmModels
+      summary: List the chat models known for a provider
+      description: |
+        Suggestions from the model catalogue installed with the server, for completing model names.
+        Any other model the provider offers can still be used.
+      parameters:
+        - name: provider
+          in: query
+          required: true
+          schema: { $ref: "#/components/schemas/LlmProvider" }
+      responses:
+        "200":
+          description: Models, by name. Empty when the catalogue lists none, as for Ollama.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/KnownLlmModel" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+
   /llm-settings:
     get:
       tags: [LLM]
@@ -245,9 +356,36 @@ paths:
       tags: [Files]
       operationId: listFiles
       summary: List your files, newest first
+      description: Each file comes with its latest run, so its status needs no other request.
       parameters:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
+        - name: q
+          in: query
+          description: |
+            Only files whose name contains this text, ignoring case. Control characters are
+            refused.
+          schema: { type: string, minLength: 1, maxLength: 255 }
+        - name: status
+          in: query
+          description: |
+            Only files whose latest run has one of these statuses. `none` matches files without
+            runs. Repeat the parameter for several, such as `status=queued&status=running`.
+          style: form
+          explode: true
+          schema:
+            type: array
+            minItems: 1
+            maxItems: 6
+            items: { $ref: "#/components/schemas/FileRunState" }
+        - name: folder_id
+          in: query
+          description: Only files in this folder. A folder that does not exist has no files.
+          schema: { type: string, format: uuid }
+        - name: unsorted
+          in: query
+          description: With `true`, only files in no folder.
+          schema: { type: boolean, default: false }
       responses:
         "200":
           description: One page of files.
@@ -268,8 +406,9 @@ paths:
         When your account already has this exact PDF, that file is returned instead, with
         status 200. It keeps its first name.
 
-        Refused when your files would take up more space than the server allows, or when
-        you have 10,000 of them (`storage_full`). Delete some first.
+        Refused when your files, and the PDFs rendered with your edits, would take up more
+        space than the server allows, or when you have 10,000 files (`storage_full`).
+        Delete some first.
       parameters:
         - name: X-File-Name
           in: header
@@ -339,8 +478,309 @@ paths:
       tags: [Files]
       operationId: downloadFile
       summary: Download the original PDF
+      description: |
+        Send `Range` with one byte range, such as `bytes=0-65535`, to get only those bytes
+        (206). A `Range` with several ranges, or with none inside the PDF, gets the whole
+        PDF (200). A header of more than 64 characters is refused (422). Responses say
+        `Accept-Ranges: bytes`.
+      parameters:
+        - name: range
+          in: header
+          description: One byte range.
+          schema: { type: string, minLength: 1, maxLength: 64 }
       responses:
         "200": { $ref: "#/components/responses/Pdf" }
+        "206":
+          description: The bytes of the PDF that the `Range` header asked for.
+          headers:
+            Content-Range:
+              description: The bytes sent and the size of the whole PDF, such as `bytes 0-99/5000`.
+              schema: { type: string }
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+
+  /files/{file_id}/thumbnail:
+    parameters:
+      - $ref: "#/components/parameters/FileId"
+    get:
+      tags: [Files]
+      operationId: getFileThumbnail
+      summary: Get a picture of the first page
+      description: |
+        A JPEG of the original's first page, at most 480 pixels wide, so lists need not
+        open every PDF. It is drawn on the first request and kept. When the page can't
+        be drawn the answer is 404, also later: it is not tried again. Pictures of one
+        account are drawn one at a time.
+      responses:
+        "200":
+          description: The picture.
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /files/{file_id}/folder:
+    parameters:
+      - $ref: "#/components/parameters/FileId"
+    put:
+      tags: [Folders]
+      operationId: moveFile
+      summary: Move a file to a folder, or out of its folder
+      description: Answers 404 when the file or the folder does not exist.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/FileMove" }
+      responses:
+        "200":
+          description: The file, in its new place.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/File" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+
+  /files/{file_id}/text-extractions:
+    parameters:
+      - $ref: "#/components/parameters/FileId"
+    post:
+      tags: [Text extraction]
+      operationId: createTextExtraction
+      summary: Read the text of a file
+      description: |
+        Queues the reading of a file's pages and returns at once. With `llm_ocr` it uses the
+        `ocr` model of your saved LLM settings (`llm_settings_required`); the other engines
+        need no settings. It counts toward the unfinished runs of your account
+        (`too_many_active_runs`).
+
+        The text counts toward your storage, like your files, until you delete the
+        extraction or the file. Refused when your storage is full (`storage_full`).
+
+        When an unfinished extraction of this file already has the same options and model,
+        that one is returned instead, with status 200. This does not apply to one that is
+        being canceled, or with `no_cache`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TextExtractionOptions" }
+      responses:
+        "200":
+          description: The same extraction is already queued or running.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TextExtraction" }
+        "202":
+          description: Extraction queued.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TextExtraction" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+
+  /text-extractions:
+    get:
+      tags: [Text extraction]
+      operationId: listTextExtractions
+      summary: List your text extractions, newest first
+      parameters:
+        - name: file_id
+          in: query
+          description: Only extractions of this file.
+          schema: { type: string, format: uuid }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of extractions.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TextExtractionPage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+
+  /text-extractions/{extraction_id}:
+    parameters:
+      - $ref: "#/components/parameters/ExtractionId"
+    get:
+      tags: [Text extraction]
+      operationId: getTextExtraction
+      summary: Show a text extraction and its progress
+      responses:
+        "200":
+          description: The extraction.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TextExtraction" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [Text extraction]
+      operationId: deleteTextExtraction
+      summary: Delete a text extraction and its text
+      description: |
+        The file and its other extractions stay, and so does the token usage. What was read
+        also stays in your cache, which only your own runs use, until you delete your account.
+        Refused while the extraction is queued or running (`run_active`).
+      responses:
+        "204": { description: Text extraction deleted. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /text-extractions/{extraction_id}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/ExtractionId"
+    post:
+      tags: [Text extraction]
+      operationId: cancelTextExtraction
+      summary: Cancel a text extraction
+      description: |
+        A queued one is canceled at once. A running one stops shortly after, with a
+        `run_canceled` event. Answers 409 when it has already finished (`run_finished`).
+      responses:
+        "202":
+          description: Cancellation accepted.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TextExtraction" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /text-extractions/{extraction_id}/events/stream:
+    parameters:
+      - $ref: "#/components/parameters/ExtractionId"
+    get:
+      tags: [Text extraction]
+      operationId: streamTextExtractionEvents
+      summary: Follow a text extraction live
+      description: |
+        The same stream as `GET /runs/{run_id}/events/stream`, with the events of the `ocr`
+        step only. It ends after `run_completed`, `run_failed` or `run_canceled`.
+      parameters:
+        - name: Last-Event-ID
+          in: header
+          description: Sequence of the last event you received.
+          schema: { type: integer, minimum: 0, maximum: 2147483647, default: 0 }
+      responses:
+        "200":
+          description: The stream.
+          content:
+            text/event-stream:
+              schema: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /text-extractions/{extraction_id}/pages:
+    parameters:
+      - $ref: "#/components/parameters/ExtractionId"
+    get:
+      tags: [Text extraction]
+      operationId: listExtractedPages
+      summary: Get the text that was read, in page order
+      description: |
+        Answers 409 until the extraction completes (`result_not_ready`). The text is kept
+        until you delete the extraction or the file.
+      parameters:
+        - name: after
+          in: query
+          description: Return only pages after this page number.
+          schema: { type: integer, minimum: 0, maximum: 1500, default: 0 }
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: The next pages, or an empty list when there are no more.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ExtractedPage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+
+  /folders:
+    get:
+      tags: [Folders]
+      operationId: listFolders
+      summary: List your folders, by name
+      responses:
+        "200":
+          description: All your folders.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Folder" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [Folders]
+      operationId: createFolder
+      summary: Create a folder
+      description: |
+        Names are unique in your account, ignoring case (`folder_name_taken`). You can have
+        500 folders (`too_many_folders`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/FolderInput" }
+      responses:
+        "201":
+          description: Folder created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Folder" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+
+  /folders/{folder_id}:
+    parameters:
+      - $ref: "#/components/parameters/FolderId"
+    put:
+      tags: [Folders]
+      operationId: renameFolder
+      summary: Rename a folder
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/FolderInput" }
+      responses:
+        "200":
+          description: The renamed folder.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Folder" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+    delete:
+      tags: [Folders]
+      operationId: deleteFolder
+      summary: Delete a folder
+      description: Its files stay in your account, in no folder.
+      responses:
+        "204": { description: Folder deleted. }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
 
@@ -428,6 +868,10 @@ paths:
       description: |
         A queued run is canceled at once. A running one stops shortly after, with a
         `run_canceled` event. Pages it already finished stay cached.
+
+        Canceling pages that are rendered again (`POST /runs/{run_id}/render`) ends that
+        with `run_completed` instead: the run stays completed and keeps its previous
+        result.
       responses:
         "202":
           description: Cancellation accepted.
@@ -476,9 +920,11 @@ paths:
         then sends each event as it happens. Every message has the event's `sequence` as `id`,
         its `type` as `event`, and a `RunEvent` as JSON in `data`.
 
-        The stream ends after `run_completed`, `run_failed` or `run_canceled`, and when your
-        session ends. After a disconnect, send the last `id` you received in `Last-Event-ID`
-        to continue from there.
+        The stream ends after `run_completed`, `run_failed` or `run_canceled` when no event
+        follows it, and when your session ends. Rendering pages again
+        (`POST /runs/{run_id}/render`) adds events after a run's `run_completed`. After a
+        disconnect, send the last `id` you received in `Last-Event-ID` to continue from
+        there.
 
         Browsers' `EventSource` can't send the `Authorization` header. Read the stream with
         `fetch` instead.
@@ -510,15 +956,365 @@ paths:
         is gone (`result_unavailable`). Running the file again recreates it. If you rerun the
         same PDF with the same settings and `no_cache`, the newer PDF is returned.
 
+        Once pages were rendered again with your edits, that PDF is returned instead. While
+        pages are being rendered, the previous result is returned.
+
         A translated PDF is deleted after 90 days without use. Downloading it, or running
-        the same PDF with the same settings, counts as use.
+        the same PDF with the same settings, counts as use. The same goes for a PDF
+        rendered with your edits. When it is deleted, the run's result is the machine
+        translation again; your edits stay, and rendering again recreates it.
       responses:
         "200": { $ref: "#/components/responses/Pdf" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
 
+  /runs/{run_id}/pages/{page}/blocks:
+    parameters:
+      - $ref: "#/components/parameters/RunId"
+      - $ref: "#/components/parameters/Page"
+    get:
+      tags: [Editing]
+      operationId: listPageBlocks
+      summary: List the text blocks of a page, in reading order
+      description: |
+        Answers 409 until the run completes (`result_not_ready`), 404 if what the run read
+        is gone (`result_unavailable`), and 404 for a page that the run did not translate.
+        A page without text has no blocks. Also works while pages are rendered again.
+      responses:
+        "200":
+          description: The blocks.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/TextBlock" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /runs/{run_id}/pages/{page}/blocks/{block_id}/edit:
+    parameters:
+      - $ref: "#/components/parameters/RunId"
+      - $ref: "#/components/parameters/Page"
+      - $ref: "#/components/parameters/BlockId"
+    put:
+      tags: [Editing]
+      operationId: saveBlockEdit
+      summary: Replace the translation of a block
+      description: |
+        Saving the same text again changes nothing. Saving the machine translation
+        removes the edit. The PDF changes once its page is rendered again.
+
+        Answers like `listPageBlocks`, and 404 for a block that is not on this page.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BlockEdit" }
+      responses:
+        "200":
+          description: The block, with its new text.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TextBlock" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+    delete:
+      tags: [Editing]
+      operationId: deleteBlockEdit
+      summary: Go back to the machine translation of a block
+      description: |
+        Does nothing for a block without an edit. The PDF changes once its page is
+        rendered again.
+
+        Answers like `listPageBlocks`, and 404 for a block that is not on this page.
+      responses:
+        "200":
+          description: The block, with the machine translation.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TextBlock" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /runs/{run_id}/render:
+    parameters:
+      - $ref: "#/components/parameters/RunId"
+    post:
+      tags: [Editing]
+      operationId: renderRun
+      summary: Render pages again with your edits
+      description: |
+        Queues the rendering and returns at once. Only the `rendering` step runs again,
+        with the models the run used, and pages that were not chosen keep how they look
+        now.
+
+        Meanwhile the run is `queued` and then `running`, and the previous result stays
+        available. Follow it with the run's events: `run_queued`, then `step_started`,
+        `page_completed` and `step_completed` for `rendering`, then `run_completed`. The
+        rendering step then counts only the pages rendered again.
+
+        When the rendering fails, a `step_failed` event for `rendering` names the error,
+        and `run_completed` follows: the run stays completed with its previous result.
+
+        The PDF rendered with your edits counts toward your storage, like your files.
+
+        Refused before the run completes (`result_not_ready`), while it is queued or
+        running (`run_active`), when what the run read is gone (`result_unavailable`), for
+        a page that the run did not translate (`page_out_of_range`), when you have too
+        many unfinished runs (`too_many_active_runs`), and when your storage is full
+        (`storage_full`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RenderRequest" }
+      responses:
+        "202":
+          description: Rendering queued.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Run" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+
+  /tools/merge:
+    post:
+      tags: [Tools]
+      operationId: mergePdfs
+      summary: Join PDFs into one
+      description: |
+        The pages of every input, in the order of `inputs`.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [options]
+              properties:
+                options: { $ref: "#/components/schemas/MergeOptions" }
+                files:
+                  type: array
+                  minItems: 0
+                  maxItems: 20
+                  items: { type: string, format: binary }
+            encoding:
+              options: { contentType: application/json }
+      responses:
+        "200": { $ref: "#/components/responses/Pdf" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+
+  /tools/split:
+    post:
+      tags: [Tools]
+      operationId: splitPdf
+      summary: Cut a PDF into several
+      description: |
+        One PDF per range. Ranges may overlap and need not cover every page.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [options]
+              properties:
+                options: { $ref: "#/components/schemas/SplitOptions" }
+                files:
+                  type: array
+                  minItems: 0
+                  maxItems: 1
+                  items: { type: string, format: binary }
+            encoding:
+              options: { contentType: application/json }
+      responses:
+        "200":
+          description: A ZIP file, as a download, with one PDF per range in the order of `ranges`.
+          headers:
+            Content-Disposition:
+              description: Always `attachment`, with the file name.
+              schema: { type: string }
+            X-Content-Type-Options:
+              schema: { type: string, const: nosniff }
+          content:
+            application/zip:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+
+  /tools/compress:
+    post:
+      tags: [Tools]
+      operationId: compressPdf
+      summary: Make a PDF smaller
+      description: |
+        Pictures are stored with fewer pixels and lower quality. When that does not make the
+        PDF smaller, it is returned as it was.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [options]
+              properties:
+                options: { $ref: "#/components/schemas/CompressOptions" }
+                files:
+                  type: array
+                  minItems: 0
+                  maxItems: 1
+                  items: { type: string, format: binary }
+            encoding:
+              options: { contentType: application/json }
+      responses:
+        "200": { $ref: "#/components/responses/Pdf" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+
+  /tools/rotate:
+    post:
+      tags: [Tools]
+      operationId: rotatePdf
+      summary: Turn pages
+      description: |
+        The pages keep their order.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [options]
+              properties:
+                options: { $ref: "#/components/schemas/RotateOptions" }
+                files:
+                  type: array
+                  minItems: 0
+                  maxItems: 1
+                  items: { type: string, format: binary }
+            encoding:
+              options: { contentType: application/json }
+      responses:
+        "200": { $ref: "#/components/responses/Pdf" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+
+  /tools/arrange:
+    post:
+      tags: [Tools]
+      operationId: arrangePdf
+      summary: Choose and order pages
+      description: |
+        The new PDF holds exactly `pages`, in that order. Use it to reorder, extract or remove
+        pages.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [options]
+              properties:
+                options: { $ref: "#/components/schemas/ArrangeOptions" }
+                files:
+                  type: array
+                  minItems: 0
+                  maxItems: 1
+                  items: { type: string, format: binary }
+            encoding:
+              options: { contentType: application/json }
+      responses:
+        "200": { $ref: "#/components/responses/Pdf" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+
+  /tools/images-to-pdf:
+    post:
+      tags: [Tools]
+      operationId: createPdfFromImages
+      summary: Make a PDF from pictures
+      description: |
+        One page per picture, in order, each as large as fits in the margins and centered.
+        Takes PNG, JPEG and WebP (`invalid_image` for anything else, and for damaged or
+        oversized pictures). The orientation that a camera stored in a picture is applied
+        before `quarter_turns`.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [options, files]
+              properties:
+                options: { $ref: "#/components/schemas/ImagesToPdfOptions" }
+                files:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items: { type: string, format: binary }
+            encoding:
+              options: { contentType: application/json }
+      responses:
+        "200": { $ref: "#/components/responses/Pdf" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+
   /series:
+    get:
+      tags: [Glossary]
+      operationId: listSeries
+      summary: List the registered series, by title
+      description: Shared by all users, so it includes what other users registered.
+      parameters:
+        - name: q
+          in: query
+          description: |
+            Only series with this text in the title or in another title, ignoring case.
+            Control characters are refused.
+          schema: { type: string, minLength: 1, maxLength: 255 }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          description: One page of series.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SeriesPage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
     post:
       tags: [Glossary]
       operationId: saveSeries
@@ -536,6 +1332,36 @@ paths:
         "422": { $ref: "#/components/responses/InvalidRequest" }
 
   /glossary-terms:
+    get:
+      tags: [Glossary]
+      operationId: listGlossaryTerms
+      summary: List the terms of a series, by term
+      description: |
+        Shared by all users, so it includes what other users saved. Answers 404 for a series
+        that is not registered.
+      parameters:
+        - name: series
+          in: query
+          required: true
+          description: The title of the series, or another title it is known by.
+          schema: { type: string, minLength: 1, maxLength: 255 }
+        - name: q
+          in: query
+          description: |
+            Only terms with this text in the term or in a translation, ignoring case. Control
+            characters are refused.
+          schema: { type: string, minLength: 1, maxLength: 255 }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          description: One page of terms.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GlossaryTermPage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
     post:
       tags: [Glossary]
       operationId: saveGlossaryTerm
@@ -606,6 +1432,27 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    ExtractionId:
+      name: extraction_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    FolderId:
+      name: folder_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    BlockId:
+      name: block_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Page:
+      name: page
+      in: path
+      required: true
+      description: The page's number in the uploaded PDF.
+      schema: { type: integer, minimum: 1, maximum: 1500 }
     Limit:
       name: limit
       in: query
@@ -616,6 +1463,11 @@ components:
       in: query
       description: The `next_cursor` of the previous page.
       schema: { type: string, format: uuid }
+    Offset:
+      name: offset
+      in: query
+      description: The `next_offset` of the previous page.
+      schema: { type: integer, minimum: 0, maximum: 1000000, default: 0 }
 
   responses:
     Pdf:
@@ -697,6 +1549,9 @@ components:
         - storage_full
         - unsupported_media_type
         - invalid_pdf
+        - invalid_image
+        - folder_name_taken
+        - too_many_folders
         - unknown_language
         - page_out_of_range
         - run_active
@@ -746,6 +1601,10 @@ components:
       properties:
         username: { type: string, minLength: 1, maxLength: 64 }
         password: { type: string, format: password, minLength: 1, maxLength: 128 }
+        remember_me:
+          type: boolean
+          default: false
+          description: Keep the session for 90 days instead of 7.
     AccountDeletion:
       type: object
       additionalProperties: false
@@ -767,7 +1626,10 @@ components:
       required: [token, expires_at]
       properties:
         token: { type: string }
-        expires_at: { type: string, format: date-time }
+        expires_at:
+          type: string
+          format: date-time
+          description: 7 days after sign-in, or 90 days with `remember_me`.
 
     LlmProvider:
       type: string
@@ -830,6 +1692,15 @@ components:
         api_key_last_four: { type: [string, "null"], description: Null when there is no key. }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    KnownLlmModel:
+      type: object
+      additionalProperties: false
+      required: [id, supports_vision, context_window_tokens, max_output_tokens]
+      properties:
+        id: { type: string, description: "The name to use as `model`, without a provider prefix.", examples: [gpt-4o-mini] }
+        supports_vision: { type: boolean, description: "Whether it reads images, which the LLM OCR engine needs." }
+        context_window_tokens: { type: [integer, "null"], description: Null when the catalogue does not say. }
+        max_output_tokens: { type: [integer, "null"], description: Null when the catalogue does not say. }
     LlmStepSettings:
       type: object
       additionalProperties: false
@@ -841,7 +1712,10 @@ components:
           minLength: 1
           maxLength: 80
           pattern: "^[\\x21-\\x7E]+$"
-          description: The provider's name for the model, without a provider prefix.
+          description: |
+            The provider's name for the model. A leading provider prefix, such as `deepseek/` on a
+            DeepSeek credential, is ignored. It is kept where it belongs to the name, as in
+            `openrouter/auto` on OpenRouter and `groq/compound` on Groq.
           examples: [gpt-4o-mini]
         context_window_tokens: { type: [integer, "null"], minimum: 1, maximum: 100000000, default: null }
         max_output_tokens:
@@ -875,13 +1749,39 @@ components:
     File:
       type: object
       additionalProperties: false
-      required: [id, name, size_bytes, page_count, created_at]
+      required: [id, name, size_bytes, page_count, translated_pages, folder_id, created_at, latest_run]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
         size_bytes: { type: integer }
         page_count: { type: integer }
+        translated_pages:
+          type: integer
+          description: How many of its pages are in the result of at least one completed run.
+        folder_id: { type: [string, "null"], format: uuid, description: Null when it is in no folder. }
         created_at: { type: string, format: date-time }
+        latest_run:
+          description: The file's newest run, or null when it has none.
+          anyOf: [{ $ref: "#/components/schemas/Run" }, { type: "null" }]
+    FileRunState:
+      type: string
+      enum: [none, queued, running, completed, failed, canceled]
+      description: The status of a file's latest run, or `none` for a file without runs.
+    StorageUsage:
+      type: object
+      additionalProperties: false
+      required:
+        [file_count, max_files, page_count, used_bytes, max_bytes, translated_bytes, in_progress_bytes, edited_bytes, extracted_bytes]
+      properties:
+        file_count: { type: integer }
+        max_files: { type: integer }
+        page_count: { type: integer }
+        used_bytes: { type: integer }
+        max_bytes: { type: integer }
+        translated_bytes: { type: integer }
+        in_progress_bytes: { type: integer }
+        edited_bytes: { type: integer, description: Edited PDFs of your runs. }
+        extracted_bytes: { type: integer, description: Text of your text extractions. }
     FilePage:
       type: object
       additionalProperties: false
@@ -940,6 +1840,9 @@ components:
           default: null
     RunStatus:
       type: string
+      description: |
+        A completed run is `queued` and `running` again while its pages are rendered
+        again, and then `completed` once more, also when that fails.
       enum: [queued, running, completed, failed, canceled]
     RunStepName:
       type: string
@@ -977,14 +1880,41 @@ components:
         - timed_out
         - worker_lost
         - internal_error
+    RunErrorCause:
+      type: string
+      description: |
+        What the model provider answered, when a step failed because of it. Provider messages are
+        never passed on, as they can quote the document.
+        - `provider_auth_failed`: the provider refused the API key, or the key may not use the model
+        - `model_not_found`: the provider does not offer that model
+        - `rate_limited`: too many requests, or the account ran out of credit
+        - `provider_unavailable`: the provider could not be reached, timed out or had an error
+        - `context_too_long`: a request did not fit the model's context window
+        - `content_refused`: the provider's content policy refused a request
+        - `request_rejected`: the provider refused a request for another reason
+        - `provider_error`: any other provider error
+      enum:
+        - provider_auth_failed
+        - model_not_found
+        - rate_limited
+        - provider_unavailable
+        - context_too_long
+        - content_refused
+        - request_rejected
+        - provider_error
     Run:
       type: object
       additionalProperties: false
-      required: [id, file_id, status, options, steps, cache_hit, error, created_at, started_at, finished_at]
+      required: [id, file_id, status, rendering, options, steps, token_usage, cache_hit, error, error_cause, created_at, started_at, finished_at]
       properties:
         id: { type: string, format: uuid }
         file_id: { type: string, format: uuid }
         status: { $ref: "#/components/schemas/RunStatus" }
+        rendering:
+          type: boolean
+          description: |
+            Whether the `queued` or `running` status is that of rendering pages again. The
+            run then has its previous result, so it can be shown as completed.
         options:
           $ref: "#/components/schemas/RunOptions"
           description: The options used. `llm` always holds the models the run uses.
@@ -994,14 +1924,26 @@ components:
             The three steps in order. When the whole PDF came from your cache, no step runs:
             all are `completed`, with every page cached.
           items: { $ref: "#/components/schemas/RunStep" }
+        token_usage:
+          type: array
+          description: |
+            What the run's models used so far, by step, also when its pages were rendered again.
+            Empty when no model was called.
+          items: { $ref: "#/components/schemas/TokenUsage" }
         cache_hit:
           type: [boolean, "null"]
-          description: Whether the whole PDF came from the cache. Null until completed.
+          description: Whether the whole PDF came from the cache. Null until first completed.
         error:
           anyOf: [{ $ref: "#/components/schemas/RunError" }, { type: "null" }]
+        error_cause:
+          description: Set with some `error` values, when the model provider caused the failure.
+          anyOf: [{ $ref: "#/components/schemas/RunErrorCause" }, { type: "null" }]
         created_at: { type: string, format: date-time }
         started_at: { type: [string, "null"], format: date-time }
-        finished_at: { type: [string, "null"], format: date-time }
+        finished_at:
+          type: [string, "null"]
+          format: date-time
+          description: Null while the run, or the rendering of its pages again, is unfinished.
     RunPage:
       type: object
       additionalProperties: false
@@ -1020,6 +1962,9 @@ components:
           description: |
             `run_queued` can appear again later in a run, when its worker stopped or was
             lost. The steps then start over, and pages that were finished come from the cache.
+
+            After `run_completed`, rendering pages again adds `run_queued`, the events of the
+            `rendering` step and another `run_completed`, without `run_started`.
           enum:
             - run_queued
             - run_started
@@ -1042,6 +1987,250 @@ components:
           anyOf: [{ $ref: "#/components/schemas/RunError" }, { type: "null" }]
         created_at: { type: string, format: date-time }
 
+    TokenUsage:
+      type: object
+      additionalProperties: false
+      required: [step, provider, model, prompt_tokens, completion_tokens, calls, unreported_calls]
+      properties:
+        step:
+          type: string
+          enum: [ocr, translation, layout, font_selection]
+        provider: { $ref: "#/components/schemas/LlmProvider" }
+        model: { type: string }
+        prompt_tokens: { type: integer }
+        completion_tokens: { type: integer }
+        calls: { type: integer }
+        unreported_calls:
+          type: integer
+          description: Calls whose tokens the provider did not report, so the counts lack them.
+
+    Folder:
+      type: object
+      additionalProperties: false
+      required: [id, name, file_count, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        file_count: { type: integer }
+        created_at: { type: string, format: date-time }
+    FolderInput:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 60
+          description: Spaces around it are removed. It can't be blank or hold control characters.
+    FileMove:
+      type: object
+      additionalProperties: false
+      required: [folder_id]
+      properties:
+        folder_id: { type: [string, "null"], format: uuid, description: Null takes the file out of its folder. }
+
+    TextExtractionOptions:
+      type: object
+      additionalProperties: false
+      required: [language]
+      properties:
+        language: { type: string, minLength: 2, maxLength: 35, description: A `code` from `GET /languages`., examples: [eng] }
+        document_type:
+          type: string
+          enum: [manga, document]
+          default: document
+          description: "`manga` for comics; `document` for papers, reports and books."
+        ocr_engine:
+          type: string
+          enum: [rapidocr, llm_ocr, pymupdf, pymupdf4llm, rapidtess]
+          default: rapidocr
+          description: The same engines as in `RunOptions`.
+        ocr_quality:
+          type: string
+          enum: [low, medium_low, medium, medium_high, high]
+          default: medium
+          description: Resolution the pages are read at. Higher is slower.
+        pages:
+          type: [array, "null"]
+          items: { type: integer, minimum: 1, maximum: 1500 }
+          minItems: 1
+          maxItems: 1500
+          uniqueItems: true
+          default: null
+          description: Pages to read. Null reads all.
+        no_cache:
+          type: boolean
+          default: false
+          description: Read the pages again instead of reusing earlier results.
+    TextExtraction:
+      type: object
+      additionalProperties: false
+      required: [id, file_id, status, options, model, completed_pages, cached_pages, total_pages, error, error_cause, created_at, started_at, finished_at]
+      properties:
+        id: { type: string, format: uuid }
+        file_id: { type: string, format: uuid }
+        status: { $ref: "#/components/schemas/RunStatus" }
+        options: { $ref: "#/components/schemas/TextExtractionOptions" }
+        model: { type: [string, "null"], description: The model that reads the pages. Null without `llm_ocr`. }
+        completed_pages: { type: integer, description: Includes cached pages. }
+        cached_pages: { type: integer }
+        total_pages: { type: [integer, "null"], description: Null until it starts. }
+        error:
+          anyOf: [{ $ref: "#/components/schemas/RunError" }, { type: "null" }]
+        error_cause:
+          description: Set with some `error` values, when the model provider caused the failure.
+          anyOf: [{ $ref: "#/components/schemas/RunErrorCause" }, { type: "null" }]
+        created_at: { type: string, format: date-time }
+        started_at: { type: [string, "null"], format: date-time }
+        finished_at: { type: [string, "null"], format: date-time }
+    TextExtractionPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/TextExtraction" } }
+        next_cursor: { type: [string, "null"], format: uuid, description: Null on the last page. }
+    ExtractedPage:
+      type: object
+      additionalProperties: false
+      required: [page, text]
+      properties:
+        page: { type: integer, description: The page's number in the uploaded PDF. }
+        text: { type: string, maxLength: 100000, description: "In reading order, with a blank line between blocks. Empty for a page without text. Longer text is cut off." }
+
+    ToolInput:
+      type: object
+      additionalProperties: false
+      required: [file_id]
+      properties:
+        file_id: { type: [string, "null"], format: uuid, description: "One of your files, or null for the next `files` part." }
+    MergeOptions:
+      type: object
+      additionalProperties: false
+      required: [inputs]
+      properties:
+        inputs: { type: array, minItems: 2, maxItems: 20, items: { $ref: "#/components/schemas/ToolInput" } }
+    SplitOptions:
+      type: object
+      additionalProperties: false
+      required: [input, ranges]
+      properties:
+        input: { $ref: "#/components/schemas/ToolInput" }
+        ranges: { type: array, minItems: 1, maxItems: 100, items: { $ref: "#/components/schemas/PageRange" } }
+    PageRange:
+      type: object
+      description: Both ends are included, and `last` can't be before `first`.
+      additionalProperties: false
+      required: [first, last]
+      properties:
+        first: { type: integer, minimum: 1, maximum: 1500 }
+        last: { type: integer, minimum: 1, maximum: 1500 }
+    CompressOptions:
+      type: object
+      additionalProperties: false
+      required: [input]
+      properties:
+        input: { $ref: "#/components/schemas/ToolInput" }
+        level:
+          type: string
+          enum: [low, medium, high]
+          default: medium
+          description: "`high` gives the smallest file and the lowest picture quality."
+    RotateOptions:
+      type: object
+      additionalProperties: false
+      required: [input, quarter_turns]
+      properties:
+        input: { $ref: "#/components/schemas/ToolInput" }
+        quarter_turns: { type: integer, minimum: 1, maximum: 3, description: Clockwise. }
+        pages:
+          type: [array, "null"]
+          items: { type: integer, minimum: 1, maximum: 1500 }
+          minItems: 1
+          maxItems: 1500
+          uniqueItems: true
+          default: null
+          description: Pages to turn. Null turns all.
+    ArrangeOptions:
+      type: object
+      additionalProperties: false
+      required: [input, pages]
+      properties:
+        input: { $ref: "#/components/schemas/ToolInput" }
+        pages:
+          type: array
+          items: { type: integer, minimum: 1, maximum: 1500 }
+          minItems: 1
+          maxItems: 1500
+          uniqueItems: true
+    ImagesToPdfOptions:
+      type: object
+      additionalProperties: false
+      required: [images]
+      properties:
+        page_size: { type: string, enum: [a4, letter, legal], default: a4 }
+        orientation: { type: string, enum: [portrait, landscape], default: portrait }
+        margin:
+          type: string
+          enum: [none, small, large]
+          default: small
+          description: "`small` is 5 % of the page's width on every side, and `large` 10 %."
+        images: { type: array, minItems: 1, maxItems: 100, description: One for each `files` part., items: { $ref: "#/components/schemas/ToolImage" } }
+    ToolImage:
+      type: object
+      additionalProperties: false
+      properties:
+        quarter_turns: { type: integer, minimum: 0, maximum: 3, default: 0, description: Clockwise. }
+
+    BoundingBox:
+      type: object
+      description: In PDF points (1/72 inch), from the top left corner of the page.
+      additionalProperties: false
+      required: [x, y, width, height]
+      properties:
+        x: { type: number }
+        y: { type: number }
+        width: { type: number }
+        height: { type: number }
+    TextBlock:
+      type: object
+      additionalProperties: false
+      required: [id, page, order, source_text, translated_text, edited, bbox]
+      properties:
+        id: { type: string, format: uuid }
+        page: { type: integer, description: The page's number in the uploaded PDF. }
+        order: { type: integer, description: "Position on the page in reading order, from 1." }
+        source_text: { type: string, description: "The text as it was read, without its style." }
+        translated_text: { type: string, description: "Your edit, or else the machine translation." }
+        edited: { type: boolean, description: Whether `translated_text` is your edit. }
+        bbox: { $ref: "#/components/schemas/BoundingBox" }
+    BlockEdit:
+      type: object
+      additionalProperties: false
+      required: [translated_text]
+      properties:
+        translated_text:
+          type: string
+          description: |
+            Not only spaces. Line breaks are kept. `<b>`, `<i>`, `<sub>` and `<sup>` style the
+            text of a run with the `document` type.
+          minLength: 1
+          maxLength: 10000
+          pattern: "\\S"
+    RenderRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        pages:
+          type: [array, "null"]
+          items: { type: integer, minimum: 1, maximum: 1500 }
+          minItems: 1
+          maxItems: 1500
+          uniqueItems: true
+          default: null
+          description: Pages to render, by their number in the uploaded PDF. Null renders every page of the run.
+
     Series:
       type: object
       additionalProperties: false
@@ -1055,6 +2244,43 @@ components:
           maxItems: 50
           items: { type: string, minLength: 1, maxLength: 255 }
           default: []
+    SavedSeries:
+      type: object
+      additionalProperties: false
+      required: [title, aliases, term_count]
+      properties:
+        title: { type: string, examples: [One Piece] }
+        aliases: { type: array, description: "Its other titles, in alphabetical order.", items: { type: string } }
+        term_count: { type: integer, description: How many terms its glossary has. }
+    SeriesPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_offset]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/SavedSeries" } }
+        next_offset: { type: [integer, "null"], description: Null on the last page. }
+    SavedGlossaryTerm:
+      type: object
+      additionalProperties: false
+      required: [source_language, source_term, kind, translations]
+      properties:
+        source_language: { type: string, description: A `code` from `GET /languages`., examples: [jpn] }
+        source_term: { type: string, examples: [エルバフ] }
+        kind:
+          type: string
+          enum: [character, place, organization, technique, item, other]
+        translations:
+          type: object
+          description: Translation for each target language code.
+          additionalProperties: { type: string }
+          examples: [{ eng: Elbaf }]
+    GlossaryTermPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_offset]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/SavedGlossaryTerm" } }
+        next_offset: { type: [integer, "null"], description: Null on the last page. }
     GlossaryTerm:
       type: object
       additionalProperties: false

@@ -5,7 +5,7 @@ import unittest
 from collections.abc import AsyncGenerator
 from dataclasses import replace
 from datetime import timedelta
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 from uuid import UUID, uuid7
 
 from translate_pdf_api.application import execution
@@ -14,12 +14,17 @@ from translate_pdf_api.application.ports import (
     Claim,
     EndpointPolicy,
     ExecutionStore,
+    ExtractionClaim,
+    ExtractionFinished,
     FileStore,
     KeyCipher,
     KeyUnreadable,
     LlmStore,
     Messenger,
     ModelAccess,
+    RenderFinished,
+    RenderInput,
+    RenderJob,
     RunLost,
     TranslationFailed,
     TranslationFinished,
@@ -35,10 +40,21 @@ from translate_pdf_api.domain.llm import (
 )
 from translate_pdf_api.domain.run import (
     EventDetails,
+    OcrEngine,
     RunError,
+    RunErrorCause,
     RunEventType,
     RunOptions,
     RunStepName,
+)
+from translate_pdf_api.domain.text_extraction import (
+    ExtractedPage,
+    TextExtractionOptions,
+)
+from translate_pdf_api.domain.token_usage import (
+    StepTokens,
+    TokenCounts,
+    TokenUsage,
 )
 
 from ..support import factories
@@ -76,7 +92,7 @@ class ScriptedTranslator:
 
     def __init__(
         self,
-        *updates: EventDetails | TranslationFinished,
+        *updates: EventDetails | TranslationFinished | RenderFinished,
         failure: Exception | None = None,
         seconds: float = 0,
     ) -> None:
@@ -84,6 +100,7 @@ class ScriptedTranslator:
         self._failure = failure
         self._seconds = seconds
         self.models: dict[LlmStep, ModelAccess] = {}
+        self.work: RenderInput | None = None
 
     async def translate(
         self,
@@ -95,6 +112,52 @@ class ScriptedTranslator:
         """Wait, then report or fail."""
         self.models = models
         await asyncio.sleep(self._seconds)
+        for update in self._updates:
+            if not isinstance(update, RenderFinished):
+                yield update
+        if self._failure is not None:
+            raise self._failure
+
+    async def render(
+        self,
+        user_id: UUID,
+        content: bytes,
+        options: RunOptions,
+        models: dict[LlmStep, ModelAccess],
+        work: RenderInput,
+    ) -> AsyncGenerator[EventDetails | RenderFinished]:
+        """Remember the work, then report or fail."""
+        self.models, self.work = models, work
+        for update in self._updates:
+            if not isinstance(update, TranslationFinished):
+                yield update
+        if self._failure is not None:
+            raise self._failure
+
+
+class ExtractingTranslator:
+    """Report the given updates of a text extraction, and remember the calls."""
+
+    def __init__(
+        self,
+        *updates: EventDetails | ExtractionFinished,
+        failure: Exception | None = None,
+    ) -> None:
+        self._updates = updates
+        self._failure = failure
+        self.calls: list[
+            tuple[UUID, bytes, TextExtractionOptions, ModelAccess | None]
+        ] = []
+
+    async def extract_text(
+        self,
+        user_id: UUID,
+        content: bytes,
+        options: TextExtractionOptions,
+        ocr_model: ModelAccess | None,
+    ) -> AsyncGenerator[EventDetails | ExtractionFinished]:
+        """Remember the call, then report or fail."""
+        self.calls.append((user_id, content, options, ocr_model))
         for update in self._updates:
             yield update
         if self._failure is not None:
@@ -179,8 +242,8 @@ class RunExecutorTest(unittest.IsolatedAsyncioTestCase):
                 self.runs.release.assert_called_with(self.claim)
 
 
-class RunExecutorOutcomeTest(unittest.IsolatedAsyncioTestCase):
-    """How a run can end."""
+class OutcomeTestCase(unittest.IsolatedAsyncioTestCase):
+    """An executor with everything outside replaced."""
 
     def setUp(self) -> None:
         """A claim with one model, and everything outside replaced."""
@@ -225,9 +288,15 @@ class RunExecutorOutcomeTest(unittest.IsolatedAsyncioTestCase):
             self.messenger,
         )
 
-    def _assert_failed(self, error: RunError) -> None:
-        self.runs.fail.assert_called_once_with(self.claim, error)
+    def _assert_failed(
+        self, error: RunError, cause: RunErrorCause | None = None
+    ) -> None:
+        self.runs.fail.assert_called_once_with(self.claim, error, cause)
         self.runs.complete.assert_not_called()
+
+
+class RunExecutorOutcomeTest(OutcomeTestCase):
+    """How a run can end."""
 
     async def test_claim(self) -> None:
         """The claim of the store, whose new event is sent."""
@@ -246,7 +315,7 @@ class RunExecutorOutcomeTest(unittest.IsolatedAsyncioTestCase):
 
         await self._executor().execute(self.claim)
 
-        self.runs.add_event.assert_called_once_with(self.claim, progress)
+        self.runs.add_event.assert_called_once_with(self.claim, progress, ())
         self.runs.complete.assert_called_once_with(
             self.claim, b"key", 7, cache_hit=True
         )
@@ -255,13 +324,74 @@ class RunExecutorOutcomeTest(unittest.IsolatedAsyncioTestCase):
             self.claim.user_id, self.claim.file_id
         )
 
+    async def test_token_usage(self) -> None:
+        """Only what each event adds, for the model as the user wrote it."""
+        default = replace(self.claim.llm.default, model="openai/main")
+        ocr = replace(default, model="eyes")
+        self.claim = replace(self.claim, llm=LlmSettings(default, ocr=ocr))
+        self._credential()
+
+        def event(
+            step: RunStepName, llm_step: LlmStep, *counts: int
+        ) -> EventDetails:
+            tokens = StepTokens(llm_step, TokenCounts(*counts))
+            return EventDetails(
+                RunEventType.STEP_COMPLETED, step, tokens_so_far=(tokens,)
+            )
+
+        events = (
+            event(RunStepName.OCR, LlmStep.OCR, 10, 5, 1, 0),
+            event(RunStepName.OCR, LlmStep.OCR, 30, 5, 2, 1),
+            event(RunStepName.OCR, LlmStep.OCR, 30, 5, 2, 1),
+            # Reading and rendering can both ask the layout model.
+            event(RunStepName.OCR, LlmStep.LAYOUT, 8, 8, 1, 0),
+            event(RunStepName.RENDERING, LlmStep.LAYOUT, 7, 6, 5, 4),
+        )
+        self.translator = ScriptedTranslator(*events, _FINISHED)
+
+        # A second attempt runs in a process of its own, which counts from zero.
+        for _ in range(2):
+            await self._executor().execute(self.claim)
+
+        openai = LlmProvider.OPENAI
+        usage = [
+            (TokenUsage(LlmStep.OCR, openai, "eyes", TokenCounts(10, 5, 1, 0)),),
+            (TokenUsage(LlmStep.OCR, openai, "eyes", TokenCounts(20, 0, 1, 1)),),
+            (),
+            (
+                TokenUsage(
+                    LlmStep.LAYOUT, openai, "openai/main", TokenCounts(8, 8, 1, 0)
+                ),
+            ),
+            (
+                TokenUsage(
+                    LlmStep.LAYOUT, openai, "openai/main", TokenCounts(7, 6, 5, 4)
+                ),
+            ),
+        ]
+        self.assertEqual(
+            self.runs.add_event.call_args_list,
+            [
+                call(self.claim, saved, used)
+                for saved, used in zip(events, usage, strict=True)
+            ]
+            * 2,
+        )
+
     async def test_models_of_every_step(self) -> None:
         """Keys are decrypted for this user and credential."""
         await self._executor().execute(self.claim)
 
         credential_id = self.claim.llm.default.credential_id
         access = ModelAccess(
-            "openai/model", "https://llm.example.com", True, "plain", None, None
+            "openai/model",
+            "https://llm.example.com",
+            True,
+            "plain",
+            None,
+            None,
+            LlmProvider.OPENAI,
+            "model",
         )
         self.assertEqual(self.translator.models, {step: access for step in LlmStep})
         self.cipher.decrypt.assert_called_once_with(
@@ -280,6 +410,37 @@ class RunExecutorOutcomeTest(unittest.IsolatedAsyncioTestCase):
             (model.provider_model, model.api_key), ("ollama_chat/model", None)
         )
         self.cipher.decrypt.assert_not_called()
+
+    async def test_model_saved_with_its_prefix(self) -> None:
+        """The provider is named once, and other slashes belong to the model."""
+        cases = (
+            (LlmProvider.DEEPSEEK, "deepseek/deepseek-chat", "deepseek/deepseek-chat"),
+            (LlmProvider.OLLAMA, "ollama/llama3", "ollama_chat/llama3"),
+            (LlmProvider.OLLAMA, "ollama_chat/llama3", "ollama_chat/llama3"),
+            (LlmProvider.OPENROUTER, "openai/gpt-4o", "openrouter/openai/gpt-4o"),
+            (
+                LlmProvider.OPENROUTER,
+                "openrouter/openai/gpt-4o",
+                "openrouter/openai/gpt-4o",
+            ),
+            (LlmProvider.OPENROUTER, "openrouter/auto", "openrouter/openrouter/auto"),
+            (LlmProvider.GROQ, "groq/compound", "groq/groq/compound"),
+            (LlmProvider.GROQ, "groq/llama-3.3", "groq/llama-3.3"),
+            (LlmProvider.OPENAI, "openai-model", "openai/openai-model"),
+            (LlmProvider.OPENAI, "openai/", "openai/openai/"),
+        )
+        for provider, model, expected in cases:
+            with self.subTest(provider=provider, model=model):
+                default = replace(self.claim.llm.default, model=model)
+                self.claim = replace(self.claim, llm=LlmSettings(default))
+                self._credential(provider=provider)
+
+                await self._executor().execute(self.claim)
+
+                self.assertEqual(
+                    {access.provider_model for access in self.translator.models.values()},
+                    {expected},
+                )
 
     async def test_cancel_noticed_with_an_event(self) -> None:
         """The translation stops and the run is canceled."""
@@ -310,6 +471,23 @@ class RunExecutorOutcomeTest(unittest.IsolatedAsyncioTestCase):
         await self._executor().execute(self.claim)
 
         self._assert_failed(RunError.OCR_FAILED)
+
+    async def test_translation_failed_because_of_the_provider(self) -> None:
+        """What the provider answered is saved and logged with the error."""
+        self.translator = ScriptedTranslator(
+            failure=TranslationFailed(
+                RunError.TRANSLATION_FAILED, RunErrorCause.RATE_LIMITED
+            )
+        )
+
+        with self.assertLogs(execution.logger, "WARNING") as logs:
+            await self._executor().execute(self.claim)
+
+        self._assert_failed(RunError.TRANSLATION_FAILED, RunErrorCause.RATE_LIMITED)
+        self.assertIn(
+            "error: translation_failed cause: rate_limited", logs.records[0].getMessage()
+        )
+        self.messenger.events_saved.assert_called_once_with()
 
     async def test_crash(self) -> None:
         """Anything unexpected fails the run."""
@@ -382,3 +560,175 @@ class RunExecutorOutcomeTest(unittest.IsolatedAsyncioTestCase):
             await self._executor().execute(self.claim)
 
         self._assert_failed(RunError.CREDENTIAL_UNAVAILABLE)
+
+
+class RenderOutcomeTest(OutcomeTestCase):
+    """How rendering a completed run's pages again can end."""
+
+    def setUp(self) -> None:
+        """A claim to render page 2 with one edit."""
+        super().setUp()
+        self.claim = replace(self.claim, render=RenderJob(b"key", (2,)))
+        self._credential(base_url="https://llm.example.com")
+        self.block_id = uuid7()
+        self.runs.load_render_input.return_value = (
+            {self.block_id: "mine"},
+            b"%PDF-old",
+        )
+        self.files.load_content.return_value = b"%PDF-source"
+
+    async def test_saves_events_and_completes(self) -> None:
+        """The edits and the PDF before go to the translator; the new PDF is kept."""
+        progress = EventDetails(RunEventType.STEP_STARTED, RunStepName.RENDERING)
+        self.translator = ScriptedTranslator(progress, RenderFinished(b"%PDF-new"))
+
+        await self._executor().execute(self.claim)
+
+        self.assertEqual(
+            self.translator.work,
+            RenderInput(
+                self.claim.run_id, b"key", (2,), {self.block_id: "mine"}, b"%PDF-old"
+            ),
+        )
+        self.runs.add_event.assert_called_once_with(self.claim, progress, ())
+        self.runs.complete_render.assert_called_once_with(self.claim, b"%PDF-new")
+        self.runs.complete.assert_not_called()
+        self.runs.load_render_input.assert_called_once_with(self.claim)
+
+    async def test_result_gone(self) -> None:
+        """Without the stored PDF there is nothing to render on."""
+        self.claim = replace(self.claim, render=RenderJob(None, None))
+
+        await self._executor().execute(self.claim)
+
+        self._assert_failed(RunError.RENDERING_FAILED)
+        self.runs.load_render_input.assert_not_called()
+
+    async def test_render_failed(self) -> None:
+        """The translator's error ends the rendering."""
+        self.translator = ScriptedTranslator(
+            failure=TranslationFailed(RunError.RENDERING_FAILED)
+        )
+
+        await self._executor().execute(self.claim)
+
+        self._assert_failed(RunError.RENDERING_FAILED)
+        self.runs.complete_render.assert_not_called()
+
+    async def test_render_failed_because_of_the_provider(self) -> None:
+        """A rendering keeps the provider's answer too."""
+        self.translator = ScriptedTranslator(
+            failure=TranslationFailed(
+                RunError.RENDERING_FAILED, RunErrorCause.MODEL_NOT_FOUND
+            )
+        )
+
+        await self._executor().execute(self.claim)
+
+        self._assert_failed(RunError.RENDERING_FAILED, RunErrorCause.MODEL_NOT_FOUND)
+        self.runs.complete_render.assert_not_called()
+
+
+class ExtractionOutcomeTest(OutcomeTestCase):
+    """How a text extraction can end."""
+
+    def setUp(self) -> None:
+        """A claim whose model has a credential."""
+        super().setUp()
+        self.model = self.claim.llm.default
+        self.finished = ExtractionFinished((ExtractedPage(1, "text"),), 7, True)
+        self.translator = ExtractingTranslator(self.finished)
+        self.claim = self._extraction(self.model)
+
+    def _extraction(self, model: LlmStepSettings | None) -> ExtractionClaim:
+        options = TextExtractionOptions("eng", ocr_engine=OcrEngine.LLM_OCR)
+        return ExtractionClaim(uuid7(), 1, uuid7(), uuid7(), options, model)
+
+    async def test_saves_events_and_completes(self) -> None:
+        """The text is saved with the end, and only the OCR model is opened."""
+        counts = TokenCounts(10, 5, 1, 0)
+        progress = EventDetails(
+            RunEventType.STEP_COMPLETED,
+            RunStepName.OCR,
+            tokens_so_far=(StepTokens(LlmStep.OCR, counts),),
+        )
+        self.translator = ExtractingTranslator(progress, self.finished)
+
+        await self._executor().execute(self.claim)
+
+        self.runs.add_event.assert_called_once_with(
+            self.claim,
+            progress,
+            (TokenUsage(LlmStep.OCR, LlmProvider.OPENAI, "model", counts),),
+        )
+        self.runs.complete_extraction.assert_called_once_with(
+            self.claim, self.finished.pages, 7, cache_hit=True
+        )
+        self.runs.complete.assert_not_called()
+        self.assertEqual(self.messenger.events_saved.call_count, 2)
+        self.llm.load_credentials.assert_called_once_with(
+            self.claim.user_id, {self.model.credential_id}
+        )
+        access = ModelAccess(
+            "openai/model",
+            "https://llm.example.com",
+            True,
+            "plain",
+            None,
+            None,
+            LlmProvider.OPENAI,
+            "model",
+        )
+        self.assertEqual(
+            self.translator.calls,
+            [
+                (
+                    self.claim.user_id,
+                    self.files.load_content.return_value,
+                    self.claim.options,
+                    access,
+                )
+            ],
+        )
+
+    async def test_without_a_model(self) -> None:
+        """No credential is read."""
+        self.claim = self._extraction(None)
+
+        await self._executor().execute(self.claim)
+
+        self.assertIsNone(self.translator.calls[0][3])
+        self.llm.load_credentials.assert_not_called()
+        self.runs.complete_extraction.assert_called_once()
+
+    async def test_deleted_credential(self) -> None:
+        """Gone since the extraction was queued, as for a translation."""
+        self.llm.load_credentials.return_value = {}
+
+        await self._executor().execute(self.claim)
+
+        self._assert_failed(RunError.CREDENTIAL_UNAVAILABLE)
+        self.assertEqual(self.translator.calls, [])
+
+    async def test_failed_because_of_the_provider(self) -> None:
+        """With the errors of the OCR step of a translation."""
+        cause = RunErrorCause.PROVIDER_AUTH_FAILED
+        self.translator = ExtractingTranslator(
+            failure=TranslationFailed(RunError.OCR_FAILED, cause)
+        )
+
+        await self._executor().execute(self.claim)
+
+        self._assert_failed(RunError.OCR_FAILED, cause)
+        self.runs.complete_extraction.assert_not_called()
+
+    async def test_canceled(self) -> None:
+        """Noticed with an event."""
+        self.runs.add_event.return_value = True
+        progress = EventDetails(RunEventType.STEP_STARTED, RunStepName.OCR)
+        self.translator = ExtractingTranslator(progress, self.finished)
+
+        await self._executor().execute(self.claim)
+
+        self.runs.cancel.assert_called_once_with(self.claim)
+        self.runs.complete_extraction.assert_not_called()

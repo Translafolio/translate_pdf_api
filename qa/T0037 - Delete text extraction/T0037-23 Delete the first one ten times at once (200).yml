@@ -1,0 +1,44 @@
+info:
+  name: "T0037-23 Delete the first one ten times at once (200)"
+  type: http
+  seq: 23
+
+http:
+  method: GET
+  url: "{{base_url}}/health"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        const base = bru.getEnvVar("base_url");
+        const call = async (method, path, o = {}) => {
+          const headers = { ...(o.headers || {}) };
+          if (o.token) headers.authorization = "Bearer " + o.token;
+          if (o.json !== undefined) headers["content-type"] = "application/json";
+          const data = o.json !== undefined ? JSON.stringify(o.json) : o.data;
+          try {
+            const r = await bru.sendRequest({ method, url: base + path, headers, data, timeout: o.timeout || 30000 });
+            return { status: r.status, body: r.data };
+          } catch (e) {
+            return { status: e.status || 0 };
+          }
+        };
+        const count = (list, status) => list.filter((r) => r.status === status).length;
+        const all = await Promise.all(Array.from({ length: 10 }, () =>
+          call("DELETE", "/text-extractions/" + bru.getVar("first"), { token: bru.getVar("token") })));
+        bru.setVar("deleted", count(all, 204));
+        bru.setVar("not_found", count(all, 404));
+    - type: tests
+      code: "test(\"one deletes it, and the others find nothing\", () => { expect(bru.getVar(\"deleted\")).to.equal(1); expect(bru.getVar(\"not_found\")).to.equal(9); });"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

@@ -1,0 +1,31 @@
+info:
+  name: "T0035-24 Unknown field (422)"
+  type: http
+  seq: 24
+
+http:
+  method: POST
+  url: "{{base_url}}/tools/compress"
+  body:
+    type: multipart-form
+    data:
+      - name: options
+        type: text
+        value: "{\"input\": {\"file_id\": \"{{file_id}}\"}, \"password\": \"x\"}"
+        contentType: "application/json"
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "422"
+    - expression: res.body.code
+      operator: eq
+      value: "invalid_request"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

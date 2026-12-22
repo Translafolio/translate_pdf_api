@@ -1,0 +1,30 @@
+info:
+  name: "T0030-35 A moves a file to B's folder (404)"
+  type: http
+  seq: 35
+
+http:
+  method: PUT
+  url: "{{base_url}}/files/{{file_id}}/folder"
+  body:
+    type: json
+    data: |-
+      {
+        "folder_id": "{{folder_b}}"
+      }
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "404"
+    - expression: res.body.code
+      operator: eq
+      value: "not_found"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

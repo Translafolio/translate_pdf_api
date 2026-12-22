@@ -1,0 +1,31 @@
+info:
+  name: "T0033-24 Unknown engine (422)"
+  type: http
+  seq: 24
+
+http:
+  method: POST
+  url: "{{base_url}}/files/{{file_id}}/text-extractions"
+  body:
+    type: json
+    data: |-
+      {
+        "language": "eng",
+        "ocr_engine": "magic"
+      }
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "422"
+    - expression: res.body.code
+      operator: eq
+      value: "invalid_request"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

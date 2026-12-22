@@ -1,0 +1,30 @@
+info:
+  name: "T0030-07 Name of 60 characters (201)"
+  type: http
+  seq: 7
+
+http:
+  method: POST
+  url: "{{base_url}}/folders"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: "bru.setVar(\"other\", res.getBody().id);"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "201"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

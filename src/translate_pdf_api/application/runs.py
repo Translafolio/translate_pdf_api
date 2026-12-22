@@ -1,9 +1,9 @@
-"""Runs, as the user who starts them sees them."""
+"""Translation runs, as the user who starts them sees them."""
 
 from pathlib import PurePath
 from uuid import UUID
 
-from ..domain.errors import ApplicationError, FieldError, ProblemCode
+from ..domain.errors import ApplicationError, ProblemCode
 from ..domain.file import Download
 from ..domain.llm import LlmSettings
 from ..domain.run import MAX_ACTIVE_RUNS, Run, RunEvent, RunOptions
@@ -42,12 +42,7 @@ class Runs:
         file = self._files.get_file(user_id, file_id)
         self._glossary.check_language("source_language", options.source_language)
         self._glossary.check_language("target_language", options.target_language)
-        if options.pages is not None and max(options.pages) > file.page_count:
-            raise ApplicationError(
-                ProblemCode.PAGE_OUT_OF_RANGE,
-                "The PDF does not have all of these pages",
-                errors=(FieldError("pages", f"The PDF has {file.page_count} pages"),),
-            )
+        file.check_pages(options.pages)
         settings = self._llm.settings_for_run(user_id, llm)
         run, is_new = self._store.create_run(
             user_id, file_id, options, settings, MAX_ACTIVE_RUNS
@@ -61,6 +56,18 @@ class Runs:
     ) -> list[Run]:
         """Return the user's runs, newest first."""
         return self._store.list_runs(user_id, file_id, limit, before)
+
+    def latest_runs(self, user_id: UUID, file_ids: list[UUID]) -> dict[UUID, Run]:
+        """Return the newest run of each of these files that has one, by file."""
+        if not file_ids:
+            return {}
+        return self._store.latest_runs(user_id, file_ids)
+
+    def translated_pages(self, user_id: UUID, file_ids: list[UUID]) -> dict[UUID, int]:
+        """Count the translated pages of each of these files that has some, by file."""
+        if not file_ids:
+            return {}
+        return self._store.translated_pages(user_id, file_ids)
 
     def get(self, user_id: UUID, run_id: UUID) -> Run:
         """Return one of the user's runs."""
@@ -82,13 +89,11 @@ class Runs:
         return run
 
     def result(self, user_id: UUID, run_id: UUID) -> Download:
-        """Return the translated PDF of a completed run."""
+        """Return the translated PDF of a completed run, with its edits once rendered."""
         result = self._store.get_result(user_id, run_id)
-        content = (
-            None
-            if result.cache_key is None
-            else self._results.load_pdf(result.cache_key)
-        )
+        content = result.edited
+        if content is None and result.cache_key is not None:
+            content = self._results.load_pdf(result.cache_key)
         if content is None:
             raise ApplicationError(
                 ProblemCode.RESULT_UNAVAILABLE,

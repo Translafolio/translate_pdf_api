@@ -1,0 +1,24 @@
+info:
+  name: "T0033-14 List extractions of the file (200)"
+  type: http
+  seq: 14
+
+http:
+  method: GET
+  url: "{{base_url}}/text-extractions?file_id={{file_id}}"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: "test(\"that one\", () => { const b = res.getBody(); expect(b.items.map((x) => x.id)).to.eql([bru.getVar(\"done\")]); expect(b.next_cursor).to.equal(null); });"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

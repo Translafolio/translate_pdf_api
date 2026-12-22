@@ -1,0 +1,35 @@
+info:
+  name: "T0032-00d Setup - upload huge_page.pdf"
+  type: http
+  seq: 4
+
+http:
+  method: POST
+  url: "{{base_url}}/files"
+  headers:
+    - name: "X-File-Name"
+      value: "huge_page.pdf"
+    - name: "Content-Type"
+      value: "application/pdf"
+  body:
+    type: file
+    data:
+      - filePath: "fixtures/huge_page.pdf"
+        contentType: "application/pdf"
+        selected: true
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: "bru.setVar(\"huge\", res.getBody().id);"
+  assertions:
+    - expression: res.status
+      operator: in
+      value: "200, 201"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

@@ -8,6 +8,7 @@ from pydantic import Field, StrictBool, StrictInt, StringConstraints, model_vali
 
 from .....domain.llm import (
     CredentialInput,
+    KnownModel,
     LlmCredential,
     LlmProvider,
     LlmSettings,
@@ -160,3 +161,22 @@ def _step_to_domain(body: StepSettingsBody | None) -> LlmStepSettings | None:
 
 def _step_from_domain(settings: LlmStepSettings | None) -> StepSettingsBody | None:
     return None if settings is None else StepSettingsBody.from_domain(settings)
+
+
+class KnownModelBody(Schema):
+    """A chat model the catalogue lists for a provider."""
+
+    id: str
+    supports_vision: bool
+    context_window_tokens: int | None
+    max_output_tokens: int | None
+
+    @classmethod
+    def from_domain(cls, model: KnownModel) -> Self:
+        """Describe a known model."""
+        return cls(
+            id=model.id,
+            supports_vision=model.supports_vision,
+            context_window_tokens=model.context_window_tokens,
+            max_output_tokens=model.max_output_tokens,
+        )

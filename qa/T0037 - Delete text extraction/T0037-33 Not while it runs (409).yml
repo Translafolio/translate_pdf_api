@@ -1,0 +1,24 @@
+info:
+  name: "T0037-33 Not while it runs (409)"
+  type: http
+  seq: 33
+
+http:
+  method: DELETE
+  url: "{{base_url}}/text-extractions/{{slow}}"
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "409"
+    - expression: res.body.code
+      operator: eq
+      value: "run_active"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

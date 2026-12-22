@@ -26,7 +26,7 @@ runtime:
     - type: tests
       code: |-
         test("documented fields only, no hash or SDK ID", () => {
-          expect(Object.keys(res.getBody()).sort()).to.eql(["created_at", "id", "name", "page_count", "size_bytes"]);
+          expect(Object.keys(res.getBody()).sort()).to.eql(["created_at", "folder_id", "id", "latest_run", "name", "page_count", "size_bytes", "translated_pages"]);
           expect(res.getBody().page_count).to.equal(1);
         });
   assertions:

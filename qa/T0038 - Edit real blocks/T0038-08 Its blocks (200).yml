@@ -1,0 +1,26 @@
+info:
+  name: "T0038-08 Its blocks (200)"
+  type: http
+  seq: 8
+
+http:
+  method: GET
+  url: "{{base_url}}/runs/{{run}}/pages/1/blocks"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: "const blocks = res.getBody(); if (blocks.length === 2) { bru.setVar(\"block\", blocks[0].id); bru.setVar(\"block_2\", blocks[1].id); }"
+    - type: tests
+      code: "test(\"two links, not edited\", () => { const b = res.getBody(); expect(b.map((x) => x.source_text)).to.eql([\"https://example.com/first\", \"https://example.com/second\"]); expect(b.map((x) => x.order)).to.eql([1, 2]); expect(b.every((x) => !x.edited && x.translated_text === x.source_text)).to.equal(true); });"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

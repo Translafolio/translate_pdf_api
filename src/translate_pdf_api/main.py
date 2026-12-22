@@ -21,28 +21,38 @@ from .adapters.outbound.crypto.passwords import Argon2PasswordHasher
 from .adapters.outbound.disk.temporary_files import own_temporary_directory
 from .adapters.outbound.network.endpoint_policy import PublicEndpointPolicy
 from .adapters.outbound.postgres.database import Database
+from .adapters.outbound.postgres.edit_store import PostgresEditStore
 from .adapters.outbound.postgres.execution_store import PostgresExecutionStore
+from .adapters.outbound.postgres.extraction_store import PostgresTextExtractionStore
 from .adapters.outbound.postgres.file_store import PostgresFileStore
+from .adapters.outbound.postgres.folder_store import PostgresFolderStore
 from .adapters.outbound.postgres.llm_store import PostgresLlmStore
 from .adapters.outbound.postgres.outbox import PostgresOutbox
 from .adapters.outbound.postgres.run_store import PostgresRunStore
+from .adapters.outbound.postgres.token_usage_store import PostgresTokenUsageStore
 from .adapters.outbound.postgres.user_store import PostgresUserStore
 from .adapters.outbound.rabbitmq.broker import Broker
 from .adapters.outbound.rabbitmq.event_feed import RabbitEventFeed
 from .adapters.outbound.rabbitmq.job_queue import RabbitJobQueue
 from .adapters.outbound.rabbitmq.messenger import RabbitMessenger
 from .adapters.outbound.translate_pdf.pdf_inspector import ProcessPdfInspector
+from .adapters.outbound.translate_pdf.pdf_tools import ProcessPdfTools
 from .adapters.outbound.translate_pdf.sandbox import landlock_version
 from .adapters.outbound.translate_pdf.translator import ProcessTranslator
 from .application.accounts import Accounts
 from .application.cache_cleanup import CacheCleanup
+from .application.editing import TextEditing
 from .application.execution import RunExecutor
 from .application.files import Files
+from .application.folders import Folders
 from .application.glossary import Glossary
 from .application.live import LiveRuns
 from .application.llm import LlmConfiguration
 from .application.recovery import RunRecovery
 from .application.runs import Runs
+from .application.text_extractions import TextExtractions
+from .application.token_usage import TokenUsageReport
+from .application.tools import Tools
 from .config import Config, ConfigurationError, load_config
 from .domain.file import StorageQuota
 from .logs import configure_logging
@@ -94,6 +104,7 @@ async def _serve(app: FastAPI, config: Config) -> AsyncIterator[None]:
     # makes no LLM requests, and only it loads the SDK into its own process.
     os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
     from .adapters.outbound.translate_pdf.library import SdkLibrary, delete_user_cache
+    from .adapters.outbound.translate_pdf.model_catalog import SdkModelCatalog
 
     database = _database(config)
     broker = _broker(config)
@@ -102,6 +113,8 @@ async def _serve(app: FastAPI, config: Config) -> AsyncIterator[None]:
     library = SdkLibrary(database)
     files = PostgresFileStore(database)
     runs = PostgresRunStore(database)
+    extractions = PostgresTextExtractionStore(database)
+    edits = PostgresEditStore(database)
     accounts = Accounts(
         PostgresUserStore(database, delete_user_cache),
         Argon2PasswordHasher(),
@@ -112,19 +125,34 @@ async def _serve(app: FastAPI, config: Config) -> AsyncIterator[None]:
         PostgresLlmStore(database),
         AesKeyCipher(config.credentials_key),
         PublicEndpointPolicy(allow_private=config.allow_private_llm_hosts),
+        SdkModelCatalog(),
     )
     glossary = Glossary(library)
+    quota = StorageQuota(config.max_user_storage_bytes)
     app.state.services = Services(
         accounts=accounts,
         llm=llm,
         files=Files(
             files,
             ProcessPdfInspector(config.tool_environment),
-            StorageQuota(config.max_user_storage_bytes),
+            quota,
         ),
+        folders=Folders(PostgresFolderStore(database)),
         runs=Runs(runs, files, library, llm, glossary, messenger),
-        live=LiveRuns(runs, accounts, feed),
+        token_usage=TokenUsageReport(PostgresTokenUsageStore(database)),
+        editing=TextEditing(
+            runs,
+            edits,
+            library,
+            messenger,
+            quota,
+        ),
+        text_extractions=TextExtractions(
+            extractions, files, llm, glossary, messenger, quota
+        ),
+        live=LiveRuns(runs, extractions, accounts, feed),
         glossary=glossary,
+        tools=Tools(files, ProcessPdfTools(config.tool_environment)),
         is_healthy=database.is_available,
         max_upload_bytes=config.max_upload_bytes,
         upload_slots=asyncio.Semaphore(_MAX_UPLOAD_CHECKS),
@@ -138,7 +166,7 @@ async def _serve(app: FastAPI, config: Config) -> AsyncIterator[None]:
         asyncio.create_task(feed.run()),
         asyncio.create_task(recovery.run()),
         # Here as well, since only this process loads the SDK.
-        asyncio.create_task(CacheCleanup(library).run()),
+        asyncio.create_task(CacheCleanup(library, edits).run()),
     )
     try:
         with own_temporary_directory():

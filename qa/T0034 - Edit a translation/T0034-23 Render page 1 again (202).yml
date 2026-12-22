@@ -1,0 +1,54 @@
+info:
+  name: "T0034-23 Render page 1 again (202)"
+  type: http
+  seq: 23
+
+http:
+  method: POST
+  url: "{{base_url}}/runs/{{run}}/render"
+  body:
+    type: json
+    data: |-
+      {
+        "pages": [
+          1
+        ]
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        const base = bru.getEnvVar("base_url");
+        const call = async (method, path, o = {}) => {
+          const headers = { ...(o.headers || {}) };
+          if (o.token) headers.authorization = "Bearer " + o.token;
+          if (o.json !== undefined) headers["content-type"] = "application/json";
+          const data = o.json !== undefined ? JSON.stringify(o.json) : o.data;
+          try {
+            const r = await bru.sendRequest({ method, url: base + path, headers, data, timeout: o.timeout || 30000 });
+            return { status: r.status, body: r.data };
+          } catch (e) {
+            return { status: e.status || 0 };
+          }
+        };
+        const count = (list, status) => list.filter((r) => r.status === status).length;
+        for (let i = 0; i < 90; i++) {
+          const r = await call("GET", "/runs/" + bru.getVar("run"), { token: bru.getVar("token") });
+          bru.setVar("rendered", r.body && r.body.status);
+          if (r.body && r.body.status === "completed") break;
+          await bru.sleep(1000);
+        }
+    - type: tests
+      code: "test(\"completed again\", () => expect(bru.getVar(\"rendered\")).to.equal(\"completed\"));"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "202"
+
+settings:
+  encodeUrl: false
+  timeout: 120000
+  followRedirects: false
+  maxRedirects: 0

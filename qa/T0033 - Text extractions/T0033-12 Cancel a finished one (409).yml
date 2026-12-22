@@ -1,0 +1,24 @@
+info:
+  name: "T0033-12 Cancel a finished one (409)"
+  type: http
+  seq: 12
+
+http:
+  method: POST
+  url: "{{base_url}}/text-extractions/{{done}}/cancel"
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "409"
+    - expression: res.body.code
+      operator: eq
+      value: "run_finished"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

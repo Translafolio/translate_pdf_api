@@ -68,7 +68,22 @@ class AccountRoutesTest(ApiTestCase):
         self.assertEqual(
             response.json(), {"token": "secret", "expires_at": "2026-01-02T03:04:05Z"}
         )
-        self.accounts.sign_in.assert_called_once_with("name", "p")
+        self.accounts.sign_in.assert_called_once_with("name", "p", remember_me=False)
+
+    def test_create_remembered_session(self) -> None:
+        """Asking to be remembered is passed on."""
+        self.accounts.sign_in.return_value = (
+            "secret",
+            Session(self.user.id, b"hash", NOW),
+        )
+
+        response = self.client.post(
+            "/v1/sessions",
+            json={"username": "name", "password": "p", "remember_me": True},
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.accounts.sign_in.assert_called_once_with("name", "p", remember_me=True)
 
     def test_delete_current_session(self) -> None:
         """The session of the token ends."""

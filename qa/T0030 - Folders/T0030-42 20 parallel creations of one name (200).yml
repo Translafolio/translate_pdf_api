@@ -1,0 +1,43 @@
+info:
+  name: "T0030-42 20 parallel creations of one name (200)"
+  type: http
+  seq: 42
+
+http:
+  method: GET
+  url: "{{base_url}}/health"
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        const base = bru.getEnvVar("base_url");
+        const call = async (method, path, o = {}) => {
+          const headers = { ...(o.headers || {}) };
+          if (o.token) headers.authorization = "Bearer " + o.token;
+          if (o.json !== undefined) headers["content-type"] = "application/json";
+          const data = o.json !== undefined ? JSON.stringify(o.json) : o.data;
+          try {
+            const r = await bru.sendRequest({ method, url: base + path, headers, data, timeout: o.timeout || 30000 });
+            return { status: r.status, body: r.data };
+          } catch (e) {
+            return { status: e.status || 0 };
+          }
+        };
+        const count = (list, status) => list.filter((r) => r.status === status).length;
+        const token = bru.getVar("token");
+        const json = { name: "Race " + Date.now() };
+        const results = await Promise.all([...Array(20).keys()].map(() => call("POST", "/folders", { token, json })));
+        bru.setVar("race", JSON.stringify([count(results, 201), count(results, 409)]));
+    - type: tests
+      code: "test(\"one wins\", () => expect(JSON.parse(bru.getVar(\"race\"))).to.eql([1, 19]));"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

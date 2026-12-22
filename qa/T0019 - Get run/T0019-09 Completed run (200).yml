@@ -13,7 +13,7 @@ runtime:
     - type: tests
       code: |-
         const b = res.getBody();
-        test("documented fields only, no SDK ID or cache key", () => expect(Object.keys(b).sort()).to.eql(['cache_hit', 'created_at', 'error', 'file_id', 'finished_at', 'id', 'options', 'started_at', 'status', 'steps']));
+        test("documented fields only, no SDK ID or cache key", () => expect(Object.keys(b).sort()).to.eql(["cache_hit", "created_at", "error", "error_cause", "file_id", "finished_at", "id", "options", "rendering", "started_at", "status", "steps", "token_usage"]));
         test("completed", () => {
           expect(b.status).to.equal("completed");
           expect(b.cache_hit).to.equal(false);

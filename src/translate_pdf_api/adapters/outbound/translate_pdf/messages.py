@@ -24,8 +24,27 @@ class ModelJson(TypedDict):
     max_output_tokens: int | None
 
 
+class RenderJson(TypedDict):
+    """Pages of a completed run to render again with its edits.
+
+    The PDF rendered before, if any, comes right after the job line, with the number of
+    bytes of ``base_size``. ``result`` is the descriptor of an open file, which gets the
+    new PDF. The server never opens a path that the process could have changed.
+    """
+
+    run_id: str
+    cache_key: str
+    pages: list[int] | None
+    edits: dict[str, str]
+    base_size: int
+    result: int
+
+
 class JobJson(TypedDict):
-    """The first line that a translation process reads. The PDF follows it."""
+    """The first line that a translation process reads. The PDF follows it.
+
+    With ``render`` set, the process renders a completed run's pages again instead.
+    """
 
     database: DatabaseJson
     cache_scope: str
@@ -39,10 +58,41 @@ class JobJson(TypedDict):
     pages: list[int] | None
     series: str | None
     no_cache: bool
+    render: RenderJson | None
+
+
+class ExtractionJobJson(TypedDict):
+    """The first line that an extraction process reads. The PDF follows it.
+
+    ``ocr_model`` is only set for the engine that uses one. ``result`` is the descriptor
+    of an open file, which gets the text as a list of PageJson.
+    """
+
+    database: DatabaseJson
+    cache_scope: str
+    allow_private_hosts: bool
+    ocr_model: ModelJson | None
+    language: str
+    document_type: str
+    ocr_engine: str
+    ocr_quality: str
+    pages: list[int] | None
+    no_cache: bool
+    result: int
+
+
+class TokensJson(TypedDict):
+    """What the model of one step used so far in the process."""
+
+    step: str
+    prompt_tokens: int
+    completion_tokens: int
+    calls: int
+    unreported_calls: int
 
 
 class EventJson(TypedDict):
-    """Progress of a translation."""
+    """Progress of a translation or an extraction."""
 
     type: str
     step: str | None
@@ -51,6 +101,7 @@ class EventJson(TypedDict):
     cached_pages: int | None
     total_pages: int | None
     error: str | None
+    tokens: list[TokensJson]
 
 
 class ResultJson(TypedDict):
@@ -61,8 +112,28 @@ class ResultJson(TypedDict):
     cache_hit: bool
 
 
+class RenderedJson(TypedDict):
+    """The rendering is done, and its PDF is in the result file."""
+
+    page_count: int
+
+
+class PageJson(TypedDict):
+    """The text of one page, by the page's number in the PDF."""
+
+    page: int
+    text: str
+
+
+class ExtractedJson(TypedDict):
+    """The text is read, and in the result file."""
+
+    sdk_run_id: int
+    cache_hit: bool
+
+
 class FailureJson(TypedDict):
-    """Why a translation stopped. The kind is a class name, for the log only."""
+    """Why the work stopped. The kind is a class name, never a message."""
 
     error: str
     kind: str
@@ -77,10 +148,12 @@ class LogJson(TypedDict):
 
 
 class UpdateJson(TypedDict, total=False):
-    """One line that a translation process writes. Only one field is set."""
+    """One line that an SDK process writes. Only one field is set."""
 
     event: EventJson
     result: ResultJson
+    rendered: RenderedJson
+    extracted: ExtractedJson
     failure: FailureJson
     log: LogJson
 

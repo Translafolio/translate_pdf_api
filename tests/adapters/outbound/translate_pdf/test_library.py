@@ -5,15 +5,28 @@ from datetime import timedelta
 from unittest.mock import patch
 from uuid import uuid7
 
-from translate_pdf.sdk.v1 import TranslationSDK
+from translate_pdf.sdk.v1 import TextBlock, TranslationSDK
 
 from translate_pdf_api.adapters.outbound.translate_pdf.library import (
     SdkLibrary,
     delete_user_cache,
+    machine_block,
 )
-from translate_pdf_api.application.ports import Catalog, ResultCleaner, ResultStore
+from translate_pdf_api.application.ports import (
+    BlockSource,
+    Catalog,
+    ResultCleaner,
+    ResultStore,
+)
 from translate_pdf_api.domain.errors import ApplicationError, ProblemCode
-from translate_pdf_api.domain.glossary import GlossaryTerm, Language, TermKind
+from translate_pdf_api.domain.glossary import (
+    GlossaryTerm,
+    Language,
+    SavedSeries,
+    SavedTerm,
+    TermKind,
+)
+from translate_pdf_api.domain.text_block import BoundingBox, MachineBlock
 
 from ....support.database import DatabaseTestCase
 from ....support.models import ModelTestCase
@@ -51,12 +64,69 @@ class LibraryTest(DatabaseTestCase):
             int(str(self.value("SELECT count(*) FROM public.glossary_terms"))), 0
         )
 
+    def test_list_series(self) -> None:
+        """By title, a page at a time, and found by any title."""
+        self.library.save_series("Beta", ["ベータ", "Second"])
+        self.library.save_series("Alpha", [])
+        self.library.save_term(
+            GlossaryTerm("Beta", "eng", "word", TermKind.ITEM, {"spa": "palabra"})
+        )
+        alpha = SavedSeries("Alpha", (), 0)
+        beta = SavedSeries("Beta", ("Second", "ベータ"), 1)
+
+        self.assertEqual(self.library.list_series(None, 10, 0), [alpha, beta])
+        self.assertEqual(self.library.list_series(None, 1, 1), [beta])
+        for search, expected in {
+            "ALPH": [alpha],
+            "second": [beta],
+            "ベー": [beta],
+            "%": [],
+        }.items():
+            with self.subTest(search=search):
+                self.assertEqual(self.library.list_series(search, 10, 0), expected)
+
+    def test_list_terms(self) -> None:
+        """With all translations, and found by the term or by any of them."""
+        self.library.save_series("Series", ["Alias"])
+        self.library.save_series("Empty", [])
+        self.library.save_term(
+            GlossaryTerm(
+                "Series", "es-MX", "zeta", TermKind.PLACE, {"eng": "Z", "jpn": "ゼ"}
+            )
+        )
+        self.library.save_term(
+            GlossaryTerm("Series", "jpn", "alfa", TermKind.OTHER, {"eng": "Alpha"})
+        )
+        alfa = SavedTerm("jpn", "alfa", TermKind.OTHER, {"eng": "Alpha"})
+        zeta = SavedTerm("es-MX", "zeta", TermKind.PLACE, {"eng": "Z", "jpn": "ゼ"})
+
+        self.assertEqual(self.library.list_terms("alias", None, 10, 0), [alfa, zeta])
+        self.assertEqual(self.library.list_terms("Series", None, 1, 1), [zeta])
+        self.assertEqual(self.library.list_terms("Series", "ALPHA", 10, 0), [alfa])
+        self.assertEqual(self.library.list_terms("Series", "ゼ", 10, 0), [zeta])
+        self.assertEqual(self.library.list_terms("Empty", None, 10, 0), [])
+        self.assertIsNone(self.library.list_terms("Unknown", None, 10, 0))
+
     def test_cached_pdfs(self) -> None:
         """Read by their key, or gone."""
         key = self.cache_pdf(b"%PDF-result")
 
         self.assertEqual(self.library.load_pdf(key), b"%PDF-result")
         self.assertIsNone(self.library.load_pdf(b"0" * 32))
+
+    def test_blocks(self) -> None:
+        """One page of a stored translation, or None once it is gone."""
+        block = TextBlock(2, 0, "Hello", "Hola", 1.0, 2.0, 3.0, 4.0)
+        key = b"\xab" * 32
+
+        self.assertIsNone(self.library.load_blocks(key, 1))
+        with patch.object(
+            TranslationSDK, "load_text_blocks", return_value=[block]
+        ) as load:
+            self.assertEqual(
+                self.library.load_blocks(key, 2), [machine_block(block)]
+            )
+        load.assert_called_once_with(key.hex(), 2)
 
     def test_delete_user_cache(self) -> None:
         """In the caller's transaction, which it does not commit."""
@@ -120,6 +190,19 @@ class LibraryTest(DatabaseTestCase):
                     )
 
 
+class MachineBlockTest(ModelTestCase):
+    """An SDK block as the application sees it."""
+
+    def test_order_counts_from_one(self) -> None:
+        """Every field, and the box."""
+        block = TextBlock(3, 0, "Hello", "Hola", 1.5, 2.5, 3.5, 4.5)
+
+        self.assertEqual(
+            machine_block(block),
+            MachineBlock(3, 1, "Hello", "Hola", BoundingBox(1.5, 2.5, 3.5, 4.5)),
+        )
+
+
 class LibraryPortTest(ModelTestCase):
     """The adapter follows its ports."""
 
@@ -128,3 +211,4 @@ class LibraryPortTest(ModelTestCase):
         self.assert_implements(SdkLibrary, Catalog)
         self.assert_implements(SdkLibrary, ResultStore)
         self.assert_implements(SdkLibrary, ResultCleaner)
+        self.assert_implements(SdkLibrary, BlockSource)

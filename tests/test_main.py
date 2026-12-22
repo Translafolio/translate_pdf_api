@@ -19,9 +19,10 @@ from translate_pdf_api.adapters.inbound.http.app import create_app
 from translate_pdf_api.adapters.inbound.worker.run_worker import RunWorker
 from translate_pdf_api.adapters.outbound.translate_pdf import sandbox
 from translate_pdf_api.config import Config, ConfigurationError, load_config
+from translate_pdf_api.domain.tools import MergePdfs, ToolRequest
 
 from .support.database import empty_database
-from .support.pdfs import write_pdf
+from .support.pdfs import read_pages, write_pdf
 from .support.scripts import run_as_script
 
 _SERVERS = "TEST_DB_PORT" in os.environ and "TEST_BROKER_PORT" in os.environ
@@ -157,7 +158,7 @@ class ServeTest(unittest.IsolatedAsyncioTestCase):
     """The API's services, on the real servers."""
 
     async def test_lifespan(self) -> None:
-        """Healthy, and usable from sign-up to upload."""
+        """Healthy, and usable from sign-up to upload and tools."""
         empty_database()
         app = FastAPI()
 
@@ -175,6 +176,11 @@ class ServeTest(unittest.IsolatedAsyncioTestCase):
                 with tempfile.TemporaryDirectory() as directory:
                     path = write_pdf(Path(directory) / "a.pdf", pages=2)
                     file, is_new = await services.files.upload(user.id, "a.pdf", path)
+                    request = ToolRequest(MergePdfs(), (file.id, None))
+                    merged = Path(directory) / "merged.pdf"
+                    with merged.open("wb") as result:
+                        await services.tools.run(user.id, request, [path], result)
+                    self.assertEqual(len(read_pages(merged)), 4)
                 self.assertEqual((file.page_count, is_new), (2, True))
                 self.assertEqual(services.max_upload_bytes, 50 * 1024 * 1024)
                 self.assertEqual(os.environ["LITELLM_LOCAL_MODEL_COST_MAP"], "True")

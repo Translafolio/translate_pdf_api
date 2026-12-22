@@ -1,0 +1,54 @@
+info:
+  name: "T0035-99 Teardown - cancel runs and delete the account (204)"
+  type: http
+  seq: 49
+
+http:
+  method: POST
+  url: "{{base_url}}/users/me/delete"
+  body:
+    type: json
+    data: |-
+      {
+        "password": "{{password}}"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        const base = bru.getEnvVar("base_url");
+        const call = async (method, path, o = {}) => {
+          const headers = { ...(o.headers || {}) };
+          if (o.token) headers.authorization = "Bearer " + o.token;
+          if (o.json !== undefined) headers["content-type"] = "application/json";
+          const data = o.json !== undefined ? JSON.stringify(o.json) : o.data;
+          try {
+            const r = await bru.sendRequest({ method, url: base + path, headers, data, timeout: o.timeout || 30000 });
+            return { status: r.status, body: r.data };
+          } catch (e) {
+            return { status: e.status || 0 };
+          }
+        };
+        const count = (list, status) => list.filter((r) => r.status === status).length;
+        const token = bru.getVar("token");
+        for (let i = 0; i < 60; i++) {
+          const page = await call("GET", "/runs?limit=200", { token });
+          const active = ((page.body && page.body.items) || []).filter((r) => ["queued", "running"].includes(r.status));
+          if (!active.length) break;
+          for (const run of active.sort((a) => (a.status === "queued" ? -1 : 1))) {
+            await call("POST", "/runs/" + run.id + "/cancel", { token });
+          }
+          await bru.sleep(1000);
+        }
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "204"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0
