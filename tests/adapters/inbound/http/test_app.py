@@ -23,6 +23,7 @@ class AppTest(unittest.TestCase):
             sorted(
                 [
                     "DELETE /v1/files/{file_id}",
+                    "DELETE /v1/folders/{folder_id}",
                     "DELETE /v1/llm-credentials/{credential_id}",
                     "DELETE /v1/runs/{run_id}/pages/{page}/blocks/{block_id}/edit",
                     "DELETE /v1/sessions/current",
@@ -30,6 +31,7 @@ class AppTest(unittest.TestCase):
                     "GET /v1/files/{file_id}",
                     "GET /v1/files/{file_id}/content",
                     "GET /v1/files/{file_id}/thumbnail",
+                    "GET /v1/folders",
                     "GET /v1/health",
                     "GET /v1/languages",
                     "GET /v1/llm-credentials",
@@ -45,6 +47,7 @@ class AppTest(unittest.TestCase):
                     "GET /v1/users/me/usage",
                     "POST /v1/files",
                     "POST /v1/files/{file_id}/runs",
+                    "POST /v1/folders",
                     "POST /v1/glossary-terms",
                     "POST /v1/llm-credentials",
                     "POST /v1/runs/{run_id}/cancel",
@@ -53,6 +56,8 @@ class AppTest(unittest.TestCase):
                     "POST /v1/sessions",
                     "POST /v1/users",
                     "POST /v1/users/me/delete",
+                    "PUT /v1/files/{file_id}/folder",
+                    "PUT /v1/folders/{folder_id}",
                     "PUT /v1/llm-credentials/{credential_id}",
                     "PUT /v1/llm-settings",
                     "PUT /v1/runs/{run_id}/pages/{page}/blocks/{block_id}/edit",

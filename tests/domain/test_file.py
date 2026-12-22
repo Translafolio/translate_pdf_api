@@ -35,7 +35,9 @@ class FileModelsTest(ModelTestCase):
                 "size_bytes": int,
                 "page_count": int,
                 "created_at": datetime,
+                "folder_id": UUID | None,
             },
+            {"folder_id": None},
         )
 
     def test_storage_quota(self) -> None:

@@ -25,6 +25,7 @@ from ..pdf_response import (
 from ..problems import Responses, problems
 from ..schemas.base import NO_CONTROL_CHARACTERS
 from ..schemas.file import FileBody, FilePageBody, StorageUsageBody
+from ..schemas.folder import FileMoveBody
 from ..services import Services, ServicesDependency, SessionDependency
 
 router = APIRouter(tags=["Files"], route_class=AuthenticatedRoute)
@@ -50,9 +51,11 @@ def list_files(
     status: Annotated[
         list[FileRunState] | None, Query(min_length=1, max_length=6)
     ] = None,
+    folder_id: Annotated[UUID | None, Query()] = None,
+    unsorted: Annotated[bool, Query()] = False,
 ) -> FilePageBody:
     """List the user's files, newest first, with the newest run of each."""
-    file_filter = FileFilter(q, frozenset(status or ()))
+    file_filter = FileFilter(q, frozenset(status or ()), folder_id, unsorted)
     found = services.files.list_files(session.user_id, limit + 1, cursor, file_filter)
     page, next_cursor = split_page(found, limit)
     return FilePageBody(
@@ -147,6 +150,23 @@ def delete_file(
 ) -> None:
     """Delete a file and its runs."""
     services.files.delete(session.user_id, file_id)
+
+
+@router.put(
+    "/files/{file_id}/folder",
+    operation_id="moveFile",
+    tags=["Folders"],
+    responses=problems(401, 404, 413, 422),
+)
+def move_file(
+    file_id: UUID,
+    body: FileMoveBody,
+    session: SessionDependency,
+    services: ServicesDependency,
+) -> FileBody:
+    """Move a file to a folder, or out of its folder."""
+    services.folders.move_file(session.user_id, file_id, body.folder_id)
+    return get_file(file_id, session, services)
 
 
 @router.get(

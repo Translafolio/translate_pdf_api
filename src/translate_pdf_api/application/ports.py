@@ -24,6 +24,7 @@ from ..domain.file import (
     StreamedDownload,
 )
 from ..domain.file_filter import FileFilter
+from ..domain.folder import Folder
 from ..domain.glossary import GlossaryTerm, Language
 from ..domain.llm import (
     CredentialInput,
@@ -226,6 +227,30 @@ class FileStore(Protocol):
 
     def save_thumbnail(self, user_id: UUID, file_id: UUID, image: bytes) -> None:
         """Keep the picture of the first page with the file's content."""
+        ...
+
+
+class FolderStore(Protocol):
+    """Folders, and which files are in them."""
+
+    def list_folders(self, user_id: UUID) -> list[Folder]:
+        """Return the user's folders, by name."""
+        ...
+
+    def create_folder(self, user_id: UUID, name: str, max_folders: int) -> Folder:
+        """Create a folder, or raise when its name is taken or there are too many."""
+        ...
+
+    def rename_folder(self, user_id: UUID, folder_id: UUID, name: str) -> Folder:
+        """Rename a folder, or raise when another one has the name."""
+        ...
+
+    def delete_folder(self, user_id: UUID, folder_id: UUID) -> None:
+        """Delete a folder. Its files stay, in no folder."""
+        ...
+
+    def move_file(self, user_id: UUID, file_id: UUID, folder_id: UUID | None) -> None:
+        """Put a file into a folder, or raise when either does not exist."""
         ...
 
 

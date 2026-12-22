@@ -51,6 +51,13 @@ _METHODS = {
         "get_thumbnail",
         "save_thumbnail",
     ],
+    "FolderStore": [
+        "list_folders",
+        "create_folder",
+        "rename_folder",
+        "delete_folder",
+        "move_file",
+    ],
     "PdfInspector": ["count_pages", "draw_thumbnail"],
     "RunStore": [
         "create_run",
@@ -95,6 +102,9 @@ _PARAMETERS = {
     ("FileStore", "list_files"): ["user_id", "limit", "before", "file_filter"],
     ("FileStore", "stream_content"): ["user_id", "file_id", "part"],
     ("FileStore", "save_thumbnail"): ["user_id", "file_id", "image"],
+    ("FolderStore", "create_folder"): ["user_id", "name", "max_folders"],
+    ("FolderStore", "rename_folder"): ["user_id", "folder_id", "name"],
+    ("FolderStore", "move_file"): ["user_id", "file_id", "folder_id"],
     ("LlmStore", "replace_credential"): ["user_id", "previous", "value", "key"],
     ("UserStore", "record_login_attempt"): ["username", "failed", "delay", "memory"],
     ("RunStore", "create_run"): [
@@ -148,7 +158,12 @@ class PortsTest(ModelTestCase):
 
     def test_user_scoped_methods(self) -> None:
         """Private data is only reachable together with its user."""
-        for port in (ports.LlmStore, ports.FileStore, ports.RunStore):
+        for port in (
+            ports.LlmStore,
+            ports.FileStore,
+            ports.FolderStore,
+            ports.RunStore,
+        ):
             for name, signature in signatures_of(port).items():
                 with self.subTest(port=port.__name__, method=name):
                     self.assertTrue(signature.startswith("(self, user_id: "))

@@ -26,6 +26,8 @@ class ProblemCode(StrEnum):
     STORAGE_FULL = "storage_full"
     UNSUPPORTED_MEDIA_TYPE = "unsupported_media_type"
     INVALID_PDF = "invalid_pdf"
+    FOLDER_NAME_TAKEN = "folder_name_taken"
+    TOO_MANY_FOLDERS = "too_many_folders"
     UNKNOWN_LANGUAGE = "unknown_language"
     PAGE_OUT_OF_RANGE = "page_out_of_range"
     RUN_ACTIVE = "run_active"

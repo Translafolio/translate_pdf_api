@@ -18,6 +18,7 @@ class ServicesModelTest(ModelTestCase):
                 "accounts",
                 "llm",
                 "files",
+                "folders",
                 "runs",
                 "editing",
                 "live",

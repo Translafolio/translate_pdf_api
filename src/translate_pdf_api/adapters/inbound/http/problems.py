@@ -30,6 +30,8 @@ _STATUSES = {
     ProblemCode.TOO_MANY_ACTIVE_RUNS: 409,
     ProblemCode.RESULT_NOT_READY: 409,
     ProblemCode.STORAGE_FULL: 409,
+    ProblemCode.FOLDER_NAME_TAKEN: 409,
+    ProblemCode.TOO_MANY_FOLDERS: 409,
     ProblemCode.FILE_TOO_LARGE: 413,
     ProblemCode.REQUEST_TOO_LARGE: 413,
     ProblemCode.UNSUPPORTED_MEDIA_TYPE: 415,

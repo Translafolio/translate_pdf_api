@@ -24,6 +24,7 @@ from .adapters.outbound.postgres.database import Database
 from .adapters.outbound.postgres.edit_store import PostgresEditStore
 from .adapters.outbound.postgres.execution_store import PostgresExecutionStore
 from .adapters.outbound.postgres.file_store import PostgresFileStore
+from .adapters.outbound.postgres.folder_store import PostgresFolderStore
 from .adapters.outbound.postgres.llm_store import PostgresLlmStore
 from .adapters.outbound.postgres.outbox import PostgresOutbox
 from .adapters.outbound.postgres.run_store import PostgresRunStore
@@ -40,6 +41,7 @@ from .application.cache_cleanup import CacheCleanup
 from .application.editing import TextEditing
 from .application.execution import RunExecutor
 from .application.files import Files
+from .application.folders import Folders
 from .application.glossary import Glossary
 from .application.live import LiveRuns
 from .application.llm import LlmConfiguration
@@ -127,6 +129,7 @@ async def _serve(app: FastAPI, config: Config) -> AsyncIterator[None]:
             ProcessPdfInspector(config.tool_environment),
             StorageQuota(config.max_user_storage_bytes),
         ),
+        folders=Folders(PostgresFolderStore(database)),
         runs=Runs(runs, files, library, llm, glossary, messenger),
         editing=TextEditing(
             runs,

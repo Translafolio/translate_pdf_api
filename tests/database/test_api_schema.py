@@ -34,6 +34,11 @@ _COLUMNS = {
         "size_bytes": "int4",
         "used_at": "timestamptz=",
     },
+    "extracted_pages": {
+        "run_id": "uuid",
+        "page": "int4",
+        "text": "text",
+    },
     "file_contents": {
         "sha256": "bytea",
         "content": "bytea",
@@ -47,6 +52,13 @@ _COLUMNS = {
         "owner_id": "uuid",
         "name": "varchar(255)",
         "content_sha256": "bytea",
+        "folder_id": "uuid?",
+        "created_at": "timestamptz=",
+    },
+    "folders": {
+        "id": "uuid=",
+        "user_id": "uuid",
+        "name": "citext",
         "created_at": "timestamptz=",
     },
     "llm_credentials": {
@@ -97,6 +109,7 @@ _COLUMNS = {
     "runs": {
         "id": "uuid=",
         "file_id": "uuid",
+        "kind": "run_kind=",
         "status": "run_status=",
         "options": "jsonb",
         "llm_settings": "jsonb",
@@ -120,6 +133,20 @@ _COLUMNS = {
         "created_at": "timestamptz=",
         "expires_at": "timestamptz",
     },
+    "token_usage": {
+        # The identity column has no default of its own.
+        "id": "int8",
+        "user_id": "uuid",
+        "run_id": "uuid?",
+        "step": "llm_step",
+        "provider": "llm_provider",
+        "model": "varchar(80)",
+        "used_on": "date=",
+        "prompt_tokens": "int8",
+        "completion_tokens": "int8",
+        "calls": "int4",
+        "unreported_calls": "int4",
+    },
     "users": {
         "id": "uuid=",
         "username": "citext",
@@ -132,12 +159,14 @@ _COLUMNS = {
 # Named constraints, apart from primary and foreign keys that keep their default name.
 _CONSTRAINTS = [
     "chk_edited_result_header",
+    "chk_extracted_page",
     "chk_file_content_header",
     "chk_file_content_pages",
     "chk_file_content_sha256_len",
     "chk_file_content_thumbnail",
     "chk_file_name",
     "chk_file_name_direction",
+    "chk_folder_name",
     "chk_llm_credential_ciphertext_len",
     "chk_llm_credential_key",
     "chk_llm_credential_name",
@@ -161,24 +190,32 @@ _CONSTRAINTS = [
     "chk_run_event_step",
     "chk_run_finished",
     "chk_run_heartbeat",
+    "chk_run_kind",
     "chk_run_llm_settings",
     "chk_run_options",
     "chk_run_render_pages",
     "chk_run_rendering",
     "chk_session_expiry",
     "chk_session_token_len",
+    "chk_token_usage_counts",
+    "chk_token_usage_step",
     "chk_user_email",
     "chk_user_username",
+    "fk_file_folder",
     "fk_llm_setting_credential",
     "uq_file_content_owner",
+    "uq_folder_name",
+    "uq_folder_owner",
     "uq_llm_credential_name",
     "uq_llm_credential_owner",
+    "uq_token_usage",
     "uq_user_email",
     "uq_user_username",
 ]
 
 _INDEXES = [
     "idx_edited_result_use",
+    "idx_file_folder",
     "idx_file_owner",
     "idx_llm_setting_credential",
     "idx_login_failure_age",
@@ -189,12 +226,15 @@ _INDEXES = [
     "idx_run_unfinished",
     "idx_session_expiry",
     "idx_session_user",
+    "idx_token_usage_user",
 ]
 
 _PRIVILEGES = {
     "edited_results": ["DELETE", "INSERT", "SELECT", "UPDATE"],
+    "extracted_pages": ["INSERT", "SELECT"],
     "file_contents": ["DELETE", "INSERT", "SELECT"],
     "files": ["DELETE", "INSERT", "SELECT"],
+    "folders": ["DELETE", "INSERT", "SELECT", "UPDATE"],
     "llm_credentials": ["DELETE", "INSERT", "SELECT", "UPDATE"],
     "llm_settings": ["DELETE", "INSERT", "SELECT", "UPDATE"],
     "login_failures": ["DELETE", "INSERT", "SELECT", "UPDATE"],
@@ -202,6 +242,7 @@ _PRIVILEGES = {
     "run_events": ["INSERT", "SELECT"],
     "runs": ["INSERT", "SELECT", "UPDATE"],
     "sessions": ["DELETE", "INSERT", "SELECT"],
+    "token_usage": ["INSERT", "SELECT", "UPDATE"],
     "users": ["DELETE", "INSERT", "SELECT", "UPDATE"],
 }
 
@@ -294,6 +335,18 @@ class ShapeTest(DatabaseTestCase):
 
         self.assertEqual(columns, [("published_at",)])
 
+    def test_files_only_move(self) -> None:
+        """The app may write nothing else of a file."""
+        columns = self._rows(
+            """
+            SELECT column_name FROM information_schema.column_privileges
+            WHERE table_schema = 'api' AND table_name = 'files'
+                AND grantee = 'translator' AND privilege_type = 'UPDATE'
+            """
+        )
+
+        self.assertEqual(columns, [("folder_id",)])
+
     def test_contents_only_get_a_thumbnail(self) -> None:
         """The app may write nothing else of a stored PDF."""
         columns = self._rows(
@@ -369,6 +422,11 @@ class ConstraintTest(DatabaseTestCase):
                 "INSERT INTO api.login_failures (username_sha256) VALUES (%s)",
                 (b"a" * 32,),
             )
+            cursor.execute(
+                "INSERT INTO api.folders (user_id, name) VALUES (%s, 'folder')",
+                (self.user_id,),
+            )
+            cursor.execute("UPDATE api.files SET folder_id = d.id FROM api.folders d")
 
     def assert_violates(self, table: str, changes: dict[str, str]) -> None:
         """Check that no row of a table takes any of these assignments."""
@@ -455,6 +513,12 @@ class ConstraintTest(DatabaseTestCase):
                 "chk_file_name_direction": "name = U&'a\\202Eb'",
             },
         )
+
+    def test_folders(self) -> None:
+        """Names as the contract wants them."""
+        for name in ("''", "' a'", "'a '", "repeat('a', 61)", "E'a\\nb'"):
+            with self.subTest(name=name):
+                self.assert_violates("folders", {"chk_folder_name": f"name = {name}"})
 
     def test_thumbnail_size(self) -> None:
         """The same limit as the code's."""
@@ -546,6 +610,17 @@ class ConstraintTest(DatabaseTestCase):
                 "UPDATE api.llm_settings SET credential_id = %s", (other.id,)
             )
 
+    def test_folder_ownership(self) -> None:
+        """A file can't be in someone else's folder."""
+        other = self.new_user("second")
+
+        with self.assertRaises(ForeignKeyViolation), self.admin() as cursor:
+            cursor.execute(
+                "INSERT INTO api.folders (user_id, name) VALUES (%s, 'x') RETURNING id",
+                (other.id,),
+            )
+            cursor.execute("UPDATE api.files SET folder_id = %s", cursor.fetchone())
+
     def test_unique(self) -> None:
         """One name per user, and one file per content."""
         for query in (
@@ -556,6 +631,10 @@ class ConstraintTest(DatabaseTestCase):
             (
                 "INSERT INTO api.files (id, owner_id, name, content_sha256)"
                 " SELECT %(id)s, owner_id, name, content_sha256 FROM api.files"
+            ),
+            (
+                "INSERT INTO api.folders (id, user_id, name)"
+                " SELECT %(id)s, user_id, upper(name::text) FROM api.folders"
             ),
         ):
             with (

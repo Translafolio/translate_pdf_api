@@ -7,6 +7,9 @@ from uuid import UUID, uuid7
 
 from translate_pdf_api.adapters.outbound.postgres import file_store
 from translate_pdf_api.adapters.outbound.postgres.file_store import PostgresFileStore
+from translate_pdf_api.adapters.outbound.postgres.folder_store import (
+    PostgresFolderStore,
+)
 from translate_pdf_api.adapters.outbound.postgres.run_store import PostgresRunStore
 from translate_pdf_api.application.ports import FileStore
 from translate_pdf_api.domain.errors import ApplicationError, ProblemCode
@@ -266,6 +269,51 @@ class FilterTest(FileStoreTestCase):
                 self.assertEqual(
                     self._names(FileFilter(states=frozenset({state}))), names
                 )
+
+    def test_folder(self) -> None:
+        """In one folder, or in none, but never both."""
+        folders = PostgresFolderStore(self.database)
+        first = folders.create_folder(self.user_id, "first", 10).id
+        second = folders.create_folder(self.user_id, "second", 10).id
+        self._add_named("a.pdf", "b.pdf", "c.pdf", "loose.pdf")
+        ids = {
+            file.name: file.id
+            for file in self.store.list_files(self.user_id, 10, None, FileFilter())
+        }
+        for name, folder_id in (("a.pdf", first), ("b.pdf", first), ("c.pdf", second)):
+            folders.move_file(self.user_id, ids[name], folder_id)
+        unused = frozenset({FileRunState.NONE})
+
+        for file_filter, names in (
+            (FileFilter(folder_id=first), ["b.pdf", "a.pdf"]),
+            (FileFilter(folder_id=second), ["c.pdf"]),
+            (FileFilter(folder_id=uuid7()), []),
+            (FileFilter(unsorted=True), ["loose.pdf"]),
+            (FileFilter(folder_id=first, unsorted=True), []),
+            (FileFilter("a", unused, first), ["a.pdf"]),
+            (FileFilter("a", unused, unsorted=True), []),
+            (FileFilter(None, frozenset({FileRunState.QUEUED}), first), []),
+        ):
+            with self.subTest(file_filter=file_filter):
+                self.assertEqual(self._names(file_filter), names)
+        self.assertEqual(
+            self._names(FileFilter(folder_id=first), ids["b.pdf"]), ["a.pdf"]
+        )
+        self.assertEqual(
+            self.store.get_file(self.user_id, ids["c.pdf"]).folder_id, second
+        )
+        self.assertEqual(
+            self.new_file(self.user_id, b"%PDF-c.pdf").folder_id, second
+        )
+
+    def test_folder_of_someone_else(self) -> None:
+        """Has no files, as if it did not exist."""
+        other = self.new_user().id
+        folders = PostgresFolderStore(self.database)
+        theirs = folders.create_folder(other, "theirs", 10).id
+        folders.move_file(other, self.new_file(other).id, theirs)
+
+        self.assertEqual(self._names(FileFilter(folder_id=theirs)), [])
 
     def test_together(self) -> None:
         """Name, state and page all have to match."""

@@ -32,6 +32,7 @@ class FileBodyTest(SchemaTestCase):
                 "size_bytes",
                 "page_count",
                 "translated_pages",
+                "folder_id",
                 "created_at",
                 "latest_run",
             ],
@@ -41,7 +42,7 @@ class FileBodyTest(SchemaTestCase):
 
     def test_from_domain(self) -> None:
         """Every field of the file, which may have no run yet."""
-        file = StoredFile(uuid7(), "a.pdf", 10, 2, NOW)
+        file = StoredFile(uuid7(), "a.pdf", 10, 2, NOW, uuid7())
 
         self.assertEqual(
             FileBody.from_domain(file, None, 1).model_dump(),
@@ -51,6 +52,7 @@ class FileBodyTest(SchemaTestCase):
                 "size_bytes": 10,
                 "page_count": 2,
                 "translated_pages": 1,
+                "folder_id": file.folder_id,
                 "created_at": NOW,
                 "latest_run": None,
             },

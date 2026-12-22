@@ -12,6 +12,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from ....application.accounts import Accounts, unauthenticated
 from ....application.editing import TextEditing
 from ....application.files import Files
+from ....application.folders import Folders
 from ....application.glossary import Glossary
 from ....application.live import LiveRuns
 from ....application.llm import LlmConfiguration
@@ -27,6 +28,7 @@ class Services:
     accounts: Accounts
     llm: LlmConfiguration
     files: Files
+    folders: Folders
     runs: Runs
     editing: TextEditing
     live: LiveRuns

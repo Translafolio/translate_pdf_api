@@ -1,6 +1,7 @@
 """Routes for uploaded PDFs."""
 
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from uuid import UUID, uuid7
 
@@ -37,6 +38,7 @@ class FileRoutesTest(ApiTestCase):
             "size_bytes": 16,
             "page_count": 2,
             "translated_pages": 0,
+            "folder_id": None,
             "created_at": "2026-01-02T03:04:05Z",
             "latest_run": None,
         }
@@ -120,8 +122,9 @@ class FileRoutesTest(ApiTestCase):
         )
 
     def test_list_filtered(self) -> None:
-        """By a part of the name, and by any of several statuses."""
+        """By a part of the name, any of several statuses, and the folder."""
         self.files.list_files.return_value = []
+        folder_id = uuid7()
         every_status = "&".join(f"status={state}" for state in FileRunState)
         for query, expected in (
             ("q=%C3%B1%25", FileFilter("ñ%")),
@@ -132,6 +135,13 @@ class FileRoutesTest(ApiTestCase):
                 FileFilter("a", frozenset({FileRunState.QUEUED, FileRunState.RUNNING})),
             ),
             (every_status, FileFilter(None, frozenset(FileRunState))),
+            (f"folder_id={folder_id}", FileFilter(folder_id=folder_id)),
+            ("unsorted=true", FileFilter(unsorted=True)),
+            ("unsorted=false", FileFilter()),
+            (
+                f"q=a&status=none&folder_id={folder_id}&unsorted=true",
+                FileFilter("a", frozenset({FileRunState.NONE}), folder_id, True),
+            ),
         ):
             with self.subTest(query=query):
                 response = self.client.get(f"/v1/files?{query}", headers=AUTHORIZATION)
@@ -150,6 +160,8 @@ class FileRoutesTest(ApiTestCase):
             ("status=", "status.0"),
             ("status=none&status=done", "status.1"),
             ("&".join(["status=none"] * 7), "status"),
+            ("folder_id=abc", "folder_id"),
+            ("unsorted=maybe", "unsorted"),
         ):
             with self.subTest(query=query):
                 body = self.assert_problem(
@@ -280,6 +292,45 @@ class FileRoutesTest(ApiTestCase):
         self.runs.latest_runs.assert_called_once_with(
             self.session.user_id, [self.file.id]
         )
+
+    def test_move(self) -> None:
+        """Into a folder or out of it, answered with the file in its new place."""
+        for folder_id in (uuid7(), None):
+            with self.subTest(folder_id=folder_id):
+                self.files.get.return_value = replace(self.file, folder_id=folder_id)
+                value = None if folder_id is None else str(folder_id)
+
+                response = self.client.put(
+                    f"/v1/files/{self.file.id}/folder",
+                    json={"folder_id": value},
+                    headers=AUTHORIZATION,
+                )
+
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json(), self.body | {"folder_id": value})
+                self.folders.move_file.assert_called_with(
+                    self.session.user_id, self.file.id, folder_id
+                )
+                self.files.get.assert_called_with(self.session.user_id, self.file.id)
+
+    def test_move_refused(self) -> None:
+        """Without a folder in the body, and when the file or folder is missing."""
+        path = f"/v1/files/{self.file.id}/folder"
+        for body in ({}, {"folder_id": "abc"}):
+            with self.subTest(body=body):
+                self.assert_problem(
+                    self.client.put(path, json=body, headers=AUTHORIZATION),
+                    422,
+                    "invalid_request",
+                )
+        self.folders.move_file.assert_not_called()
+        self.folders.move_file.side_effect = not_found()
+
+        response = self.client.put(
+            path, json={"folder_id": str(uuid7())}, headers=AUTHORIZATION
+        )
+
+        self.assert_problem(response, 404, "not_found")
 
     def test_download(self) -> None:
         """The PDF, as it was uploaded."""

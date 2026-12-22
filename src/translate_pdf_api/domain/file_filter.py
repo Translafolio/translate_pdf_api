@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field
 from enum import StrEnum
+from uuid import UUID
 
 
 class FileRunState(StrEnum):
@@ -21,6 +22,9 @@ class FileFilter:
 
     name_contains: str | None = None
     states: frozenset[FileRunState] = field(default_factory=frozenset)
+    folder_id: UUID | None = None
+    # Only files in no folder. Together with a folder, no file matches.
+    unsorted: bool = False
 
     def name_pattern(self) -> str | None:
         """Give a LIKE pattern that matches the text anywhere, taken literally."""

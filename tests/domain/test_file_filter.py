@@ -1,5 +1,7 @@
 """Which files are listed."""
 
+from uuid import UUID
+
 from translate_pdf_api.domain.file_filter import FileFilter, FileRunState
 from translate_pdf_api.domain.run import RunStatus
 
@@ -13,8 +15,13 @@ class FileFilterTest(ModelTestCase):
         """Without conditions, every file matches."""
         self.assert_dataclass(
             FileFilter,
-            {"name_contains": str | None, "states": frozenset[FileRunState]},
-            {"name_contains": None},
+            {
+                "name_contains": str | None,
+                "states": frozenset[FileRunState],
+                "folder_id": UUID | None,
+                "unsorted": bool,
+            },
+            {"name_contains": None, "folder_id": None, "unsorted": False},
         )
         self.assertEqual(FileFilter().states, frozenset())
         self.assertIsNone(FileFilter().name_pattern())

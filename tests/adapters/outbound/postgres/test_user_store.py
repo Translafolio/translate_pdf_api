@@ -6,6 +6,9 @@ from uuid import uuid7
 
 from psycopg2.extensions import connection as Connection
 
+from translate_pdf_api.adapters.outbound.postgres.folder_store import (
+    PostgresFolderStore,
+)
 from translate_pdf_api.adapters.outbound.postgres.user_store import PostgresUserStore
 from translate_pdf_api.application.ports import UserStore
 from translate_pdf_api.domain.errors import ApplicationError, ProblemCode
@@ -181,10 +184,13 @@ class DeleteUserTest(UserStoreTestCase):
     def test_everything_goes(self) -> None:
         """Shared contents stay while someone else has them."""
         user, other = self.new_user("first"), self.new_user("second")
-        self.new_file(user.id, b"%PDF-own")
+        own = self.new_file(user.id, b"%PDF-own")
         self.new_file(user.id, b"%PDF-shared")
         self.new_file(other.id, b"%PDF-shared")
         self.new_credential(user.id)
+        folders = PostgresFolderStore(self.database)
+        folder = folders.create_folder(user.id, "folder", 10)
+        folders.move_file(user.id, own.id, folder.id)
         self.store.record_login_attempt(
             "first", failed=True, delay=login_delay, memory=_MEMORY
         )
@@ -194,6 +200,7 @@ class DeleteUserTest(UserStoreTestCase):
         for table, left in (
             ("users", 1),
             ("files", 1),
+            ("folders", 0),
             ("file_contents", 1),
             ("llm_credentials", 0),
             ("login_failures", 0),

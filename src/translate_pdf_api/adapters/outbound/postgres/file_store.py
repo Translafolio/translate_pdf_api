@@ -55,7 +55,8 @@ class PostgresFileStore:
             lock_content(cursor, sha256)
             cursor.execute(
                 """
-                SELECT f.id, f.name, c.size_bytes, c.page_count, f.created_at
+                SELECT f.id, f.name, c.size_bytes, c.page_count, f.created_at,
+                       f.folder_id
                 FROM api.files f JOIN api.file_contents c ON c.sha256 = f.content_sha256
                 WHERE f.owner_id = %s AND f.content_sha256 = %s
                 ORDER BY f.id DESC LIMIT 1
@@ -96,7 +97,8 @@ class PostgresFileStore:
         with self._database.transaction() as cursor:
             cursor.execute(
                 """
-                SELECT f.id, f.name, c.size_bytes, c.page_count, f.created_at
+                SELECT f.id, f.name, c.size_bytes, c.page_count, f.created_at,
+                       f.folder_id
                 FROM api.files f JOIN api.file_contents c ON c.sha256 = f.content_sha256
                 WHERE f.owner_id = %s AND f.id = %s
                 """,
@@ -115,7 +117,8 @@ class PostgresFileStore:
         with self._database.transaction() as cursor:
             cursor.execute(
                 """
-                SELECT f.id, f.name, c.size_bytes, c.page_count, f.created_at
+                SELECT f.id, f.name, c.size_bytes, c.page_count, f.created_at,
+                       f.folder_id
                 FROM api.files f JOIN api.file_contents c ON c.sha256 = f.content_sha256
                 LEFT JOIN LATERAL (
                     SELECT r.status FROM api.runs r
@@ -128,6 +131,8 @@ class PostgresFileStore:
                       %(states)s::text[] IS NULL
                       OR COALESCE(latest.status::text, 'none') = ANY(%(states)s::text[])
                   )
+                  AND (%(folder)s::uuid IS NULL OR f.folder_id = %(folder)s::uuid)
+                  AND (NOT %(unsorted)s OR f.folder_id IS NULL)
                 ORDER BY f.id DESC LIMIT %(limit)s
                 """,
                 {
@@ -135,6 +140,8 @@ class PostgresFileStore:
                     "before": before,
                     "pattern": file_filter.name_pattern(),
                     "states": states,
+                    "folder": file_filter.folder_id,
+                    "unsorted": file_filter.unsorted,
                     "limit": limit,
                 },
             )

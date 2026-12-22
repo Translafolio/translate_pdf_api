@@ -18,6 +18,7 @@ class FileBody(Schema):
     size_bytes: int
     page_count: int
     translated_pages: int
+    folder_id: UUID | None
     created_at: datetime
     latest_run: RunBody | None
 
@@ -32,6 +33,7 @@ class FileBody(Schema):
             size_bytes=file.size_bytes,
             page_count=file.page_count,
             translated_pages=translated_pages,
+            folder_id=file.folder_id,
             created_at=file.created_at,
             latest_run=None if latest_run is None else RunBody.from_domain(latest_run),
         )

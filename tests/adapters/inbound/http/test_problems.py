@@ -26,6 +26,8 @@ _STATUSES = {
         "too_many_active_runs",
         "result_not_ready",
         "storage_full",
+        "folder_name_taken",
+        "too_many_folders",
     ],
     413: ["file_too_large", "request_too_large"],
     415: ["unsupported_media_type"],

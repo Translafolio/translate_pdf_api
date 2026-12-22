@@ -14,6 +14,7 @@ from translate_pdf_api.adapters.inbound.http.spool import Spool
 from translate_pdf_api.application.accounts import Accounts
 from translate_pdf_api.application.editing import TextEditing
 from translate_pdf_api.application.files import Files
+from translate_pdf_api.application.folders import Folders
 from translate_pdf_api.application.glossary import Glossary
 from translate_pdf_api.application.live import LiveRuns
 from translate_pdf_api.application.llm import LlmConfiguration
@@ -36,6 +37,7 @@ class ApiTestCase(unittest.TestCase):
         self.accounts.authenticate.return_value = self.session
         self.llm: Mock = create_autospec(LlmConfiguration, instance=True)
         self.files: Mock = create_autospec(Files, instance=True)
+        self.folders: Mock = create_autospec(Folders, instance=True)
         self.runs: Mock = create_autospec(Runs, instance=True)
         self.live: Mock = create_autospec(LiveRuns, instance=True)
         self.glossary: Mock = create_autospec(Glossary, instance=True)
@@ -46,6 +48,7 @@ class ApiTestCase(unittest.TestCase):
             accounts=self.accounts,
             llm=self.llm,
             files=self.files,
+            folders=self.folders,
             runs=self.runs,
             live=self.live,
             glossary=self.glossary,

@@ -47,6 +47,7 @@ class StoredFile:
     size_bytes: int
     page_count: int
     created_at: datetime
+    folder_id: UUID | None = None
 
 
 @dataclass(frozen=True)
