@@ -1,15 +1,22 @@
 """What a user's storage holds."""
 
 from unittest.mock import MagicMock
+from uuid import UUID, uuid7
 
+from psycopg2.sql import SQL
+
+from translate_pdf_api.adapters.outbound.postgres.run_store import PostgresRunStore
 from translate_pdf_api.adapters.outbound.postgres.storage_usage import (
     storage_full,
+    storage_totals,
     storage_usage,
 )
 from translate_pdf_api.domain.errors import ProblemCode
-from translate_pdf_api.domain.file import StorageQuota
+from translate_pdf_api.domain.file import StorageQuota, StorageTotals
+from translate_pdf_api.domain.run import Run, RunOptions
 
 from ....support.database import DatabaseTestCase, fake_database
+from ....support.factories import llm_settings
 from ....support.models import ModelTestCase
 
 
@@ -38,6 +45,69 @@ class StorageUsageTest(DatabaseTestCase):
         self.assertEqual(self._usage(stranger), (1, 6))
 
 
+class StorageTotalsTest(DatabaseTestCase):
+    """The same storage, split by what happened to the files."""
+
+    def _totals(self, user_id: UUID) -> StorageTotals:
+        with self.database.transaction() as cursor:
+            totals = storage_totals(cursor, user_id)
+            used = storage_usage(cursor, user_id)
+        self.assertEqual((totals.file_count, totals.used_bytes), used)
+        return totals
+
+    def _set_status(self, run: Run, assignments: str) -> None:
+        with self.admin() as cursor:
+            query = SQL("UPDATE api.runs SET {} WHERE id = %s")
+            cursor.execute(query.format(SQL(assignments)), (run.id,))
+
+    def test_empty(self) -> None:
+        """Zeros, not nulls."""
+        self.assertEqual(
+            self._totals(self.new_user().id), StorageTotals(0, 0, 0, 0, 0, 0)
+        )
+
+    def test_by_status(self) -> None:
+        """Files of two pages, each of another size, and the PDF edited in one run."""
+        user_id = self.new_user().id
+        completed, _ = self.completed_run(user_id, b"%PDF-1")
+        self.new_run(user_id, b"%PDF-22")
+        running = self.new_run(user_id, b"%PDF-333")
+        self._set_status(running, "status = 'running', heartbeat_at = now()")
+        failed = self.new_run(user_id, b"%PDF-4444")
+        self._set_status(
+            failed, "status = 'failed', error_code = 'x', finished_at = now()"
+        )
+        self.new_file(user_id, b"%PDF-55555")
+        with self.admin() as cursor:
+            cursor.execute(
+                "INSERT INTO api.edited_results (run_id, content) VALUES (%s, %s)",
+                (completed.id, b"%PDF-edit"),
+            )
+        self.completed_run(self.new_user().id, b"%PDF-of-someone-else")
+
+        self.assertEqual(
+            self._totals(user_id),
+            StorageTotals(
+                file_count=5,
+                page_count=10,
+                used_bytes=6 + 7 + 8 + 9 + 10 + 9,
+                translated_bytes=6,
+                in_progress_bytes=7 + 8,
+                edited_bytes=9,
+            ),
+        )
+
+    def test_only_the_latest_run_counts(self) -> None:
+        """A file that is translated again counts once, as in progress."""
+        user_id = self.new_user().id
+        run, _ = self.completed_run(user_id, b"%PDF-1")
+        PostgresRunStore(self.database).create_run(
+            user_id, run.file_id, RunOptions("eng", "fra"), llm_settings(), 3
+        )
+
+        self.assertEqual(self._totals(user_id), StorageTotals(1, 2, 6, 0, 6, 0))
+
+
 class StorageAnswersTest(ModelTestCase):
     """The refusal, and an answer that a working database never gives."""
 
@@ -56,3 +126,10 @@ class StorageAnswersTest(ModelTestCase):
 
         with self.assertRaises(RuntimeError):
             storage_usage(cursor, None)
+
+    def test_no_totals(self) -> None:
+        """Storage that can't be counted is an error."""
+        cursor: MagicMock = fake_database(None).transaction.return_value.__enter__()
+
+        with self.assertRaises(RuntimeError):
+            storage_totals(cursor, uuid7())

@@ -5,10 +5,17 @@ from uuid import uuid7
 from translate_pdf_api.adapters.inbound.http.schemas.file import (
     FileBody,
     FilePageBody,
+    StorageUsageBody,
 )
-from translate_pdf_api.domain.file import StoredFile
+from translate_pdf_api.adapters.inbound.http.schemas.run import RunBody
+from translate_pdf_api.domain.file import (
+    StorageQuota,
+    StorageTotals,
+    StorageUsage,
+    StoredFile,
+)
 
-from .....support.factories import NOW
+from .....support.factories import NOW, run
 from .....support.schemas import SchemaTestCase
 
 
@@ -18,21 +25,65 @@ class FileBodyTest(SchemaTestCase):
     def test_fields(self) -> None:
         """No content hash ever."""
         self.assert_fields(
-            FileBody, ["id", "name", "size_bytes", "page_count", "created_at"], {}
+            FileBody,
+            ["id", "name", "size_bytes", "page_count", "created_at", "latest_run"],
+            {},
         )
         self.assert_fields(FilePageBody, ["items", "next_cursor"], {})
 
     def test_from_domain(self) -> None:
-        """Every field of the file."""
+        """Every field of the file, which may have no run yet."""
         file = StoredFile(uuid7(), "a.pdf", 10, 2, NOW)
 
         self.assertEqual(
-            FileBody.from_domain(file).model_dump(),
+            FileBody.from_domain(file, None).model_dump(),
             {
                 "id": file.id,
                 "name": "a.pdf",
                 "size_bytes": 10,
                 "page_count": 2,
                 "created_at": NOW,
+                "latest_run": None,
+            },
+        )
+
+    def test_latest_run(self) -> None:
+        """The run looks like it does on its own."""
+        latest = run()
+
+        body = FileBody.from_domain(StoredFile(uuid7(), "a.pdf", 10, 2, NOW), latest)
+
+        self.assertEqual(body.latest_run, RunBody.from_domain(latest))
+
+
+class StorageUsageBodyTest(SchemaTestCase):
+    """What a user stores."""
+
+    def test_from_domain(self) -> None:
+        """Every count, next to its limit."""
+        totals = StorageTotals(
+            file_count=1,
+            page_count=2,
+            used_bytes=30,
+            translated_bytes=4,
+            in_progress_bytes=5,
+            edited_bytes=6,
+        )
+
+        body = StorageUsageBody.from_domain(
+            StorageUsage(totals, StorageQuota(max_bytes=70, max_files=8))
+        )
+
+        self.assertEqual(
+            body.model_dump(),
+            {
+                "file_count": 1,
+                "max_files": 8,
+                "page_count": 2,
+                "used_bytes": 30,
+                "max_bytes": 70,
+                "translated_bytes": 4,
+                "in_progress_bytes": 5,
+                "edited_bytes": 6,
             },
         )

@@ -106,6 +106,21 @@ class RunsTest(unittest.TestCase):
         self.store.get_run.assert_called_once_with(self.user_id, run_id)
         self.store.list_events.assert_called_once_with(self.user_id, run_id, 2, 5)
 
+    def test_latest_runs(self) -> None:
+        """All files are looked up at once."""
+        file_ids = [uuid7(), uuid7()]
+
+        self.assertIs(
+            self.runs.latest_runs(self.user_id, file_ids),
+            self.store.latest_runs.return_value,
+        )
+        self.store.latest_runs.assert_called_once_with(self.user_id, file_ids)
+
+    def test_latest_runs_of_no_files(self) -> None:
+        """An empty page needs no query."""
+        self.assertEqual(self.runs.latest_runs(self.user_id, []), {})
+        self.store.latest_runs.assert_not_called()
+
     def test_cancel(self) -> None:
         """A running one is told to stop; a queued one is already over."""
         running = run(RunStatus.RUNNING)

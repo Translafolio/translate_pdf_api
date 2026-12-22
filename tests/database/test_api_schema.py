@@ -15,8 +15,14 @@ from psycopg2.errors import (
 )
 from psycopg2.sql import SQL, Identifier
 
+from translate_pdf_api.domain.file import MAX_THUMBNAIL_BYTES
 from translate_pdf_api.domain.llm import LlmProvider, LlmStep
-from translate_pdf_api.domain.run import RunEventType, RunStatus, RunStepName
+from translate_pdf_api.domain.run import (
+    RunErrorCause,
+    RunEventType,
+    RunStatus,
+    RunStepName,
+)
 
 from ..support.database import DatabaseTestCase, connect
 
@@ -33,6 +39,7 @@ _COLUMNS = {
         "content": "bytea",
         "size_bytes": "int4",
         "page_count": "int4",
+        "thumbnail": "bytea?",
         "created_at": "timestamptz=",
     },
     "files": {
@@ -100,6 +107,7 @@ _COLUMNS = {
         "result_cache_key": "bytea?",
         "cache_hit": "bool?",
         "error_code": "varchar(50)?",
+        "error_cause": "varchar(30)?",
         "rendering": "bool=",
         "render_pages": "_int4?",
         "created_at": "timestamptz=",
@@ -127,6 +135,7 @@ _CONSTRAINTS = [
     "chk_file_content_header",
     "chk_file_content_pages",
     "chk_file_content_sha256_len",
+    "chk_file_content_thumbnail",
     "chk_file_name",
     "chk_file_name_direction",
     "chk_llm_credential_ciphertext_len",
@@ -145,6 +154,7 @@ _CONSTRAINTS = [
     "chk_run_cache_hit",
     "chk_run_edit_text",
     "chk_run_error",
+    "chk_run_error_cause",
     "chk_run_event_counts",
     "chk_run_event_page",
     "chk_run_event_sequence",
@@ -284,6 +294,32 @@ class ShapeTest(DatabaseTestCase):
 
         self.assertEqual(columns, [("published_at",)])
 
+    def test_contents_only_get_a_thumbnail(self) -> None:
+        """The app may write nothing else of a stored PDF."""
+        columns = self._rows(
+            """
+            SELECT column_name FROM information_schema.column_privileges
+            WHERE table_schema = 'api' AND table_name = 'file_contents'
+                AND grantee = 'translator' AND privilege_type = 'UPDATE'
+            """
+        )
+
+        self.assertEqual(columns, [("thumbnail",)])
+        self.new_file(self.new_user().id)
+        for column in _COLUMNS["file_contents"]:
+            query = SQL("UPDATE api.file_contents SET {} = DEFAULT")
+            with self.subTest(column=column):
+                if column == "thumbnail":
+                    with self.database.transaction() as cursor:
+                        cursor.execute(query.format(Identifier(column)))
+                        self.assertEqual(cursor.rowcount, 1)
+                    continue
+                with (
+                    self.assertRaises(InsufficientPrivilege),
+                    self.database.transaction() as cursor,
+                ):
+                    cursor.execute(query.format(Identifier(column)))
+
     def test_sdk_role_sees_nothing_of_the_api(self) -> None:
         """Its processes parse untrusted PDFs."""
         connection = connect("SDK")
@@ -409,6 +445,7 @@ class ConstraintTest(DatabaseTestCase):
                 "chk_file_content_sha256_len": "sha256 = 'short'",
                 "chk_file_content_header": "content = 'text'",
                 "chk_file_content_pages": "page_count = 1501",
+                "chk_file_content_thumbnail": "thumbnail = ''",
             },
         )
         self.assert_violates(
@@ -418,6 +455,30 @@ class ConstraintTest(DatabaseTestCase):
                 "chk_file_name_direction": "name = U&'a\\202Eb'",
             },
         )
+
+    def test_thumbnail_size(self) -> None:
+        """The same limit as the code's."""
+        image = "thumbnail = decode(repeat('00', {}), 'hex')"
+        self.assert_violates(
+            "file_contents",
+            {"chk_file_content_thumbnail": image.format(MAX_THUMBNAIL_BYTES + 1)},
+        )
+        for size in (1, MAX_THUMBNAIL_BYTES):
+            with self.subTest(size=size), self.admin() as cursor:
+                query = SQL("UPDATE api.file_contents SET {}")
+                cursor.execute(query.format(SQL(image.format(size))))
+                self.assertEqual(cursor.rowcount, 1)
+
+    def test_error_causes(self) -> None:
+        """Each fits, next to an error."""
+        for cause in RunErrorCause:
+            with self.subTest(cause=cause), self.admin() as cursor:
+                cursor.execute(
+                    "UPDATE api.runs SET status = 'failed', error_code = 'x',"
+                    " finished_at = now(), error_cause = %s",
+                    (cause.value,),
+                )
+                self.assertEqual(cursor.rowcount, 1)
 
     def test_runs(self) -> None:
         """Every status has its own columns."""
@@ -430,6 +491,7 @@ class ConstraintTest(DatabaseTestCase):
                 "chk_run_heartbeat": "status = 'running'",
                 "chk_run_finished": "status = 'canceled'",
                 "chk_run_error": "error_code = 'x'",
+                "chk_run_error_cause": "error_cause = 'rate_limited'",
                 "chk_run_cache_hit": "cache_hit = TRUE",
                 "chk_run_rendering": (
                     "status = 'failed', error_code = 'x', finished_at = now(),"

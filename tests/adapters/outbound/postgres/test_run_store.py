@@ -281,6 +281,42 @@ class ReadRunTest(RunStoreTestCase):
         )
 
 
+class LatestRunsTest(RunStoreTestCase):
+    """The newest run of each file."""
+
+    def test_newest_of_each_file(self) -> None:
+        """Whatever its state, and nothing for a file without runs or not asked for."""
+        self.create()
+        newest, _ = self.create(RunOptions("eng", "fra"))
+        newest = self.store.request_cancel(self.user_id, newest.id)
+        other = self.new_run(self.user_id, b"%PDF-other")
+        self.new_run(self.user_id, b"%PDF-not-asked-for")
+        unused = self.new_file(self.user_id, b"%PDF-unused")
+
+        latest = self.store.latest_runs(
+            self.user_id, [self.file_id, unused.id, other.file_id, uuid7()]
+        )
+
+        self.assertEqual(latest, {self.file_id: newest, other.file_id: other})
+
+    def test_files_of_others(self) -> None:
+        """Left out, also next to one's own."""
+        mine, _ = self.create()
+        theirs = self.new_run(self.new_user().id, b"%PDF-theirs")
+
+        self.assertEqual(
+            self.store.latest_runs(self.user_id, [self.file_id, theirs.file_id]),
+            {self.file_id: mine},
+        )
+        self.assertEqual(self.store.latest_runs(self.user_id, [theirs.file_id]), {})
+
+    def test_no_files(self) -> None:
+        """An empty page needs no runs."""
+        self.create()
+
+        self.assertEqual(self.store.latest_runs(self.user_id, []), {})
+
+
 class CancelTest(RunStoreTestCase):
     """Queued, running and finished runs."""
 

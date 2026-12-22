@@ -5,7 +5,12 @@ from uuid import UUID
 
 from translate_pdf_api.application import ports
 from translate_pdf_api.domain.llm import LlmSettings
-from translate_pdf_api.domain.run import RunError, RunEventType, RunOptions
+from translate_pdf_api.domain.run import (
+    RunError,
+    RunErrorCause,
+    RunEventType,
+    RunOptions,
+)
 
 from ..support.models import ModelTestCase, signatures_of
 
@@ -33,20 +38,25 @@ _METHODS = {
         "replace_settings",
     ],
     "KeyCipher": ["encrypt", "decrypt"],
+    "ModelCatalog": ["models"],
     "EndpointPolicy": ["allows"],
     "FileStore": [
         "add_file",
         "get_file",
         "list_files",
+        "storage_totals",
         "load_content",
         "stream_content",
         "delete_file",
+        "get_thumbnail",
+        "save_thumbnail",
     ],
-    "PdfInspector": ["count_pages"],
+    "PdfInspector": ["count_pages", "draw_thumbnail"],
     "RunStore": [
         "create_run",
         "get_run",
         "list_runs",
+        "latest_runs",
         "request_cancel",
         "list_events",
         "get_result",
@@ -81,6 +91,9 @@ _METHODS = {
 # What a use case hands to an adapter, or gets back, beyond the domain.
 _PARAMETERS = {
     ("FileStore", "add_file"): ["user_id", "name", "content", "page_count", "quota"],
+    ("FileStore", "list_files"): ["user_id", "limit", "before", "file_filter"],
+    ("FileStore", "stream_content"): ["user_id", "file_id", "part"],
+    ("FileStore", "save_thumbnail"): ["user_id", "file_id", "image"],
     ("LlmStore", "replace_credential"): ["user_id", "previous", "value", "key"],
     ("UserStore", "record_login_attempt"): ["username", "failed", "delay", "memory"],
     ("RunStore", "create_run"): [
@@ -91,6 +104,7 @@ _PARAMETERS = {
         "max_active",
     ],
     ("ExecutionStore", "complete"): ["claim", "cache_key", "sdk_run_id", "cache_hit"],
+    ("ExecutionStore", "fail"): ["claim", "error", "cause"],
     ("RunStore", "request_render"): [
         "user_id",
         "run_id",
@@ -230,6 +244,14 @@ class PortsTest(ModelTestCase):
         failure = ports.TranslationFailed(RunError.TIMED_OUT)
 
         self.assertEqual((failure.error, str(failure)), (RunError.TIMED_OUT, "timed_out"))
+        self.assertIsNone(failure.cause)
+        caused = ports.TranslationFailed(
+            RunError.OCR_FAILED, RunErrorCause.PROVIDER_AUTH_FAILED
+        )
+        self.assertEqual(
+            (caused.error, caused.cause, str(caused)),
+            (RunError.OCR_FAILED, RunErrorCause.PROVIDER_AUTH_FAILED, "ocr_failed"),
+        )
         for error in (ports.KeyUnreadable, ports.RunLost, ports.TranslationFailed):
             with self.subTest(error=error.__name__):
                 self.assertTrue(issubclass(error, Exception))
