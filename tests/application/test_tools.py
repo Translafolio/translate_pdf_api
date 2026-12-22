@@ -171,3 +171,32 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(self.adapter.run.await_count, 5)
         self.assertEqual(most, 2)
+
+    async def test_one_for_each_user(self) -> None:
+        """Someone who sends many still leaves room for the others."""
+        other = uuid7()
+        request = ToolRequest(MergePdfs(), (None,))
+        started, go_on = asyncio.Event(), asyncio.Event()
+
+        async def work(*_: object) -> None:
+            started.set()
+            await go_on.wait()
+
+        self.adapter.run.side_effect = work
+
+        async with asyncio.timeout(10), asyncio.TaskGroup() as group:
+            for _ in range(3):
+                group.create_task(self._run((None,), self.uploads[:1]))
+            await started.wait()
+            # Time for a second one of the same user to start, if it could.
+            await asyncio.sleep(0.05)
+            self.assertEqual(self.adapter.run.await_count, 1)
+            started.clear()
+            group.create_task(
+                self.tools.run(other, request, self.uploads[:1], self.result)
+            )
+            await started.wait()
+            self.assertEqual(self.adapter.run.await_count, 2)
+            go_on.set()
+
+        self.assertEqual(self.adapter.run.await_count, 4)

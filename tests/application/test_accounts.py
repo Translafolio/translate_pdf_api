@@ -134,6 +134,57 @@ class SignInTest(AccountsTestCase):
         self.assert_refused(caught.exception, ProblemCode.TOO_MANY_ATTEMPTS)
         self.users.create_session.assert_not_called()
 
+    def test_password_changed_meanwhile(self) -> None:
+        """The old password gets no session, even if it was right when it was checked."""
+        self.users.create_session.return_value = False
+
+        with self.assertRaises(ApplicationError) as caught:
+            self.accounts.sign_in("name", "password")
+
+        self.assert_refused(caught.exception, ProblemCode.INVALID_LOGIN)
+
+
+class ChangePasswordTest(AccountsTestCase):
+    """A new password for a signed-in user."""
+
+    def setUp(self) -> None:
+        """The user has a session."""
+        super().setUp()
+        self.session = Session(self.login.user_id, b"hash", NOW)
+        self.users.get_user.return_value = User(
+            self.login.user_id, "name", "a@example.com", NOW
+        )
+
+    def test_stores_only_the_hash(self) -> None:
+        """It replaces the hash that was checked."""
+        self.accounts.change_password(self.session, "password", "a new password")
+
+        self.passwords.verify.assert_called_once_with("password", "stored-hash")
+        self.passwords.hash.assert_called_once_with("a new password")
+        self.users.change_password.assert_called_once_with(
+            self.session, "stored-hash", self.passwords.hash.return_value
+        )
+
+    def test_needs_the_current_one(self) -> None:
+        """A token alone changes nothing, and a wrong try counts as a failure."""
+        self.passwords.verify.return_value = False
+
+        with self.assertRaises(ApplicationError) as caught:
+            self.accounts.change_password(self.session, "wrong", "a new password")
+
+        self.assert_refused(caught.exception, ProblemCode.INVALID_LOGIN)
+        self.assertTrue(self.users.record_login_attempt.call_args.kwargs["failed"])
+        self.users.change_password.assert_not_called()
+
+    def test_changed_meanwhile(self) -> None:
+        """Another request was first."""
+        self.users.change_password.return_value = False
+
+        with self.assertRaises(ApplicationError) as caught:
+            self.accounts.change_password(self.session, "password", "a new password")
+
+        self.assert_refused(caught.exception, ProblemCode.INVALID_LOGIN)
+
 
 class SessionTest(AccountsTestCase):
     """Using, ending and deleting."""
@@ -166,6 +217,14 @@ class SessionTest(AccountsTestCase):
         self.accounts.sign_out(session)
 
         self.users.delete_session.assert_called_once_with(b"hash")
+
+    def test_sign_out_everywhere(self) -> None:
+        """All sessions of the account."""
+        user_id = uuid7()
+
+        self.accounts.sign_out_everywhere(user_id)
+
+        self.users.delete_sessions.assert_called_once_with(user_id)
 
     def test_get_user(self) -> None:
         """The account of the ID."""
