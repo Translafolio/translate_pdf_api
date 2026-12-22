@@ -5,9 +5,14 @@ from unittest.mock import Mock
 from uuid import uuid7
 
 from translate_pdf_api.application.llm import LlmConfiguration
-from translate_pdf_api.application.ports import EndpointPolicy, KeyCipher, LlmStore
+from translate_pdf_api.application.ports import (
+    EndpointPolicy,
+    KeyCipher,
+    LlmStore,
+    ModelCatalog,
+)
 from translate_pdf_api.domain.errors import ApplicationError, ProblemCode
-from translate_pdf_api.domain.llm import CredentialInput, LlmProvider
+from translate_pdf_api.domain.llm import CredentialInput, KnownModel, LlmProvider
 
 from ..support.factories import credential, llm_settings
 
@@ -31,12 +36,27 @@ class LlmTestCase(unittest.TestCase):
         self.cipher = Mock(spec=KeyCipher)
         self.endpoints = Mock(spec=EndpointPolicy)
         self.endpoints.allows.return_value = True
-        self.llm = LlmConfiguration(self.store, self.cipher, self.endpoints)
+        self.catalog = Mock(spec=ModelCatalog)
+        self.llm = LlmConfiguration(
+            self.store, self.cipher, self.endpoints, self.catalog
+        )
         self.user_id = uuid7()
 
     def assert_refused(self, caught: ApplicationError, code: ProblemCode) -> None:
         """Check the code of a refusal."""
         self.assertEqual(caught.code, code)
+
+
+class KnownModelsTest(LlmTestCase):
+    """Suggestions for model names."""
+
+    def test_known_models(self) -> None:
+        """Those of the provider, in the catalogue's order."""
+        models = (KnownModel("a", True, 1000, 100), KnownModel("b", False, None, None))
+        self.catalog.models.return_value = models
+
+        self.assertEqual(self.llm.known_models(LlmProvider.GROQ), list(models))
+        self.catalog.models.assert_called_once_with(LlmProvider.GROQ)
 
 
 class CredentialTest(LlmTestCase):
