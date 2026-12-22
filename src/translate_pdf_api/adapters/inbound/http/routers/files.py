@@ -120,7 +120,7 @@ async def upload_file(
                 session.user_id, name, Path(body.name)
             )
     if is_new:
-        return FileBody.from_domain(file, None)
+        return FileBody.from_domain(file, None, 0)
     response.status_code = 200
     described = await asyncio.to_thread(_describe, services, session.user_id, [file])
     return described[0]
@@ -199,8 +199,13 @@ async def get_file_thumbnail(
 def _describe(
     services: Services, user_id: UUID, files: list[StoredFile]
 ) -> list[FileBody]:
-    latest = services.runs.latest_runs(user_id, [file.id for file in files])
-    return [FileBody.from_domain(file, latest.get(file.id)) for file in files]
+    file_ids = [file.id for file in files]
+    latest = services.runs.latest_runs(user_id, file_ids)
+    translated = services.runs.translated_pages(user_id, file_ids)
+    return [
+        FileBody.from_domain(file, latest.get(file.id), translated.get(file.id, 0))
+        for file in files
+    ]
 
 
 def _read_range(value: str | None) -> tuple[int | None, int | None] | None:

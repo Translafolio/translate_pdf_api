@@ -1,6 +1,6 @@
 """Runs and events, as their owner sees them."""
 
-from uuid import uuid7
+from uuid import UUID, uuid7
 
 from translate_pdf_api.adapters.outbound.postgres.execution_store import (
     PostgresExecutionStore,
@@ -315,6 +315,58 @@ class LatestRunsTest(RunStoreTestCase):
         self.create()
 
         self.assertEqual(self.store.latest_runs(self.user_id, []), {})
+
+
+class TranslatedPagesTest(RunStoreTestCase):
+    """How much of each file its completed runs translated."""
+
+    def _complete(self, pages: tuple[int, ...] | None) -> None:
+        """Translate some pages of the file, or all."""
+        run, _ = self.create(RunOptions("eng", "es-MX", pages=pages, no_cache=True))
+        key = self.cache_pdf(b"%PDF-" + run.id.bytes)
+        self.executions.complete(self.claim(run), key, None, cache_hit=False)
+
+    def _count(self) -> dict[UUID, int]:
+        return self.store.translated_pages(self.user_id, [self.file_id])
+
+    def test_only_completed_runs(self) -> None:
+        """A queued or failed run adds nothing, and takes nothing away."""
+        failed, _ = self.create()
+        self.assertEqual(self._count(), {})
+        self.executions.fail(self.claim(failed), RunError.TIMED_OUT)
+        self.assertEqual(self._count(), {})
+
+        self._complete((2,))
+        self.create()
+
+        self.assertEqual(self._count(), {self.file_id: 1})
+
+    def test_each_page_once(self) -> None:
+        """Runs of the same page, of another one and of all pages."""
+        self._complete((2,))
+        self._complete((2,))
+        self.assertEqual(self._count(), {self.file_id: 1})
+        self._complete((1,))
+        self.assertEqual(self._count(), {self.file_id: 2})
+        self._complete(None)
+        self.assertEqual(self._count(), {self.file_id: 2})
+
+    def test_while_rendering_again(self) -> None:
+        """The run keeps its result."""
+        run, _ = self.completed_run(self.user_id, b"%PDF-rendered")
+        self.store.request_render(self.user_id, run.id, None, 3, _QUOTA)
+
+        self.assertEqual(
+            self.store.translated_pages(self.user_id, [run.file_id]), {run.file_id: 2}
+        )
+
+    def test_files_of_others(self) -> None:
+        """Left out."""
+        theirs, _ = self.completed_run(self.new_user().id, b"%PDF-theirs")
+
+        self.assertEqual(
+            self.store.translated_pages(self.user_id, [theirs.file_id]), {}
+        )
 
 
 class CancelTest(RunStoreTestCase):

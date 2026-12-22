@@ -57,6 +57,7 @@ _METHODS = {
         "get_run",
         "list_runs",
         "latest_runs",
+        "translated_pages",
         "request_cancel",
         "list_events",
         "get_result",

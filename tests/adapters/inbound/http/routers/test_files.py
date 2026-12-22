@@ -36,10 +36,12 @@ class FileRoutesTest(ApiTestCase):
             "name": "a.pdf",
             "size_bytes": 16,
             "page_count": 2,
+            "translated_pages": 0,
             "created_at": "2026-01-02T03:04:05Z",
             "latest_run": None,
         }
         self.runs.latest_runs.return_value = {}
+        self.runs.translated_pages.return_value = {}
         self.uploaded: list[tuple[UUID, str, bytes]] = []
         self.is_new = True
 
@@ -52,10 +54,12 @@ class FileRoutesTest(ApiTestCase):
         self.files.upload.side_effect = upload
 
     def _add_run(self) -> None:
-        """Give the file a run, and expect it in the body."""
+        """Give the file a run with one page, and expect both in the body."""
         latest = run()
         self.runs.latest_runs.return_value = {self.file.id: latest}
+        self.runs.translated_pages.return_value = {self.file.id: 1}
         self.body["latest_run"] = RunBody.from_domain(latest).model_dump(mode="json")
+        self.body["translated_pages"] = 1
 
     def _upload(
         self,
@@ -101,7 +105,13 @@ class FileRoutesTest(ApiTestCase):
         self.assertEqual(
             response.json()["items"],
             [
-                self.body | {"id": str(other.id), "name": "b.pdf", "latest_run": None},
+                self.body
+                | {
+                    "id": str(other.id),
+                    "name": "b.pdf",
+                    "translated_pages": 0,
+                    "latest_run": None,
+                },
                 self.body,
             ],
         )

@@ -1161,12 +1161,15 @@ components:
     File:
       type: object
       additionalProperties: false
-      required: [id, name, size_bytes, page_count, created_at, latest_run]
+      required: [id, name, size_bytes, page_count, translated_pages, created_at, latest_run]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
         size_bytes: { type: integer }
         page_count: { type: integer }
+        translated_pages:
+          type: integer
+          description: How many of its pages are in the result of at least one completed run.
         created_at: { type: string, format: date-time }
         latest_run:
           description: The file's newest run, or null when it has none.

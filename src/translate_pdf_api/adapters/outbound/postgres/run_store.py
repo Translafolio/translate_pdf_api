@@ -126,6 +126,33 @@ class PostgresRunStore:
             runs = _load_runs(cursor, user_id, [row[0] for row in cursor.fetchall()])
         return {run.file_id: run for run in runs}
 
+    def translated_pages(self, user_id: UUID, file_ids: list[UUID]) -> dict[UUID, int]:
+        """Count the pages of each file that are in the result of a completed run.
+
+        A page counts once, however many runs translated it. A run whose pages are
+        rendered again keeps its result, so it counts too.
+        """
+        with self._database.transaction() as cursor:
+            cursor.execute(
+                """
+                SELECT f.id,
+                       CASE WHEN bool_or(r.options -> 'pages' = 'null'::jsonb)
+                            THEN c.page_count ELSE count(DISTINCT chosen.page) END
+                FROM api.runs r
+                JOIN api.files f ON f.id = r.file_id
+                JOIN api.file_contents c ON c.sha256 = f.content_sha256
+                LEFT JOIN LATERAL jsonb_array_elements(
+                    CASE jsonb_typeof(r.options -> 'pages')
+                        WHEN 'array' THEN r.options -> 'pages' ELSE '[]'::jsonb END
+                ) AS chosen(page) ON TRUE
+                WHERE f.owner_id = %s AND r.file_id = ANY(%s)
+                  AND (r.status = 'completed' OR r.rendering)
+                GROUP BY f.id, c.page_count
+                """,
+                (user_id, file_ids),
+            )
+            return dict(cursor.fetchall())
+
     def request_cancel(self, user_id: UUID, run_id: UUID) -> Run:
         """Cancel a queued run, or ask for a running one to be stopped."""
         with self._database.transaction() as cursor:

@@ -121,6 +121,17 @@ class RunsTest(unittest.TestCase):
         self.assertEqual(self.runs.latest_runs(self.user_id, []), {})
         self.store.latest_runs.assert_not_called()
 
+    def test_translated_pages(self) -> None:
+        """All files are looked up at once, and an empty page needs no query."""
+        file_ids = [uuid7(), uuid7()]
+
+        self.assertEqual(self.runs.translated_pages(self.user_id, []), {})
+        self.assertIs(
+            self.runs.translated_pages(self.user_id, file_ids),
+            self.store.translated_pages.return_value,
+        )
+        self.store.translated_pages.assert_called_once_with(self.user_id, file_ids)
+
     def test_cancel(self) -> None:
         """A running one is told to stop; a queued one is already over."""
         running = run(RunStatus.RUNNING)

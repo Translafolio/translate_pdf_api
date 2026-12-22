@@ -17,17 +17,21 @@ class FileBody(Schema):
     name: str
     size_bytes: int
     page_count: int
+    translated_pages: int
     created_at: datetime
     latest_run: RunBody | None
 
     @classmethod
-    def from_domain(cls, file: StoredFile, latest_run: Run | None) -> Self:
-        """Describe a file and its newest run."""
+    def from_domain(
+        cls, file: StoredFile, latest_run: Run | None, translated_pages: int
+    ) -> Self:
+        """Describe a file, its newest run and how much of it is translated."""
         return cls(
             id=file.id,
             name=file.name,
             size_bytes=file.size_bytes,
             page_count=file.page_count,
+            translated_pages=translated_pages,
             created_at=file.created_at,
             latest_run=None if latest_run is None else RunBody.from_domain(latest_run),
         )

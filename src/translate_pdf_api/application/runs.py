@@ -68,6 +68,12 @@ class Runs:
             return {}
         return self._store.latest_runs(user_id, file_ids)
 
+    def translated_pages(self, user_id: UUID, file_ids: list[UUID]) -> dict[UUID, int]:
+        """Count the translated pages of each of these files that has some, by file."""
+        if not file_ids:
+            return {}
+        return self._store.translated_pages(user_id, file_ids)
+
     def get(self, user_id: UUID, run_id: UUID) -> Run:
         """Return one of the user's runs."""
         return self._store.get_run(user_id, run_id)

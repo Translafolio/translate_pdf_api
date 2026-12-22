@@ -297,6 +297,10 @@ class RunStore(Protocol):
         """Return the newest run of each of these files that has one, by file."""
         ...
 
+    def translated_pages(self, user_id: UUID, file_ids: list[UUID]) -> dict[UUID, int]:
+        """Count the pages of each file that are in the result of a completed run."""
+        ...
+
     def request_cancel(self, user_id: UUID, run_id: UUID) -> Run:
         """Cancel a queued run, or ask for a running one to be stopped."""
         ...

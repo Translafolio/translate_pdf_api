@@ -26,7 +26,15 @@ class FileBodyTest(SchemaTestCase):
         """No content hash ever."""
         self.assert_fields(
             FileBody,
-            ["id", "name", "size_bytes", "page_count", "created_at", "latest_run"],
+            [
+                "id",
+                "name",
+                "size_bytes",
+                "page_count",
+                "translated_pages",
+                "created_at",
+                "latest_run",
+            ],
             {},
         )
         self.assert_fields(FilePageBody, ["items", "next_cursor"], {})
@@ -36,12 +44,13 @@ class FileBodyTest(SchemaTestCase):
         file = StoredFile(uuid7(), "a.pdf", 10, 2, NOW)
 
         self.assertEqual(
-            FileBody.from_domain(file, None).model_dump(),
+            FileBody.from_domain(file, None, 1).model_dump(),
             {
                 "id": file.id,
                 "name": "a.pdf",
                 "size_bytes": 10,
                 "page_count": 2,
+                "translated_pages": 1,
                 "created_at": NOW,
                 "latest_run": None,
             },
@@ -51,7 +60,7 @@ class FileBodyTest(SchemaTestCase):
         """The run looks like it does on its own."""
         latest = run()
 
-        body = FileBody.from_domain(StoredFile(uuid7(), "a.pdf", 10, 2, NOW), latest)
+        body = FileBody.from_domain(StoredFile(uuid7(), "a.pdf", 10, 2, NOW), latest, 0)
 
         self.assertEqual(body.latest_run, RunBody.from_domain(latest))
 
