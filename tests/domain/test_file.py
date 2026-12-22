@@ -75,6 +75,7 @@ class FileModelsTest(ModelTestCase):
                 "translated_bytes": int,
                 "in_progress_bytes": int,
                 "edited_bytes": int,
+                "extracted_bytes": int,
             },
         )
         self.assert_dataclass(

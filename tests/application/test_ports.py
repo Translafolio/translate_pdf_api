@@ -157,6 +157,7 @@ _PARAMETERS = {
         "options",
         "ocr_model",
         "max_active",
+        "quota",
     ],
     ("EditStore", "save_edit"): ["user_id", "run_id", "block_id", "text"],
     ("Translator", "translate"): ["user_id", "content", "options", "models"],

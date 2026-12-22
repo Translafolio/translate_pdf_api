@@ -9,7 +9,7 @@ from ....domain.file import StorageQuota, StorageTotals
 
 
 def storage_usage(cursor: Cursor, user_id: UUID) -> tuple[int, int]:
-    """Return how many files the user has, and the bytes of those and edited PDFs.
+    """Return how many files the user has, and the bytes of all that the quota counts.
 
     Files count in full even when their content is shared. A smaller number would
     reveal that someone else has the same PDF.
@@ -26,6 +26,12 @@ def storage_usage(cursor: Cursor, user_id: UUID) -> tuple[int, int]:
                 SELECT COALESCE(sum(e.size_bytes), 0)
                 FROM api.edited_results e
                     JOIN api.runs r ON r.id = e.run_id
+                    JOIN api.files f ON f.id = r.file_id
+                WHERE f.owner_id = %(user)s
+            ) + (
+                SELECT COALESCE(sum(p.size_bytes), 0)
+                FROM api.extracted_pages p
+                    JOIN api.runs r ON r.id = p.run_id
                     JOIN api.files f ON f.id = r.file_id
                 WHERE f.owner_id = %(user)s
             )
@@ -68,6 +74,13 @@ def storage_totals(cursor: Cursor, user_id: UUID) -> StorageTotals:
                     JOIN api.runs r ON r.id = e.run_id
                     JOIN api.files f ON f.id = r.file_id
                 WHERE f.owner_id = %(user)s
+            ),
+            (
+                SELECT COALESCE(sum(p.size_bytes), 0)
+                FROM api.extracted_pages p
+                    JOIN api.runs r ON r.id = p.run_id
+                    JOIN api.files f ON f.id = r.file_id
+                WHERE f.owner_id = %(user)s
             )
         """,
         {"user": user_id},
@@ -75,15 +88,24 @@ def storage_totals(cursor: Cursor, user_id: UUID) -> StorageTotals:
     row = cursor.fetchone()
     if row is None:
         raise RuntimeError("The database did not count the storage")
-    files, pages, file_bytes, translated, in_progress, edited = (int(v) for v in row)
+    files, pages, file_bytes, translated, in_progress, edited, extracted = (
+        int(value) for value in row
+    )
     return StorageTotals(
         file_count=files,
         page_count=pages,
-        used_bytes=file_bytes + edited,
+        used_bytes=file_bytes + edited + extracted,
         translated_bytes=translated,
         in_progress_bytes=in_progress,
         edited_bytes=edited,
+        extracted_bytes=extracted,
     )
+
+
+def check_not_full(cursor: Cursor, user_id: UUID, quota: StorageQuota) -> None:
+    """Raise when nothing more fits, before making something of unknown size."""
+    if quota.is_full(storage_usage(cursor, user_id)[1]):
+        raise storage_full(quota)
 
 
 def storage_full(quota: StorageQuota) -> ApplicationError:

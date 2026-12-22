@@ -466,7 +466,7 @@ class TotalsTest(FileStoreTestCase):
         self.add(self.new_user().id, b"%PDF-333")
 
         self.assertEqual(
-            self.store.storage_totals(self.user_id), StorageTotals(2, 6, 13, 0, 0, 0)
+            self.store.storage_totals(self.user_id), StorageTotals(2, 6, 13, 0, 0, 0, 0)
         )
 
 

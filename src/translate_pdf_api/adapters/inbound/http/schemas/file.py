@@ -57,6 +57,7 @@ class StorageUsageBody(Schema):
     translated_bytes: int
     in_progress_bytes: int
     edited_bytes: int
+    extracted_bytes: int
 
     @classmethod
     def from_domain(cls, usage: StorageUsage) -> Self:
@@ -71,4 +72,5 @@ class StorageUsageBody(Schema):
             translated_bytes=totals.translated_bytes,
             in_progress_bytes=totals.in_progress_bytes,
             edited_bytes=totals.edited_bytes,
+            extracted_bytes=totals.extracted_bytes,
         )

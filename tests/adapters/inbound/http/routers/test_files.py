@@ -192,7 +192,7 @@ class FileRoutesTest(ApiTestCase):
     def test_usage(self) -> None:
         """What the user stores, next to the limits."""
         self.files.usage.return_value = StorageUsage(
-            StorageTotals(1, 2, 30, 4, 5, 6), StorageQuota(70, 8)
+            StorageTotals(1, 2, 30, 4, 5, 6, 7), StorageQuota(70, 8)
         )
 
         response = self.client.get("/v1/users/me/usage", headers=AUTHORIZATION)
@@ -209,6 +209,7 @@ class FileRoutesTest(ApiTestCase):
                 "translated_bytes": 4,
                 "in_progress_bytes": 5,
                 "edited_bytes": 6,
+                "extracted_bytes": 7,
             },
         )
         self.files.usage.assert_called_once_with(self.session.user_id)

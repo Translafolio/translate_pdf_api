@@ -380,14 +380,17 @@ CREATE INDEX idx_run_event_unpublished
     ON api.run_events (created_at) WHERE published_at IS NULL;
 
 
--- The text that a completed text extraction read, by the page's number in the file.
+-- The text that a completed text extraction read, by the page's number in the file. It
+-- counts toward its owner's storage.
 CREATE TABLE api.extracted_pages (
     run_id UUID NOT NULL REFERENCES api.runs (id) ON DELETE CASCADE,
     page INTEGER NOT NULL,
     text TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL GENERATED ALWAYS AS (octet_length(text)) STORED,
 
     PRIMARY KEY (run_id, page),
-    CONSTRAINT chk_extracted_page CHECK (page BETWEEN 1 AND 1500)
+    CONSTRAINT chk_extracted_page CHECK (page BETWEEN 1 AND 1500),
+    CONSTRAINT chk_extracted_text CHECK (char_length(text) <= 100000)
 );
 
 -- Tokens that LLM providers reported, one row per run, step and UTC day. It outlives

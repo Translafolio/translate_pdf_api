@@ -13,7 +13,7 @@ from translate_pdf_api.application.ports import (
 )
 from translate_pdf_api.application.text_extractions import TextExtractions
 from translate_pdf_api.domain.errors import ApplicationError, ProblemCode
-from translate_pdf_api.domain.file import StoredFile
+from translate_pdf_api.domain.file import StorageQuota, StoredFile
 from translate_pdf_api.domain.llm import LlmSettings, LlmStepSettings
 from translate_pdf_api.domain.run import MAX_ACTIVE_RUNS, OcrEngine, RunStatus
 from translate_pdf_api.domain.text_extraction import TextExtractionOptions
@@ -31,8 +31,14 @@ class TextExtractionsTest(unittest.TestCase):
         self.llm = Mock(spec=LlmConfiguration)
         self.glossary = Mock(spec=Glossary)
         self.messenger = Mock(spec=Messenger)
+        self.quota = StorageQuota(100)
         self.extractions = TextExtractions(
-            self.store, self.files, self.llm, self.glossary, self.messenger
+            self.store,
+            self.files,
+            self.llm,
+            self.glossary,
+            self.messenger,
+            self.quota,
         )
         self.user_id = uuid7()
         self.file = StoredFile(uuid7(), "a.pdf", 10, 3, NOW)
@@ -51,7 +57,7 @@ class TextExtractionsTest(unittest.TestCase):
         self.glossary.check_language.assert_called_once_with("language", "eng")
         self.llm.settings_for_run.assert_not_called()
         self.store.create_extraction.assert_called_once_with(
-            self.user_id, self.file.id, options, None, MAX_ACTIVE_RUNS
+            self.user_id, self.file.id, options, None, MAX_ACTIVE_RUNS, self.quota
         )
         self.messenger.events_saved.assert_called_once_with()
 

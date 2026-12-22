@@ -2,6 +2,7 @@
 
 from uuid import UUID
 
+from ..domain.file import StorageQuota
 from ..domain.llm import LlmStep, LlmStepSettings
 from ..domain.run import MAX_ACTIVE_RUNS, OcrEngine
 from ..domain.text_extraction import (
@@ -24,12 +25,14 @@ class TextExtractions:
         llm: LlmConfiguration,
         glossary: Glossary,
         messenger: Messenger,
+        quota: StorageQuota,
     ) -> None:
         self._store = store
         self._files = files
         self._llm = llm
         self._glossary = glossary
         self._messenger = messenger
+        self._quota = quota
 
     def start(
         self, user_id: UUID, file_id: UUID, options: TextExtractionOptions
@@ -44,6 +47,7 @@ class TextExtractions:
             options,
             self._ocr_model(user_id, options.ocr_engine),
             MAX_ACTIVE_RUNS,
+            self._quota,
         )
         if is_new:
             self._messenger.events_saved()

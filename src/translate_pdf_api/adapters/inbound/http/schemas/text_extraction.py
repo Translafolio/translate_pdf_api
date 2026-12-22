@@ -1,10 +1,10 @@
 """Bodies about text extractions and the text they read."""
 
 from datetime import datetime
-from typing import Self
+from typing import Annotated, Self
 from uuid import UUID
 
-from pydantic import StrictBool
+from pydantic import Field, StrictBool
 
 from .....domain.run import (
     DocumentType,
@@ -15,6 +15,7 @@ from .....domain.run import (
     RunStatus,
 )
 from .....domain.text_extraction import (
+    MAX_PAGE_TEXT_LENGTH,
     ExtractedPage,
     TextExtraction,
     TextExtractionOptions,
@@ -106,7 +107,7 @@ class ExtractedPageBody(Schema):
     """The text of one page of the PDF."""
 
     page: int
-    text: str
+    text: Annotated[str, Field(max_length=MAX_PAGE_TEXT_LENGTH)]
 
     @classmethod
     def from_domain(cls, page: ExtractedPage) -> Self:

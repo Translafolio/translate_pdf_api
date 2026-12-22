@@ -24,6 +24,7 @@ from translate_pdf_api.domain.run import (
     RunStatus,
     RunStepName,
 )
+from translate_pdf_api.domain.text_extraction import MAX_PAGE_TEXT_LENGTH
 
 from ..support.database import DatabaseTestCase, connect
 
@@ -39,6 +40,7 @@ _COLUMNS = {
         "run_id": "uuid",
         "page": "int4",
         "text": "text",
+        "size_bytes": "int4",
     },
     "file_contents": {
         "sha256": "bytea",
@@ -163,6 +165,7 @@ _COLUMNS = {
 _CONSTRAINTS = [
     "chk_edited_result_header",
     "chk_extracted_page",
+    "chk_extracted_text",
     "chk_file_content_header",
     "chk_file_content_pages",
     "chk_file_content_sha256_len",
@@ -627,11 +630,20 @@ class ConstraintTest(DatabaseTestCase):
             self.assertEqual(cursor.fetchone(), (len(b"%PDF-edited"),))
 
     def test_extracted_pages(self) -> None:
-        """Pages that a file can have."""
+        """Pages that a file can have, with as much text as the code keeps."""
         for page in (0, 1501):
             self.assert_violates(
                 "extracted_pages", {"chk_extracted_page": f"page = {page}"}
             )
+        text = "text = repeat('é', {})"
+        self.assert_violates(
+            "extracted_pages",
+            {"chk_extracted_text": text.format(MAX_PAGE_TEXT_LENGTH + 1)},
+        )
+        with self.admin() as cursor:
+            query = SQL("UPDATE api.extracted_pages SET {} RETURNING size_bytes")
+            cursor.execute(query.format(SQL(text.format(MAX_PAGE_TEXT_LENGTH))))
+            self.assertEqual(cursor.fetchone(), (2 * MAX_PAGE_TEXT_LENGTH,))
 
     def test_events(self) -> None:
         """Steps and pages only where they belong."""

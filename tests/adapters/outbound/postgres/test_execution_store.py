@@ -50,6 +50,7 @@ from translate_pdf_api.domain.run import (
     StepStatus,
 )
 from translate_pdf_api.domain.text_extraction import (
+    MAX_PAGE_TEXT_LENGTH,
     ExtractedPage,
     TextExtractionOptions,
 )
@@ -520,7 +521,7 @@ class PostgresExtractionWriteTest(DatabaseTestCase):
         self.options = TextExtractionOptions("eng", ocr_engine=OcrEngine.LLM_OCR)
         self.model = LlmStepSettings(uuid4(), "model")
         extraction, _ = self.extractions.create_extraction(
-            self.user_id, self.file_id, self.options, self.model, 3
+            self.user_id, self.file_id, self.options, self.model, 3, StorageQuota(1024)
         )
         self.extraction_id = extraction.id
 
@@ -571,6 +572,27 @@ class PostgresExtractionWriteTest(DatabaseTestCase):
         )
         with self.assertRaises(RunLost):
             self.store.complete_extraction(claim, [], sdk_run_id, cache_hit=True)
+
+    def test_long_text(self) -> None:
+        """Only its start is kept, by characters and not by bytes."""
+        for length in (MAX_PAGE_TEXT_LENGTH, MAX_PAGE_TEXT_LENGTH + 1):
+            with self.subTest(length=length):
+                extraction = self.new_extraction(self.user_id, self.file_id)
+                claim = self.store.claim(extraction.id)
+                if not isinstance(claim, ExtractionClaim):
+                    self.fail("The extraction was not queued")
+
+                self.store.complete_extraction(
+                    claim,
+                    [ExtractedPage(1, "é" * length)],
+                    self.sdk_run(),
+                    cache_hit=False,
+                )
+
+                self.assertEqual(
+                    self.extractions.list_pages(self.user_id, extraction.id, 0, 1),
+                    [ExtractedPage(1, "é" * MAX_PAGE_TEXT_LENGTH)],
+                )
 
     def test_replaced_worker_writes_nothing(self) -> None:
         """Its text would mix with that of the new attempt."""

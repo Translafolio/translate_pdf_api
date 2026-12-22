@@ -39,7 +39,7 @@ from .run_rows import (
     options_from_json,
     options_to_json,
 )
-from .storage_usage import storage_full, storage_usage
+from .storage_usage import check_not_full
 from .token_usage_rows import load_run_usage
 
 _KIND = RunKind.TRANSLATION
@@ -247,8 +247,7 @@ class PostgresRunStore:
                 raise _result_unavailable()
             check_active_runs(cursor, user_id, max_active)
             # The new PDF's size is not known yet. It may go over by one PDF.
-            if quota.is_full(storage_usage(cursor, user_id)[1]):
-                raise storage_full(quota)
+            check_not_full(cursor, user_id, quota)
             cursor.execute(
                 """
                 UPDATE api.runs SET

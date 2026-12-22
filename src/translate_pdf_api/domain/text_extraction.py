@@ -15,6 +15,9 @@ from .run import (
     RunStep,
 )
 
+# Characters kept of one page. Far more than fits on a readable one.
+MAX_PAGE_TEXT_LENGTH = 100_000
+
 
 @dataclass(frozen=True)
 class TextExtractionOptions:

@@ -14,6 +14,7 @@ from translate_pdf_api.domain.run import (
     RunStep,
 )
 from translate_pdf_api.domain.text_extraction import (
+    MAX_PAGE_TEXT_LENGTH,
     ExtractedPage,
     TextExtraction,
     TextExtractionOptions,
@@ -66,5 +67,6 @@ class TextExtractionModelsTest(ModelTestCase):
         )
 
     def test_page(self) -> None:
-        """A page's number in the file and its text."""
+        """A page's number in the file and its text, of which a part is kept."""
+        self.assertEqual(MAX_PAGE_TEXT_LENGTH, 100_000)
         self.assert_dataclass(ExtractedPage, {"page": int, "text": str})

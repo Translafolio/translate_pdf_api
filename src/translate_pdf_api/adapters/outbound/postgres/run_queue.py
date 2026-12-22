@@ -11,6 +11,7 @@ from psycopg2.extensions import cursor as Cursor
 from psycopg2.extras import Json
 
 from ....domain.errors import ApplicationError, ProblemCode, not_found
+from ....domain.file import StorageQuota
 from ....domain.run import (
     EventDetails,
     RunEvent,
@@ -27,6 +28,7 @@ from .run_rows import (
     finish_run,
     insert_event,
 )
+from .storage_usage import check_not_full
 
 
 def take_turn(cursor: Cursor, user_id: UUID) -> None:
@@ -63,8 +65,13 @@ def queue_run(
     options: OptionsJson | ExtractionOptionsJson,
     llm: dict[str, StepSettingsJson],
     max_active: int,
+    quota: StorageQuota | None = None,
 ) -> tuple[UUID, bool]:
-    """Queue a run, unless an unfinished one does the same, and tell if it is new."""
+    """Queue a run, unless an unfinished one does the same, and tell if it is new.
+
+    With a quota, a new run needs storage that is not full yet. The size of what it will
+    store is not known, so it may go over.
+    """
     take_turn(cursor, user_id)
     cursor.execute(
         "SELECT 1 FROM api.files WHERE owner_id = %s AND id = %s", (user_id, file_id)
@@ -87,6 +94,8 @@ def queue_run(
         if existing is not None:
             return existing[0], False
     check_active_runs(cursor, user_id, max_active)
+    if quota is not None:
+        check_not_full(cursor, user_id, quota)
     run_id = uuid7()
     cursor.execute(
         """

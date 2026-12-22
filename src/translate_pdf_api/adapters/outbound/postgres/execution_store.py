@@ -25,7 +25,7 @@ from ....domain.run import (
     RunKind,
     RunStatus,
 )
-from ....domain.text_extraction import ExtractedPage
+from ....domain.text_extraction import MAX_PAGE_TEXT_LENGTH, ExtractedPage
 from ....domain.token_usage import TokenUsage
 from .database import Database
 from .extraction_rows import extraction_options_from_json, ocr_model_from_json
@@ -307,5 +307,9 @@ def _requeue(cursor: Cursor, run_id: UUID) -> None:
 
 
 def _storable(text: str) -> str:
-    """Leave out what a PDF's text can hold but PostgreSQL can't: NUL and surrogates."""
-    return text.replace("\0", "").encode("utf-8", "ignore").decode("utf-8")
+    """Leave out what a PDF's text can hold but PostgreSQL can't: NUL and surrogates.
+
+    Text past the limit is cut off, as a small PDF can hold any amount of it.
+    """
+    clean = text.replace("\0", "").encode("utf-8", "ignore").decode("utf-8")
+    return clean[:MAX_PAGE_TEXT_LENGTH]

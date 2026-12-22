@@ -15,6 +15,7 @@ from translate_pdf_api.application.ports import (
     TextExtractionStore,
 )
 from translate_pdf_api.domain.errors import ApplicationError, ProblemCode
+from translate_pdf_api.domain.file import StorageQuota
 from translate_pdf_api.domain.llm import LlmStepSettings
 from translate_pdf_api.domain.run import (
     EventDetails,
@@ -38,6 +39,7 @@ from ....support.models import ModelTestCase
 
 _OPTIONS = TextExtractionOptions("eng")
 _LLM_OPTIONS = TextExtractionOptions("eng", ocr_engine=OcrEngine.LLM_OCR)
+_QUOTA = StorageQuota(1024)
 
 
 class ExtractionStoreTestCase(DatabaseTestCase):
@@ -56,10 +58,11 @@ class ExtractionStoreTestCase(DatabaseTestCase):
         options: TextExtractionOptions = _OPTIONS,
         model: LlmStepSettings | None = None,
         max_active: int = 3,
+        quota: StorageQuota = _QUOTA,
     ) -> tuple[TextExtraction, bool]:
         """Queue an extraction of the file."""
         return self.store.create_extraction(
-            self.user_id, self.file_id, options, model, max_active
+            self.user_id, self.file_id, options, model, max_active, quota
         )
 
     def claim(self, extraction: TextExtraction) -> ExtractionClaim:
@@ -151,7 +154,30 @@ class CreateExtractionTest(ExtractionStoreTestCase):
             _OPTIONS,
             None,
             3,
+            _QUOTA,
         )
+
+    def test_full_storage(self) -> None:
+        """The text read before counts, and an unfinished extraction is still found."""
+        self.completed_extraction(self.user_id, self.file_id)
+        used = len(b"%PDF-content") + len("one") + len("two")
+
+        self.assert_refused(
+            ProblemCode.STORAGE_FULL, self.create, quota=StorageQuota(used)
+        )
+        extraction, is_new = self.create(quota=StorageQuota(used + 1))
+        self.assertTrue(is_new)
+        self.assertEqual(self.create(quota=StorageQuota(used)), (extraction, False))
+
+    def test_deleting_one_frees_its_text(self) -> None:
+        """The file does not have to go."""
+        extraction = self.completed_extraction(self.user_id, self.file_id)
+        full = StorageQuota(len(b"%PDF-content") + 1)
+        self.assert_refused(ProblemCode.STORAGE_FULL, self.create, quota=full)
+
+        self.store.delete_extraction(self.user_id, extraction.id)
+
+        self.assertTrue(self.create(quota=full)[1])
 
 
 class ReadExtractionTest(ExtractionStoreTestCase):

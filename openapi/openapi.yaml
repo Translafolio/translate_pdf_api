@@ -116,7 +116,8 @@ paths:
       summary: Show your storage and its limits
       description: |
         `used_bytes` is what the quota counts: every file in full, even when its content is
-        shared, and edited PDFs. Uploads and renders that don't fit fail with `storage_full`.
+        shared, edited PDFs and extracted text. Uploads, renders and text extractions that
+        don't fit fail with `storage_full`.
 
         `translated_bytes` and `in_progress_bytes` split the files by their latest run:
         `completed`, and `queued` or `running`. The rest of the files' bytes have no run, or a
@@ -558,6 +559,9 @@ paths:
         `ocr` model of your saved LLM settings (`llm_settings_required`); the other engines
         need no settings. It counts toward the unfinished runs of your account
         (`too_many_active_runs`).
+
+        The text counts toward your storage, like your files, until you delete the
+        extraction or the file. Refused when your storage is full (`storage_full`).
 
         When an unfinished extraction of this file already has the same options and model,
         that one is returned instead, with status 200. This does not apply to one that is
@@ -1766,7 +1770,7 @@ components:
       type: object
       additionalProperties: false
       required:
-        [file_count, max_files, page_count, used_bytes, max_bytes, translated_bytes, in_progress_bytes, edited_bytes]
+        [file_count, max_files, page_count, used_bytes, max_bytes, translated_bytes, in_progress_bytes, edited_bytes, extracted_bytes]
       properties:
         file_count: { type: integer }
         max_files: { type: integer }
@@ -1776,6 +1780,7 @@ components:
         translated_bytes: { type: integer }
         in_progress_bytes: { type: integer }
         edited_bytes: { type: integer, description: Edited PDFs of your runs. }
+        extracted_bytes: { type: integer, description: Text of your text extractions. }
     FilePage:
       type: object
       additionalProperties: false
@@ -2091,7 +2096,7 @@ components:
       required: [page, text]
       properties:
         page: { type: integer, description: The page's number in the uploaded PDF. }
-        text: { type: string, description: "In reading order, with a blank line between blocks. Empty for a page without text." }
+        text: { type: string, maxLength: 100000, description: "In reading order, with a blank line between blocks. Empty for a page without text. Longer text is cut off." }
 
     ToolInput:
       type: object

@@ -81,8 +81,9 @@ class StorageQuota:
 class StorageTotals:
     """What one user's storage holds.
 
-    `used_bytes` is what the quota counts: every file in full, and edited PDFs. The
-    other byte counts split the files by the status of their latest run.
+    `used_bytes` is what the quota counts: every file in full, edited PDFs and extracted
+    text. `translated_bytes` and `in_progress_bytes` split the files by the status of
+    their latest run.
     """
 
     file_count: int
@@ -91,6 +92,7 @@ class StorageTotals:
     translated_bytes: int
     in_progress_bytes: int
     edited_bytes: int
+    extracted_bytes: int
 
 
 @dataclass(frozen=True)

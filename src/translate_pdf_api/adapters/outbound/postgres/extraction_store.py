@@ -5,6 +5,7 @@ from uuid import UUID
 from psycopg2.extensions import cursor as Cursor
 
 from ....domain.errors import ApplicationError, ProblemCode, not_found
+from ....domain.file import StorageQuota
 from ....domain.llm import LlmStepSettings
 from ....domain.run import (
     RunError,
@@ -53,6 +54,7 @@ class PostgresTextExtractionStore:
         options: TextExtractionOptions,
         ocr_model: LlmStepSettings | None,
         max_active: int,
+        quota: StorageQuota,
     ) -> tuple[TextExtraction, bool]:
         """Queue an extraction, unless an unfinished one already does the same."""
         with self._database.transaction() as cursor:
@@ -64,6 +66,7 @@ class PostgresTextExtractionStore:
                 extraction_options_to_json(options),
                 ocr_model_to_json(ocr_model),
                 max_active,
+                quota,
             )
             return _get_extraction(cursor, user_id, extraction_id), is_new
 

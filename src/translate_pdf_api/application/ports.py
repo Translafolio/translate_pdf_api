@@ -410,11 +410,12 @@ class TextExtractionStore(EventSource, Protocol):
         options: TextExtractionOptions,
         ocr_model: LlmStepSettings | None,
         max_active: int,
+        quota: StorageQuota,
     ) -> tuple[TextExtraction, bool]:
         """Return an extraction and whether it is new.
 
         An unfinished one that does the same is returned instead of a new one. Raises
-        when the user has too many unfinished runs of any kind.
+        when the user has too many unfinished runs of any kind, or no storage left.
         """
         ...
 

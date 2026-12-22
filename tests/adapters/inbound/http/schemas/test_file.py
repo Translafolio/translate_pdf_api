@@ -79,6 +79,7 @@ class StorageUsageBodyTest(SchemaTestCase):
             translated_bytes=4,
             in_progress_bytes=5,
             edited_bytes=6,
+            extracted_bytes=7,
         )
 
         body = StorageUsageBody.from_domain(
@@ -96,5 +97,6 @@ class StorageUsageBodyTest(SchemaTestCase):
                 "translated_bytes": 4,
                 "in_progress_bytes": 5,
                 "edited_bytes": 6,
+                "extracted_bytes": 7,
             },
         )

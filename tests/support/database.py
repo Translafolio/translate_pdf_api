@@ -199,7 +199,7 @@ class DatabaseTestCase(unittest.TestCase):
     def new_extraction(self, user_id: UUID, file_id: UUID) -> TextExtraction:
         """Queue the reading of a file, without a model."""
         extraction, _ = PostgresTextExtractionStore(self.database).create_extraction(
-            user_id, file_id, TextExtractionOptions("eng"), None, 100
+            user_id, file_id, TextExtractionOptions("eng"), None, 100, StorageQuota(2**30)
         )
         return extraction
 

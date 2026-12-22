@@ -128,13 +128,14 @@ async def _serve(app: FastAPI, config: Config) -> AsyncIterator[None]:
         SdkModelCatalog(),
     )
     glossary = Glossary(library)
+    quota = StorageQuota(config.max_user_storage_bytes)
     app.state.services = Services(
         accounts=accounts,
         llm=llm,
         files=Files(
             files,
             ProcessPdfInspector(config.tool_environment),
-            StorageQuota(config.max_user_storage_bytes),
+            quota,
         ),
         folders=Folders(PostgresFolderStore(database)),
         runs=Runs(runs, files, library, llm, glossary, messenger),
@@ -144,10 +145,10 @@ async def _serve(app: FastAPI, config: Config) -> AsyncIterator[None]:
             edits,
             library,
             messenger,
-            StorageQuota(config.max_user_storage_bytes),
+            quota,
         ),
         text_extractions=TextExtractions(
-            extractions, files, llm, glossary, messenger
+            extractions, files, llm, glossary, messenger, quota
         ),
         live=LiveRuns(runs, extractions, accounts, feed),
         glossary=glossary,

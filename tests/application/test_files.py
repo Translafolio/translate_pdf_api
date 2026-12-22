@@ -91,7 +91,7 @@ class FilesTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_usage(self) -> None:
         """The totals of the user, next to the quota."""
-        totals = StorageTotals(2, 7, 60, 30, 20, 10)
+        totals = StorageTotals(2, 7, 65, 30, 20, 10, 5)
         self.store.storage_totals.return_value = totals
 
         self.assertEqual(
