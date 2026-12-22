@@ -26,6 +26,7 @@ class AppTest(unittest.TestCase):
                     "DELETE /v1/folders/{folder_id}",
                     "DELETE /v1/llm-credentials/{credential_id}",
                     "DELETE /v1/runs/{run_id}/pages/{page}/blocks/{block_id}/edit",
+                    "DELETE /v1/sessions",
                     "DELETE /v1/sessions/current",
                     "DELETE /v1/text-extractions/{extraction_id}",
                     "GET /v1/files",
@@ -73,6 +74,7 @@ class AppTest(unittest.TestCase):
                     "PUT /v1/llm-credentials/{credential_id}",
                     "PUT /v1/llm-settings",
                     "PUT /v1/runs/{run_id}/pages/{page}/blocks/{block_id}/edit",
+                    "PUT /v1/users/me/password",
                 ]
             ),
         )

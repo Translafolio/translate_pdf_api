@@ -13,7 +13,7 @@ import uvicorn
 from fastapi import FastAPI
 
 from .adapters.inbound.http.app import create_app
-from .adapters.inbound.http.services import Services
+from .adapters.inbound.http.services import Services, SessionCookie
 from .adapters.inbound.http.spool import Spool
 from .adapters.inbound.worker.run_worker import RunWorker
 from .adapters.outbound.crypto.key_cipher import AesKeyCipher
@@ -158,6 +158,7 @@ async def _serve(app: FastAPI, config: Config) -> AsyncIterator[None]:
         upload_slots=asyncio.Semaphore(_MAX_UPLOAD_CHECKS),
         result_slots=asyncio.Semaphore(_MAX_RESULTS_IN_MEMORY),
         spool=Spool(_MAX_FILES_ON_DISK, _MAX_FILES_ON_DISK_PER_USER),
+        session_cookie=SessionCookie(secure=config.secure_cookies),
     )
     # The API does this, as it also runs when there is no worker.
     recovery = RunRecovery(PostgresExecutionStore(database), messenger)

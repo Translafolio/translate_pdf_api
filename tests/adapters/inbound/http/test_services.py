@@ -31,6 +31,7 @@ class ServicesModelTest(ModelTestCase):
                 "upload_slots",
                 "result_slots",
                 "spool",
+                "session_cookie",
             ],
         )
 

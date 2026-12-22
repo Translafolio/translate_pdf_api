@@ -41,6 +41,7 @@ class Config:
         allow_private_llm_hosts: Whether credentials may use local endpoints.
         max_upload_bytes: Largest PDF accepted.
         max_user_storage_bytes: What all files of one user may take up together.
+        secure_cookies: Whether session cookies need HTTPS. Browsers count localhost.
         tool_environment: Variables that help child processes find their tools. These
             processes get no other variable, so they can't leak a secret.
     """
@@ -63,6 +64,7 @@ class Config:
     allow_private_llm_hosts: bool
     max_upload_bytes: int
     max_user_storage_bytes: int
+    secure_cookies: bool
     tool_environment: Mapping[str, str]
 
 
@@ -95,6 +97,7 @@ def load_config(environment: Mapping[str, str] = os.environ) -> Config:
         )
         * 1024
         * 1024,
+        secure_cookies=_boolean(environment, "SECURE_COOKIES", default=True),
         tool_environment={
             name: environment[name] for name in _TOOL_VARIABLES if name in environment
         },

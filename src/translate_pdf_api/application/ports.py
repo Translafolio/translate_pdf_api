@@ -88,8 +88,11 @@ class UserStore(Protocol):
         """
         ...
 
-    def create_session(self, session: Session) -> None:
-        """Save a session and clear the account's failed sign-ins."""
+    def create_session(self, session: Session, password_hash: str) -> bool:
+        """Save a session and clear the account's failed sign-ins.
+
+        Return False, and save nothing, when this is no longer the account's password.
+        """
         ...
 
     def find_session(self, token_sha256: bytes) -> Session | None:
@@ -97,6 +100,17 @@ class UserStore(Protocol):
         ...
 
     def delete_session(self, token_sha256: bytes) -> None: ...
+
+    def delete_sessions(self, user_id: UUID) -> None:
+        """Delete all sessions of an account."""
+        ...
+
+    def change_password(self, session: Session, old_hash: str, new_hash: str) -> bool:
+        """Replace a password, and delete every session of its account but this one.
+
+        Return False, and change nothing, when the old one is no longer current.
+        """
+        ...
 
     def delete_user(self, user_id: UUID) -> None:
         """Delete an account and all it owns, or raise while a run is active."""

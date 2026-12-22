@@ -24,6 +24,7 @@ servers:
   - url: /v1
 security:
   - bearerAuth: []
+  - cookieAuth: []
 tags:
   - name: Account
   - name: LLM
@@ -153,6 +154,27 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "422": { $ref: "#/components/responses/InvalidRequest" }
 
+  /users/me/password:
+    put:
+      tags: [Account]
+      operationId: changePassword
+      summary: Change your password
+      description: |
+        Ends all your other sessions. The one of this request goes on.
+
+        Send your current password as well. Wrong ones count as failed sign-ins.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PasswordChange" }
+      responses:
+        "204": { description: Password changed. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
   /users/me/delete:
     post:
       tags: [Account]
@@ -188,7 +210,15 @@ paths:
         answers the same way, so this does not tell which names exist.
 
         A session lasts 7 days, or 90 days with `remember_me`.
+
+        **Web pages** should send `Session-Transport: cookie`. The token then comes in an
+        `HttpOnly` cookie, which no script can read, and `token` is null. See `cookieAuth`.
       security: []
+      parameters:
+        - name: Session-Transport
+          in: header
+          description: Whether the answer holds the token for you to send, or a cookie does.
+          schema: { type: string, enum: [bearer, cookie], default: bearer }
       requestBody:
         required: true
         content:
@@ -197,6 +227,10 @@ paths:
       responses:
         "201":
           description: Signed in. The token is shown only here.
+          headers:
+            Set-Cookie:
+              description: "The token, only with `Session-Transport: cookie`."
+              schema: { type: string }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Session" }
@@ -204,6 +238,15 @@ paths:
         "413": { $ref: "#/components/responses/TooLarge" }
         "422": { $ref: "#/components/responses/InvalidRequest" }
         "429": { $ref: "#/components/responses/TooManyRequests" }
+
+    delete:
+      tags: [Account]
+      operationId: deleteAllSessions
+      summary: Sign out everywhere
+      description: Ends all your sessions, that of this request included.
+      responses:
+        "204": { description: None of your tokens works any more. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
 
   /sessions/current:
     delete:
@@ -1323,6 +1366,14 @@ components:
       type: http
       scheme: bearer
       description: The token returned by `POST /sessions`.
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: __Host-session
+      description: |
+        The cookie set by `POST /sessions` with `Session-Transport: cookie`. It only counts in
+        requests that have this header as well, which other sites can't send. A server that
+        is set up without HTTPS calls the cookie `session`.
 
   parameters:
     CredentialId:
@@ -1508,6 +1559,19 @@ components:
           type: boolean
           default: false
           description: Keep the session for 90 days instead of 7.
+    PasswordChange:
+      type: object
+      additionalProperties: false
+      required: [current_password, new_password]
+      properties:
+        current_password: { type: string, format: password, minLength: 1, maxLength: 128 }
+        new_password:
+          type: string
+          format: password
+          description: Not only spaces.
+          minLength: 12
+          maxLength: 128
+          pattern: "\\S"
     AccountDeletion:
       type: object
       additionalProperties: false
@@ -1528,7 +1592,7 @@ components:
       additionalProperties: false
       required: [token, expires_at]
       properties:
-        token: { type: string }
+        token: { type: [string, "null"], description: "Null with `Session-Transport: cookie`." }
         expires_at:
           type: string
           format: date-time

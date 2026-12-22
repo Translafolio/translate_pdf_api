@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from httpx2 import Response
 
 from translate_pdf_api.adapters.inbound.http.app import create_app
-from translate_pdf_api.adapters.inbound.http.services import Services
+from translate_pdf_api.adapters.inbound.http.services import Services, SessionCookie
 from translate_pdf_api.adapters.inbound.http.spool import Spool
 from translate_pdf_api.application.accounts import Accounts
 from translate_pdf_api.application.editing import TextEditing
@@ -67,6 +67,7 @@ class ApiTestCase(unittest.TestCase):
             upload_slots=asyncio.Semaphore(2),
             result_slots=asyncio.Semaphore(2),
             spool=Spool(2, 1),
+            session_cookie=SessionCookie(secure=True),
         )
         self.client = TestClient(self.app, raise_server_exceptions=False)
         self.addCleanup(self.client.close)

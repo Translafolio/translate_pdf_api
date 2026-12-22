@@ -79,7 +79,7 @@ class SignInTest(AccountsTestCase):
         self.assertEqual(
             session, Session(self.login.user_id, digest, NOW + SESSION_LIFETIME)
         )
-        self.users.create_session.assert_called_once_with(session)
+        self.users.create_session.assert_called_once_with(session, "stored-hash")
         self.passwords.verify.assert_called_once_with("password", "stored-hash")
         self.users.record_login_attempt.assert_called_once_with(
             "name", failed=False, delay=login_delay, memory=LOGIN_FAILURE_MEMORY

@@ -3,9 +3,10 @@
 import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Annotated
 
-from fastapi import Depends, Request
+from fastapi import Depends, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
@@ -22,6 +23,58 @@ from ....application.token_usage import TokenUsageReport
 from ....application.tools import Tools
 from ....domain.user import Session
 from .spool import Spool
+
+_TRANSPORT_HEADER = "Session-Transport"
+
+
+class SessionTransport(StrEnum):
+    """How a client gets its session token, and sends it."""
+
+    BEARER = "bearer"
+    COOKIE = "cookie"
+
+
+class SessionCookie:
+    """The cookie that holds a browser's session token, out of reach of its scripts.
+
+    It only counts in requests with the header ``Session-Transport: cookie``. Another site
+    can make a browser send cookies, but not this header, as the API lets no other origin
+    (CORS) add headers of its own.
+    """
+
+    def __init__(self, *, secure: bool) -> None:
+        self._secure = secure
+        # Browsers only take this prefix from HTTPS and for one host, so that no other
+        # subdomain can plant a session.
+        self._name = "__Host-session" if secure else "session"
+
+    def read(self, request: Request) -> str | None:
+        """Return the token of a request that may use its cookie."""
+        if request.headers.get(_TRANSPORT_HEADER) != SessionTransport.COOKIE:
+            return None
+        return request.cookies.get(self._name)
+
+    def write(self, response: Response, token: str, session: Session) -> None:
+        """Keep a token in the browser for as long as its session lasts."""
+        response.set_cookie(
+            self._name,
+            token,
+            expires=session.expires_at,
+            path="/",
+            secure=self._secure,
+            httponly=True,
+            samesite="strict",
+        )
+
+    def clear(self, response: Response) -> None:
+        """Remove the token from the browser."""
+        response.delete_cookie(
+            self._name,
+            path="/",
+            secure=self._secure,
+            httponly=True,
+            samesite="strict",
+        )
 
 
 @dataclass(frozen=True)
@@ -45,6 +98,7 @@ class Services:
     upload_slots: asyncio.Semaphore
     result_slots: asyncio.Semaphore
     spool: Spool
+    session_cookie: SessionCookie
 
 
 def get_services(request: Request) -> Services:
@@ -63,13 +117,19 @@ _bearer = HTTPBearer(
 
 
 def get_session(
+    request: Request,
     services: ServicesDependency,
     authorization: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
 ) -> Session:
     """Return the session of the request's token, or answer 401."""
-    if authorization is None:
+    token = (
+        services.session_cookie.read(request)
+        if authorization is None
+        else authorization.credentials
+    )
+    if token is None:
         raise unauthenticated()
-    return services.accounts.authenticate(authorization.credentials)
+    return services.accounts.authenticate(token)
 
 
 type SessionDependency = Annotated[Session, Depends(get_session)]
@@ -78,5 +138,5 @@ type SessionDependency = Annotated[Session, Depends(get_session)]
 async def authenticate_request(request: Request) -> Session:
     """Do what ``get_session`` does, for code that runs outside the dependencies."""
     return await run_in_threadpool(
-        get_session, get_services(request), await _bearer(request)
+        get_session, request, get_services(request), await _bearer(request)
     )

@@ -28,6 +28,8 @@ _METHODS = {
         "create_session",
         "find_session",
         "delete_session",
+        "delete_sessions",
+        "change_password",
         "delete_user",
     ],
     "PasswordHasher": ["hash", "verify"],
