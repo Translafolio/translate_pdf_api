@@ -44,9 +44,7 @@ dev = [
 # The SDK's main branch holds its latest release. To move to a newer one:
 # uv sync --upgrade-package translate-pdf
 [tool.uv.sources]
-# TEMPORARY: a wheel built from the SDK branch feature/text-edits, so the Docker build
-# can install it, until it is released on main.
-translate-pdf = { path = "vendor/translate_pdf-1.3.0-py3-none-any.whl" }
+translate-pdf = { git = "https://github.com/Translafolio/translate_pdf.git", branch = "main" }
 
 [tool.ruff.lint]
 # S is the Bandit security rule set.

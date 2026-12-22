@@ -62,9 +62,10 @@ tags:
       it reads differently get new IDs, so their edits no longer apply and they show the
       new machine translation.
 
-      **Plain text.** An edit is plain text. Line breaks are kept. Bold, italic, alignment,
-      font and size come from the original lettering of the block, so inline formatting
-      can't be applied.
+      **Text and style.** Line breaks are kept. Alignment, font and size come from the
+      original lettering of the block. In a run with the `document` type, formulas and
+      styled words that the edit leaves unchanged stay as printed, and `<b>`, `<i>`, `<sub>`
+      and `<sup>` style the text up to their closing tag. Everything else is drawn as typed.
 
       **Rendering.** Edits show in the PDF after `POST /runs/{run_id}/render`. Until then
       the result stays as it was. The rendered PDF counts toward your storage, and is
@@ -2200,7 +2201,7 @@ components:
         id: { type: string, format: uuid }
         page: { type: integer, description: The page's number in the uploaded PDF. }
         order: { type: integer, description: "Position on the page in reading order, from 1." }
-        source_text: { type: string, description: The text as it was read. }
+        source_text: { type: string, description: "The text as it was read, without its style." }
         translated_text: { type: string, description: "Your edit, or else the machine translation." }
         edited: { type: boolean, description: Whether `translated_text` is your edit. }
         bbox: { $ref: "#/components/schemas/BoundingBox" }
@@ -2211,7 +2212,9 @@ components:
       properties:
         translated_text:
           type: string
-          description: Plain text, not only spaces. Line breaks are kept.
+          description: |
+            Not only spaces. Line breaks are kept. `<b>`, `<i>`, `<sub>` and `<sup>` style the
+            text of a run with the `document` type.
           minLength: 1
           maxLength: 10000
           pattern: "\\S"
