@@ -1,0 +1,26 @@
+info:
+  name: "T0024-35 First page of one (200)"
+  type: http
+  seq: 35
+
+http:
+  method: GET
+  url: "{{base_url}}/series?limit=1"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: "bru.setVar(\"first_title\", res.getBody().items[0].title);"
+    - type: tests
+      code: "test(\"one item and the next offset\", () => { const b = res.getBody(); expect(b.items).to.have.length(1); expect(b.next_offset).to.equal(1); });"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

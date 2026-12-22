@@ -1,0 +1,24 @@
+info:
+  name: "T0034-39 Blocks before it completes (409)"
+  type: http
+  seq: 39
+
+http:
+  method: GET
+  url: "{{base_url}}/runs/{{slow}}/pages/1/blocks"
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "409"
+    - expression: res.body.code
+      operator: eq
+      value: "result_not_ready"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

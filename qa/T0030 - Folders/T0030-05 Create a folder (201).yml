@@ -1,0 +1,32 @@
+info:
+  name: "T0030-05 Create a folder (201)"
+  type: http
+  seq: 5
+
+http:
+  method: POST
+  url: "{{base_url}}/folders"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "  Work  "
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: "bru.setVar(\"folder\", res.getBody().id);"
+    - type: tests
+      code: "test(\"trimmed and empty\", () => { const b = res.getBody(); expect(Object.keys(b).sort()).to.eql([\"created_at\", \"file_count\", \"id\", \"name\"]); expect(b.name).to.equal(\"Work\"); expect(b.file_count).to.equal(0); });"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "201"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

@@ -1,0 +1,24 @@
+info:
+  name: "T0033-08 Pages after 2 (200)"
+  type: http
+  seq: 8
+
+http:
+  method: GET
+  url: "{{base_url}}/text-extractions/{{done}}/pages?after=2&limit=1"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: "test(\"only page 3\", () => { const b = res.getBody(); expect(b.map((p) => p.page)).to.eql([3]); });"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

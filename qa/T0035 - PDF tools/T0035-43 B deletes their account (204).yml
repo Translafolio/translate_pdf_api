@@ -1,0 +1,29 @@
+info:
+  name: "T0035-43 B deletes their account (204)"
+  type: http
+  seq: 43
+
+http:
+  method: POST
+  url: "{{base_url}}/users/me/delete"
+  body:
+    type: json
+    data: |-
+      {
+        "password": "{{password}}"
+      }
+  auth:
+    type: bearer
+    token: "{{b}}"
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "204"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

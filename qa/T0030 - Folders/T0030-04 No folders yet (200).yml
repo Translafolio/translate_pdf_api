@@ -1,0 +1,24 @@
+info:
+  name: "T0030-04 No folders yet (200)"
+  type: http
+  seq: 4
+
+http:
+  method: GET
+  url: "{{base_url}}/folders"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: "test(\"empty\", () => { const b = res.getBody(); expect(b).to.eql([]); });"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

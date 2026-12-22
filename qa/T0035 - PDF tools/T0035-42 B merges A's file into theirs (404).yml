@@ -1,0 +1,38 @@
+info:
+  name: "T0035-42 B merges A's file into theirs (404)"
+  type: http
+  seq: 42
+
+http:
+  method: POST
+  url: "{{base_url}}/tools/merge"
+  body:
+    type: multipart-form
+    data:
+      - name: options
+        type: text
+        value: "{\"inputs\": [{\"file_id\": null}, {\"file_id\": \"{{file_id}}\"}]}"
+        contentType: "application/json"
+      - name: files
+        type: file
+        value:
+          - "fixtures/valid_1p.pdf"
+        contentType: "application/pdf"
+  auth:
+    type: bearer
+    token: "{{b}}"
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "404"
+    - expression: res.body.code
+      operator: eq
+      value: "not_found"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

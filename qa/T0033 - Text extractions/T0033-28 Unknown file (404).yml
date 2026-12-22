@@ -1,0 +1,30 @@
+info:
+  name: "T0033-28 Unknown file (404)"
+  type: http
+  seq: 28
+
+http:
+  method: POST
+  url: "{{base_url}}/files/00000000-0000-0000-0000-000000000000/text-extractions"
+  body:
+    type: json
+    data: |-
+      {
+        "language": "eng"
+      }
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "404"
+    - expression: res.body.code
+      operator: eq
+      value: "not_found"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

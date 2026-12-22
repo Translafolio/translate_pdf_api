@@ -1,0 +1,36 @@
+info:
+  name: "T0035-06 Split into two (200)"
+  type: http
+  seq: 6
+
+http:
+  method: POST
+  url: "{{base_url}}/tools/split"
+  body:
+    type: multipart-form
+    data:
+      - name: options
+        type: text
+        value: "{\"input\": {\"file_id\": null}, \"ranges\": [{\"first\": 1, \"last\": 2}, {\"first\": 2, \"last\": 3}]}"
+        contentType: "application/json"
+      - name: files
+        type: file
+        value:
+          - "fixtures/valid_3p.pdf"
+        contentType: "application/pdf"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: "test(\"a ZIP file to download\", () => { expect(res.getHeader(\"content-type\")).to.equal(\"application/zip\"); expect(res.getHeader(\"content-disposition\")).to.contain(\"attachment\"); });"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

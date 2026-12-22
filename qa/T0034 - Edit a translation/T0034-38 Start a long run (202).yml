@@ -1,0 +1,32 @@
+info:
+  name: "T0034-38 Start a long run (202)"
+  type: http
+  seq: 38
+
+http:
+  method: POST
+  url: "{{base_url}}/files/{{slow_id}}/runs"
+  body:
+    type: json
+    data: |-
+      {
+        "source_language": "eng",
+        "target_language": "es-MX",
+        "ocr_quality": "high"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: "bru.setVar(\"slow\", res.getBody().id);"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "202"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

@@ -1,0 +1,33 @@
+info:
+  name: "T0035-36 Decompression bomb of 512 MiB"
+  type: http
+  seq: 36
+
+http:
+  method: POST
+  url: "{{base_url}}/tools/compress"
+  body:
+    type: multipart-form
+    data:
+      - name: options
+        type: text
+        value: "{\"input\": {\"file_id\": null}}"
+        contentType: "application/json"
+      - name: files
+        type: file
+        value:
+          - "fixtures/bomb.pdf"
+        contentType: "application/pdf"
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: in
+      value: "200, 422"
+
+settings:
+  encodeUrl: false
+  timeout: 120000
+  followRedirects: false
+  maxRedirects: 0

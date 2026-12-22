@@ -1,0 +1,31 @@
+info:
+  name: "T0033-30 Start a long one (202)"
+  type: http
+  seq: 30
+
+http:
+  method: POST
+  url: "{{base_url}}/files/{{slow_id}}/text-extractions"
+  body:
+    type: json
+    data: |-
+      {
+        "language": "eng",
+        "ocr_quality": "high"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: "bru.setVar(\"slow\", res.getBody().id);"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "202"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

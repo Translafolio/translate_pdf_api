@@ -1,0 +1,30 @@
+info:
+  name: "T0034-16 Empty text (422)"
+  type: http
+  seq: 16
+
+http:
+  method: PUT
+  url: "{{base_url}}/runs/{{run}}/pages/1/blocks/00000000-0000-0000-0000-000000000000/edit"
+  body:
+    type: json
+    data: |-
+      {
+        "translated_text": ""
+      }
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "422"
+    - expression: res.body.code
+      operator: eq
+      value: "invalid_request"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

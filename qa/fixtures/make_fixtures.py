@@ -1,4 +1,4 @@
-"""Build the PDFs that the QA folders upload.
+"""Build the PDFs and pictures that the QA folders upload.
 
 Run it from the repo, with the API project's environment, which has PyMuPDF:
 
@@ -7,9 +7,10 @@ Run it from the repo, with the API project's environment, which has PyMuPDF:
 
 ``--oversize`` also writes ``oversize.pdf`` with that many MiB. Use one MiB more than
 the server's MAX_UPLOAD_MIB. ``qa/run.sh`` builds them all and deletes them after the run,
-so no PDF is ever committed.
+so none is ever committed.
 """
 
+import struct
 import sys
 import zlib
 from pathlib import Path
@@ -104,6 +105,32 @@ def bomb_pdf(expanded_mib: int) -> bytes:
     )
 
 
+def picture(file_type: str) -> bytes:
+    pixels = pymupdf.Pixmap(pymupdf.csRGB, (0, 0, 60, 40))
+    pixels.clear_with(200)
+    return pixels.tobytes(file_type)
+
+
+def picture_bomb(side: int) -> bytes:
+    """A small one-bit PNG with a huge number of pixels."""
+
+    def chunk(name: bytes, data: bytes) -> bytes:
+        checksum = zlib.crc32(name + data)
+        return struct.pack(">I", len(data)) + name + data + struct.pack(">I", checksum)
+
+    header = struct.pack(">IIBBBBB", side, side, 1, 0, 0, 0, 0)
+    compressor = zlib.compressobj(9)
+    row = bytes(1 + (side + 7) // 8)
+    pixels = b"".join(compressor.compress(row) for _ in range(side))
+    pixels += compressor.flush()
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", pixels)
+        + chunk(b"IEND", b"")
+    )
+
+
 def padded_pdf(label: str, size: int) -> bytes:
     """A valid PDF of about the given size, for the quota tests."""
     document = pymupdf.open()
@@ -151,6 +178,10 @@ def main() -> None:
         "zero_pages.pdf",
         raw_pdf([b"<</Type/Catalog/Pages 2 0 R>>", b"<</Type/Pages/Kids[]/Count 0>>"]),
     )
+
+    save("picture.png", picture("png"))
+    save("picture.jpg", picture("jpg"))
+    save("picture_bomb.png", picture_bomb(30000))
 
     if "--oversize" in sys.argv:
         mib = int(sys.argv[sys.argv.index("--oversize") + 1])

@@ -1,0 +1,31 @@
+info:
+  name: "T0033-22 No pages (422)"
+  type: http
+  seq: 22
+
+http:
+  method: POST
+  url: "{{base_url}}/files/{{file_id}}/text-extractions"
+  body:
+    type: json
+    data: |-
+      {
+        "language": "eng",
+        "pages": []
+      }
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "422"
+    - expression: res.body.code
+      operator: eq
+      value: "invalid_request"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

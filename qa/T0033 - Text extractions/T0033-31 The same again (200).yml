@@ -1,0 +1,31 @@
+info:
+  name: "T0033-31 The same again (200)"
+  type: http
+  seq: 31
+
+http:
+  method: POST
+  url: "{{base_url}}/files/{{slow_id}}/text-extractions"
+  body:
+    type: json
+    data: |-
+      {
+        "language": "eng",
+        "ocr_quality": "high"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: "test(\"the unfinished one\", () => { const b = res.getBody(); expect(b.id).to.equal(bru.getVar(\"slow\")); });"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0
