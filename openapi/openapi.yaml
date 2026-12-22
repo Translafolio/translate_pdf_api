@@ -511,7 +511,8 @@ paths:
       description: |
         A JPEG of the original's first page, at most 480 pixels wide, so lists need not
         open every PDF. It is drawn on the first request and kept. When the page can't
-        be drawn the answer is 404.
+        be drawn the answer is 404, also later: it is not tried again. Pictures of one
+        account are drawn one at a time.
       responses:
         "200":
           description: The picture.

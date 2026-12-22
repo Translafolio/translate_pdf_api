@@ -46,6 +46,7 @@ _COLUMNS = {
         "size_bytes": "int4",
         "page_count": "int4",
         "thumbnail": "bytea?",
+        "thumbnail_failed": "bool=",
         "created_at": "timestamptz=",
     },
     "files": {
@@ -166,6 +167,7 @@ _CONSTRAINTS = [
     "chk_file_content_pages",
     "chk_file_content_sha256_len",
     "chk_file_content_thumbnail",
+    "chk_file_content_thumbnail_failed",
     "chk_file_name",
     "chk_file_name_direction",
     "chk_folder_name",
@@ -352,21 +354,22 @@ class ShapeTest(DatabaseTestCase):
         self.assertEqual(columns, [("folder_id",)])
 
     def test_contents_only_get_a_thumbnail(self) -> None:
-        """The app may write nothing else of a stored PDF."""
+        """Or that none can be drawn. The app may write nothing else of a stored PDF."""
         columns = self._rows(
             """
             SELECT column_name FROM information_schema.column_privileges
             WHERE table_schema = 'api' AND table_name = 'file_contents'
                 AND grantee = 'translator' AND privilege_type = 'UPDATE'
+            ORDER BY column_name
             """
         )
 
-        self.assertEqual(columns, [("thumbnail",)])
+        self.assertEqual(columns, [("thumbnail",), ("thumbnail_failed",)])
         self.new_file(self.new_user().id)
         for column in _COLUMNS["file_contents"]:
             query = SQL("UPDATE api.file_contents SET {} = DEFAULT")
             with self.subTest(column=column):
-                if column == "thumbnail":
+                if column in {"thumbnail", "thumbnail_failed"}:
                     with self.database.transaction() as cursor:
                         cursor.execute(query.format(Identifier(column)))
                         self.assertEqual(cursor.rowcount, 1)
@@ -519,6 +522,8 @@ class ConstraintTest(DatabaseTestCase):
                 "chk_file_content_header": "content = 'text'",
                 "chk_file_content_pages": "page_count = 1501",
                 "chk_file_content_thumbnail": "thumbnail = ''",
+                "chk_file_content_thumbnail_failed": "thumbnail_failed = TRUE,"
+                " thumbnail = 'image'",
             },
         )
         self.assert_violates(

@@ -177,6 +177,8 @@ CREATE TABLE api.file_contents (
     page_count INTEGER NOT NULL,
     -- A JPEG of the first page for lists, drawn on first request.
     thumbnail BYTEA,
+    -- Drawing it failed. It is not tried again, as each try can take long.
+    thumbnail_failed BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT chk_file_content_sha256_len CHECK (octet_length(sha256) = 32),
@@ -184,7 +186,9 @@ CREATE TABLE api.file_contents (
         CHECK (substring(content FROM 1 FOR 5) = decode('255044462d', 'hex')),
     CONSTRAINT chk_file_content_pages CHECK (page_count BETWEEN 1 AND 1500),
     CONSTRAINT chk_file_content_thumbnail
-        CHECK (thumbnail IS NULL OR octet_length(thumbnail) BETWEEN 1 AND 4194304)
+        CHECK (thumbnail IS NULL OR octet_length(thumbnail) BETWEEN 1 AND 4194304),
+    CONSTRAINT chk_file_content_thumbnail_failed
+        CHECK (NOT thumbnail_failed OR thumbnail IS NULL)
 );
 
 -- PDFs are already compressed, so compressing them again only costs time.
@@ -487,6 +491,6 @@ GRANT SELECT, INSERT, UPDATE ON api.token_usage TO :"app_user";
 GRANT SELECT, INSERT, UPDATE (published_at) ON api.run_events TO :"app_user";
 
 -- Thumbnails are drawn after the content is stored; nothing else of it changes.
-GRANT UPDATE (thumbnail) ON api.file_contents TO :"app_user";
+GRANT UPDATE (thumbnail, thumbnail_failed) ON api.file_contents TO :"app_user";
 
 COMMIT;

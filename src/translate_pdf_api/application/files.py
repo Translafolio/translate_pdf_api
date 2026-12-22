@@ -4,6 +4,7 @@ import asyncio
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import UUID
+from weakref import WeakValueDictionary
 
 from ..domain.errors import not_found
 from ..domain.file import (
@@ -30,6 +31,10 @@ class Files:
         self._inspector = inspector
         self._quota = quota
         self._thumbnail_slots = asyncio.Semaphore(_THUMBNAIL_SLOTS)
+        # Each lasts for as long as a request of its user holds or awaits it.
+        self._thumbnail_turns: WeakValueDictionary[UUID, asyncio.Lock] = (
+            WeakValueDictionary()
+        )
 
     async def upload(
         self, user_id: UUID, name: str, content: Path
@@ -78,11 +83,16 @@ class Files:
         return self._store.stream_content(user_id, file_id, part)
 
     async def thumbnail(self, user_id: UUID, file_id: UUID) -> bytes:
-        """Return a picture of the original's first page, drawn once and kept."""
+        """Return a picture of the original's first page, drawn once and kept.
+
+        A failure is kept as well. Users take turns with themselves before they wait for
+        a slot, so that none can take all slots with PDFs that are slow to draw.
+        """
         image = await asyncio.to_thread(self._store.get_thumbnail, user_id, file_id)
         if image is not None:
             return image
-        async with self._thumbnail_slots:
+        turn = self._thumbnail_turns.setdefault(user_id, asyncio.Lock())
+        async with turn, self._thumbnail_slots:
             # Another request may have drawn it meanwhile.
             image = await asyncio.to_thread(
                 self._store.get_thumbnail, user_id, file_id
@@ -93,9 +103,12 @@ class Files:
                 content = Path(directory) / "document.pdf"
                 await asyncio.to_thread(self._copy_content, user_id, file_id, content)
                 image = await self._inspector.draw_thumbnail(content)
+            # Saved before the next request has its turn, which may be for the same PDF.
+            await asyncio.to_thread(
+                self._store.save_thumbnail, user_id, file_id, image
+            )
         if image is None:
             raise not_found()
-        await asyncio.to_thread(self._store.save_thumbnail, user_id, file_id, image)
         return image
 
     def _copy_content(self, user_id: UUID, file_id: UUID, target: Path) -> None:

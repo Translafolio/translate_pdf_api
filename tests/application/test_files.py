@@ -4,7 +4,7 @@ import asyncio
 import unittest
 from pathlib import Path
 from unittest.mock import Mock
-from uuid import uuid7
+from uuid import UUID, uuid7
 
 from translate_pdf_api.application.files import Files
 from translate_pdf_api.application.ports import FileStore, PdfInspector
@@ -179,14 +179,16 @@ class ThumbnailTest(unittest.IsolatedAsyncioTestCase):
         self.store.save_thumbnail.assert_not_called()
 
     async def test_page_that_cannot_be_drawn(self) -> None:
-        """There is no picture to find, and nothing to keep."""
+        """There is no picture to find, and the store keeps that it failed."""
         self.inspector.draw_thumbnail.return_value = None
 
         with self.assertRaises(ApplicationError) as caught:
             await self.files.thumbnail(self.user_id, self.file_id)
 
         self.assertEqual(caught.exception.code, ProblemCode.NOT_FOUND)
-        self.store.save_thumbnail.assert_not_called()
+        self.store.save_thumbnail.assert_called_once_with(
+            self.user_id, self.file_id, None
+        )
 
     async def test_file_of_another_user(self) -> None:
         """The store's answer is passed on before anything is read."""
@@ -219,7 +221,7 @@ class ThumbnailTest(unittest.IsolatedAsyncioTestCase):
 
         async with asyncio.timeout(10), asyncio.TaskGroup() as group:
             tasks = [
-                group.create_task(self.files.thumbnail(self.user_id, uuid7()))
+                group.create_task(self.files.thumbnail(uuid7(), uuid7()))
                 for _ in range(5)
             ]
             await two.wait()
@@ -229,3 +231,40 @@ class ThumbnailTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual([task.result() for task in tasks], [b"jpeg"] * 5)
         self.assertEqual(most, 2)
+
+    async def test_one_user_takes_one_slot(self) -> None:
+        """However many a user asks for, someone else still gets theirs."""
+        slow = [uuid7() for _ in range(3)]
+        drawing = 0
+        most = 0
+        started, go_on = asyncio.Event(), asyncio.Event()
+
+        def stream(user_id: UUID, _file_id: UUID) -> StreamedDownload:
+            content = b"slow" if user_id == self.user_id else b"fast"
+            return StreamedDownload("a.pdf", 4, iter((content,)))
+
+        async def draw(content: Path) -> bytes:
+            nonlocal drawing, most
+            if content.read_bytes() == b"fast":
+                return b"fast"
+            drawing += 1
+            most = max(most, drawing)
+            started.set()
+            await go_on.wait()
+            drawing -= 1
+            return b"slow"
+
+        self.store.stream_content.side_effect = stream
+        self.inspector.draw_thumbnail.side_effect = draw
+
+        async with asyncio.timeout(10), asyncio.TaskGroup() as group:
+            tasks = [
+                group.create_task(self.files.thumbnail(self.user_id, file_id))
+                for file_id in slow
+            ]
+            await started.wait()
+            self.assertEqual(await self.files.thumbnail(uuid7(), uuid7()), b"fast")
+            go_on.set()
+
+        self.assertEqual([task.result() for task in tasks], [b"slow"] * 3)
+        self.assertEqual(most, 1)

@@ -230,11 +230,16 @@ class FileStore(Protocol):
         ...
 
     def get_thumbnail(self, user_id: UUID, file_id: UUID) -> bytes | None:
-        """Return the picture of the first page, or None before it is drawn."""
+        """Return the picture of the first page, or None before it is drawn.
+
+        Raises when drawing it has failed before.
+        """
         ...
 
-    def save_thumbnail(self, user_id: UUID, file_id: UUID, image: bytes) -> None:
-        """Keep the picture of the first page with the file's content."""
+    def save_thumbnail(
+        self, user_id: UUID, file_id: UUID, image: bytes | None
+    ) -> None:
+        """Keep the picture of the first page, or with None that it can't be drawn."""
         ...
 
 

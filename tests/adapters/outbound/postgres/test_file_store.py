@@ -407,6 +407,30 @@ class ThumbnailTest(FileStoreTestCase):
 
         self.assertEqual(self.store.get_thumbnail(self.user_id, file.id), b"first")
 
+    def test_failure(self) -> None:
+        """Not found from then on, for every equal PDF and also if drawn later."""
+        other = self.new_user().id
+        mine, _ = self.add(self.user_id)
+        theirs, _ = self.add(other)
+
+        self.store.save_thumbnail(self.user_id, mine.id, None)
+
+        for user_id, file in ((self.user_id, mine), (other, theirs)):
+            with self.subTest(mine=file is mine):
+                self.assert_refused(
+                    ProblemCode.NOT_FOUND, self.store.get_thumbnail, user_id, file.id
+                )
+        self.assertEqual(self.store.get_file(self.user_id, mine.id).id, mine.id)
+
+    def test_failure_keeps_a_picture(self) -> None:
+        """One that was drawn before stays."""
+        file, _ = self.add(self.user_id)
+        self.store.save_thumbnail(self.user_id, file.id, b"image")
+
+        self.store.save_thumbnail(self.user_id, file.id, None)
+
+        self.assertEqual(self.store.get_thumbnail(self.user_id, file.id), b"image")
+
     def test_only_of_its_content(self) -> None:
         """Equal PDFs share it, and others have none."""
         other = self.new_user().id

@@ -210,35 +210,41 @@ class PostgresFileStore:
             yield bytes(row[0])
 
     def get_thumbnail(self, user_id: UUID, file_id: UUID) -> bytes | None:
-        """Return the first-page picture of one of the user's files, if drawn."""
+        """Return the first-page picture of one of the user's files, if drawn.
+
+        Raises when it can't be drawn, as for a file that does not exist.
+        """
         with self._database.transaction() as cursor:
             cursor.execute(
                 """
-                SELECT c.thumbnail
+                SELECT c.thumbnail, c.thumbnail_failed
                 FROM api.files f JOIN api.file_contents c ON c.sha256 = f.content_sha256
                 WHERE f.owner_id = %s AND f.id = %s
                 """,
                 (user_id, file_id),
             )
             row = cursor.fetchone()
-        if row is None:
+        if row is None or row[1]:
             raise not_found()
         return None if row[0] is None else bytes(row[0])
 
-    def save_thumbnail(self, user_id: UUID, file_id: UUID, image: bytes) -> None:
+    def save_thumbnail(
+        self, user_id: UUID, file_id: UUID, image: bytes | None
+    ) -> None:
         """Keep a first-page picture with the content, unless one is kept already.
 
-        Equal PDFs share it, as they share the content.
+        None means that it can't be drawn. Equal PDFs share either, as they share the
+        content.
         """
         with self._database.transaction() as cursor:
             cursor.execute(
                 """
-                UPDATE api.file_contents c SET thumbnail = %s
+                UPDATE api.file_contents c SET thumbnail = %s, thumbnail_failed = %s
                 FROM api.files f
                 WHERE f.content_sha256 = c.sha256 AND f.owner_id = %s AND f.id = %s
                   AND c.thumbnail IS NULL
                 """,
-                (image, user_id, file_id),
+                (image, image is None, user_id, file_id),
             )
 
     def delete_file(self, user_id: UUID, file_id: UUID) -> None:
@@ -285,7 +291,7 @@ class PostgresFileStore:
 def _check_quota(
     cursor: Cursor, user_id: UUID, new_bytes: int, quota: StorageQuota
 ) -> None:
-    """Raise when a new file does not fit next to the files and edited PDFs."""
+    """Raise when a new file does not fit next to what the user stores."""
     files, used_bytes = storage_usage(cursor, user_id)
     if not quota.has_room(files, used_bytes, new_bytes):
         raise storage_full(quota)
