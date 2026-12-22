@@ -15,7 +15,13 @@ from translate_pdf.sdk.v1 import (
 from translate_pdf.sdk.v1 import Language as SdkLanguage
 
 from ....domain.errors import ApplicationError, ProblemCode
-from ....domain.glossary import GlossaryTerm, Language
+from ....domain.glossary import (
+    GlossaryTerm,
+    Language,
+    SavedSeries,
+    SavedTerm,
+    TermKind,
+)
 from ....domain.text_block import BoundingBox, MachineBlock
 
 
@@ -34,6 +40,32 @@ class SdkLibrary:
     def languages(self) -> Sequence[Language]:
         """Return the supported languages, by name."""
         return self._languages
+
+    def list_series(
+        self, search: str | None, limit: int, offset: int
+    ) -> list[SavedSeries]:
+        """Return the series by title, or those with a text in any title."""
+        return [
+            SavedSeries(entry.title, entry.aliases, entry.term_count)
+            for entry in self._sdk.list_series(search, limit, offset)
+        ]
+
+    def list_terms(
+        self, series: str, search: str | None, limit: int, offset: int
+    ) -> list[SavedTerm] | None:
+        """Return terms of a series, or None when it is not registered."""
+        entries = self._sdk.list_glossary_terms(series, search, limit, offset)
+        if entries is None:
+            return None
+        return [
+            SavedTerm(
+                source_language=entry.source_language,
+                source_term=entry.source_term,
+                kind=TermKind[entry.kind.name],
+                translations=entry.translations,
+            )
+            for entry in entries
+        ]
 
     def save_series(self, title: str, aliases: Sequence[str]) -> None:
         """Register a series, or add titles to one."""

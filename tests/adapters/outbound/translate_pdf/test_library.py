@@ -19,7 +19,13 @@ from translate_pdf_api.application.ports import (
     ResultStore,
 )
 from translate_pdf_api.domain.errors import ApplicationError, ProblemCode
-from translate_pdf_api.domain.glossary import GlossaryTerm, Language, TermKind
+from translate_pdf_api.domain.glossary import (
+    GlossaryTerm,
+    Language,
+    SavedSeries,
+    SavedTerm,
+    TermKind,
+)
 from translate_pdf_api.domain.text_block import BoundingBox, MachineBlock
 
 from ....support.database import DatabaseTestCase
@@ -57,6 +63,49 @@ class LibraryTest(DatabaseTestCase):
         self.assertGreater(
             int(str(self.value("SELECT count(*) FROM public.glossary_terms"))), 0
         )
+
+    def test_list_series(self) -> None:
+        """By title, a page at a time, and found by any title."""
+        self.library.save_series("Beta", ["ベータ", "Second"])
+        self.library.save_series("Alpha", [])
+        self.library.save_term(
+            GlossaryTerm("Beta", "eng", "word", TermKind.ITEM, {"spa": "palabra"})
+        )
+        alpha = SavedSeries("Alpha", (), 0)
+        beta = SavedSeries("Beta", ("Second", "ベータ"), 1)
+
+        self.assertEqual(self.library.list_series(None, 10, 0), [alpha, beta])
+        self.assertEqual(self.library.list_series(None, 1, 1), [beta])
+        for search, expected in {
+            "ALPH": [alpha],
+            "second": [beta],
+            "ベー": [beta],
+            "%": [],
+        }.items():
+            with self.subTest(search=search):
+                self.assertEqual(self.library.list_series(search, 10, 0), expected)
+
+    def test_list_terms(self) -> None:
+        """With all translations, and found by the term or by any of them."""
+        self.library.save_series("Series", ["Alias"])
+        self.library.save_series("Empty", [])
+        self.library.save_term(
+            GlossaryTerm(
+                "Series", "es-MX", "zeta", TermKind.PLACE, {"eng": "Z", "jpn": "ゼ"}
+            )
+        )
+        self.library.save_term(
+            GlossaryTerm("Series", "jpn", "alfa", TermKind.OTHER, {"eng": "Alpha"})
+        )
+        alfa = SavedTerm("jpn", "alfa", TermKind.OTHER, {"eng": "Alpha"})
+        zeta = SavedTerm("es-MX", "zeta", TermKind.PLACE, {"eng": "Z", "jpn": "ゼ"})
+
+        self.assertEqual(self.library.list_terms("alias", None, 10, 0), [alfa, zeta])
+        self.assertEqual(self.library.list_terms("Series", None, 1, 1), [zeta])
+        self.assertEqual(self.library.list_terms("Series", "ALPHA", 10, 0), [alfa])
+        self.assertEqual(self.library.list_terms("Series", "ゼ", 10, 0), [zeta])
+        self.assertEqual(self.library.list_terms("Empty", None, 10, 0), [])
+        self.assertIsNone(self.library.list_terms("Unknown", None, 10, 0))
 
     def test_cached_pdfs(self) -> None:
         """Read by their key, or gone."""

@@ -1274,6 +1274,28 @@ paths:
         "422": { $ref: "#/components/responses/InvalidRequest" }
 
   /series:
+    get:
+      tags: [Glossary]
+      operationId: listSeries
+      summary: List the registered series, by title
+      description: Shared by all users, so it includes what other users registered.
+      parameters:
+        - name: q
+          in: query
+          description: |
+            Only series with this text in the title or in another title, ignoring case.
+            Control characters are refused.
+          schema: { type: string, minLength: 1, maxLength: 255 }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          description: One page of series.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SeriesPage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
     post:
       tags: [Glossary]
       operationId: saveSeries
@@ -1291,6 +1313,36 @@ paths:
         "422": { $ref: "#/components/responses/InvalidRequest" }
 
   /glossary-terms:
+    get:
+      tags: [Glossary]
+      operationId: listGlossaryTerms
+      summary: List the terms of a series, by term
+      description: |
+        Shared by all users, so it includes what other users saved. Answers 404 for a series
+        that is not registered.
+      parameters:
+        - name: series
+          in: query
+          required: true
+          description: The title of the series, or another title it is known by.
+          schema: { type: string, minLength: 1, maxLength: 255 }
+        - name: q
+          in: query
+          description: |
+            Only terms with this text in the term or in a translation, ignoring case. Control
+            characters are refused.
+          schema: { type: string, minLength: 1, maxLength: 255 }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          description: One page of terms.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GlossaryTermPage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
     post:
       tags: [Glossary]
       operationId: saveGlossaryTerm
@@ -1392,6 +1444,11 @@ components:
       in: query
       description: The `next_cursor` of the previous page.
       schema: { type: string, format: uuid }
+    Offset:
+      name: offset
+      in: query
+      description: The `next_offset` of the previous page.
+      schema: { type: integer, minimum: 0, maximum: 1000000, default: 0 }
 
   responses:
     Pdf:
@@ -2165,6 +2222,43 @@ components:
           maxItems: 50
           items: { type: string, minLength: 1, maxLength: 255 }
           default: []
+    SavedSeries:
+      type: object
+      additionalProperties: false
+      required: [title, aliases, term_count]
+      properties:
+        title: { type: string, examples: [One Piece] }
+        aliases: { type: array, description: "Its other titles, in alphabetical order.", items: { type: string } }
+        term_count: { type: integer, description: How many terms its glossary has. }
+    SeriesPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_offset]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/SavedSeries" } }
+        next_offset: { type: [integer, "null"], description: Null on the last page. }
+    SavedGlossaryTerm:
+      type: object
+      additionalProperties: false
+      required: [source_language, source_term, kind, translations]
+      properties:
+        source_language: { type: string, description: A `code` from `GET /languages`., examples: [jpn] }
+        source_term: { type: string, examples: [エルバフ] }
+        kind:
+          type: string
+          enum: [character, place, organization, technique, item, other]
+        translations:
+          type: object
+          description: Translation for each target language code.
+          additionalProperties: { type: string }
+          examples: [{ eng: Elbaf }]
+    GlossaryTermPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_offset]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/SavedGlossaryTerm" } }
+        next_offset: { type: [integer, "null"], description: Null on the last page. }
     GlossaryTerm:
       type: object
       additionalProperties: false

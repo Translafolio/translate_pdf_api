@@ -25,7 +25,7 @@ from ..domain.file import (
 )
 from ..domain.file_filter import FileFilter
 from ..domain.folder import Folder
-from ..domain.glossary import GlossaryTerm, Language
+from ..domain.glossary import GlossaryTerm, Language, SavedSeries, SavedTerm
 from ..domain.llm import (
     CredentialInput,
     EncryptedKey,
@@ -498,6 +498,16 @@ class Catalog(Protocol):
     """Languages, series and glossaries of the SDK."""
 
     def languages(self) -> Sequence[Language]: ...
+
+    def list_series(
+        self, search: str | None, limit: int, offset: int
+    ) -> list[SavedSeries]: ...
+
+    def list_terms(
+        self, series: str, search: str | None, limit: int, offset: int
+    ) -> list[SavedTerm] | None:
+        """Return terms of a series, or None when it is not registered."""
+        ...
 
     def save_series(self, title: str, aliases: Sequence[str]) -> None: ...
 

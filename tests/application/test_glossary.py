@@ -6,7 +6,13 @@ from unittest.mock import Mock
 from translate_pdf_api.application.glossary import Glossary
 from translate_pdf_api.application.ports import Catalog
 from translate_pdf_api.domain.errors import ApplicationError, ProblemCode
-from translate_pdf_api.domain.glossary import GlossaryTerm, Language, TermKind
+from translate_pdf_api.domain.glossary import (
+    GlossaryTerm,
+    Language,
+    SavedSeries,
+    SavedTerm,
+    TermKind,
+)
 
 
 class GlossaryTest(unittest.TestCase):
@@ -34,6 +40,28 @@ class GlossaryTest(unittest.TestCase):
 
         self.assertEqual(caught.exception.code, ProblemCode.UNKNOWN_LANGUAGE)
         self.assertEqual(caught.exception.errors[0].field, "source_language")
+
+    def test_list_series(self) -> None:
+        """The page comes from the catalog."""
+        page = [SavedSeries("Title", ["Other"], 2)]
+        self.catalog.list_series.return_value = page
+
+        self.assertEqual(self.glossary.list_series("title", 10, 20), page)
+        self.catalog.list_series.assert_called_once_with("title", 10, 20)
+
+    def test_list_terms(self) -> None:
+        """A series without terms is not one that is unknown."""
+        term = SavedTerm("eng", "word", TermKind.ITEM, {"jpn": "word"})
+        for page in ([term], []):
+            with self.subTest(page=page):
+                self.catalog.list_terms.return_value = page
+                self.assertEqual(self.glossary.list_terms("S", None, 10, 20), page)
+                self.catalog.list_terms.assert_called_with("S", None, 10, 20)
+
+        self.catalog.list_terms.return_value = None
+        with self.assertRaises(ApplicationError) as caught:
+            self.glossary.list_terms("S", None, 10, 20)
+        self.assertEqual(caught.exception.code, ProblemCode.NOT_FOUND)
 
     def test_save_series(self) -> None:
         """Titles are passed on."""
