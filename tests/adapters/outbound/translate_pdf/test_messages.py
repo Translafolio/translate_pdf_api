@@ -51,9 +51,9 @@ class MessagesTest(ModelTestCase):
                 "pages": list[int] | None,
                 "edits": dict[str, str],
                 "base_size": int,
+                "result": int,
             },
         )
-        self.assertEqual(messages.RENDERED_FILE_NAME, "rendered.pdf")
 
     def test_extraction_job(self) -> None:
         """What an extraction process is told, without any setting it does not use."""
@@ -70,9 +70,9 @@ class MessagesTest(ModelTestCase):
                 "ocr_quality": str,
                 "pages": list[int] | None,
                 "no_cache": bool,
+                "result": int,
             },
         )
-        self.assertEqual(messages.EXTRACTED_FILE_NAME, "extracted.json")
 
     def test_updates(self) -> None:
         """What it answers."""

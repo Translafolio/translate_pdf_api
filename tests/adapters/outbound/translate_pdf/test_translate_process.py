@@ -4,11 +4,9 @@ import json
 import os
 import resource
 import sys
-import tempfile
 import unittest
 from io import BytesIO, StringIO
-from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 from uuid import uuid7
 
 from translate_pdf.sdk import v1
@@ -272,6 +270,15 @@ class ProcessTestCase(unittest.TestCase):
         result = self.sdk.return_value.translate.return_value
         result.cache_key, result.run_id, result.cache_hit = "ab", 5, False
 
+    def _open_result(self, descriptor: int, file: StringIO | BytesIO) -> MagicMock:
+        """Let the process find this file under a descriptor, and return its opener."""
+        opened = MagicMock()
+        opened.__enter__.return_value = file
+        self.fdopen.side_effect = lambda number, *_, **__: (
+            opened if number == descriptor else self.output
+        )
+        return opened
+
     def _replace(self, target: object, name: str, new: Mock | None = None) -> Mock:
         mock = Mock() if new is None else new
         replaced = patch.object(target, name, mock)
@@ -385,8 +392,10 @@ class RenderTest(ProcessTestCase):
     """The process that renders a completed run's pages again."""
 
     def setUp(self) -> None:
-        """A job to render page 2 with one edit, in a directory of its own."""
+        """A job to render page 2 with one edit, and an open file for the PDF."""
         super().setUp()
+        self.result = BytesIO()
+        self.opened = self._open_result(7, self.result)
         self.run_id = uuid7()
         self.blocks = [
             TextBlock(2, 0, "Hello", "Hola", 1.0, 2.0, 3.0, 4.0),
@@ -399,14 +408,11 @@ class RenderTest(ProcessTestCase):
             "pages": [2],
             "edits": {str(edited): "Chao", str(uuid7()): "stale"},
             "base_size": 8,
+            "result": 7,
         }
         self.sdk.return_value.load_text_blocks.return_value = self.blocks
         rendered = self.sdk.return_value.render_pdf.return_value
         rendered.content, rendered.page_count = b"%PDF-new", 3
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.addCleanup(os.chdir, os.getcwd())
-        os.chdir(directory.name)
         self._send(b"%PDF-old")
 
     def _send(self, base: bytes) -> None:
@@ -416,11 +422,13 @@ class RenderTest(ProcessTestCase):
         )
 
     def test_rendered(self) -> None:
-        """Only edits of blocks read the same way, and the PDF is left behind."""
+        """Only edits of blocks read the same way, and the PDF goes to the open file."""
         translate_process.main()
 
         self.assertEqual(self._written(), [{"rendered": {"page_count": 3}}])
-        self.assertEqual(Path("rendered.pdf").read_bytes(), b"%PDF-new")
+        self.assertEqual(self.result.getvalue(), b"%PDF-new")
+        self.fdopen.assert_called_with(7, "wb")
+        self.opened.__exit__.assert_called_once_with(None, None, None)
         self.sdk.return_value.translate.assert_not_called()
         self.sdk.return_value.load_text_blocks.assert_called_once_with("ab")
         call = self.sdk.return_value.render_pdf.call_args

@@ -1,10 +1,7 @@
 """The process that reads the text of a PDF."""
 
 import json
-import os
-import tempfile
-from io import BytesIO
-from pathlib import Path
+from io import BytesIO, StringIO
 from unittest.mock import Mock, patch
 
 from translate_pdf.sdk import v1
@@ -47,12 +44,10 @@ class ExtractProcessTest(ProcessTestCase):
     """The process from its job to the text."""
 
     def setUp(self) -> None:
-        """Work in a directory of its own, with an SDK that reads two pages."""
+        """An open file for the text, and an SDK that reads two pages."""
         super().setUp()
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.addCleanup(os.chdir, Path.cwd())
-        os.chdir(directory.name)
+        self.result = StringIO()
+        self.opened = self._open_result(7, self.result)
         self.extraction_job: ExtractionJobJson = {
             "database": self.job["database"],
             "cache_scope": "user",
@@ -64,6 +59,7 @@ class ExtractProcessTest(ProcessTestCase):
             "ocr_quality": "medium",
             "pages": None,
             "no_cache": False,
+            "result": 7,
         }
         self.sdk = self._replace(extract_process, "TranslationSDK")
         self.extract = self.sdk.return_value.extract_text
@@ -74,9 +70,12 @@ class ExtractProcessTest(ProcessTestCase):
     def _run(self) -> None:
         self.output.truncate(0)
         self.output.seek(0)
+        self._send_job()
+        extract_process.main()
+
+    def _send_job(self) -> None:
         job = json.dumps(self.extraction_job).encode()
         self.stdin.buffer = BytesIO(job + b"\n%PDF-content")
-        extract_process.main()
 
     def _config(self) -> SdkConfig:
         self._run()
@@ -86,16 +85,18 @@ class ExtractProcessTest(ProcessTestCase):
         return config
 
     def test_text(self) -> None:
-        """Left in a file, and only its end is reported."""
+        """Written to the open file, and only its end is reported."""
         self._run()
 
         self.assertEqual(
             self._written(), [{"extracted": {"sdk_run_id": 5, "cache_hit": True}}]
         )
         self.assertEqual(
-            json.loads(Path("extracted.json").read_text(encoding="utf-8")),
+            json.loads(self.result.getvalue()),
             [{"page": 2, "text": "a\0b"}, {"page": 4, "text": "漫画\n"}],
         )
+        self.fdopen.assert_called_with(7, "w", encoding="utf-8")
+        self.opened.__exit__.assert_called_once_with(None, None, None)
         self.isolate.assert_called_once_with(network=True)
         self.guard.install.assert_called_once_with()
         call = self.extract.call_args
@@ -182,7 +183,7 @@ class ExtractProcessTest(ProcessTestCase):
                     self._written()[-1], {"failure": {"error": error, "kind": kind}}
                 )
                 self.assertNotIn("secret", self.output.getvalue())
-        self.assertFalse(Path("extracted.json").exists())
+        self.assertEqual(self.result.getvalue(), "")
 
     def test_worker_gone(self) -> None:
         """Nobody waits for the text."""
@@ -196,8 +197,7 @@ class ExtractProcessTest(ProcessTestCase):
 
     def test_as_a_script(self) -> None:
         """``python -m`` runs a job."""
-        job = json.dumps(self.extraction_job).encode()
-        self.stdin.buffer = BytesIO(job + b"\n%PDF-content")
+        self._send_job()
         with (
             patch.object(sandbox, "isolate", Mock()),
             patch.object(connection_guard, "ConnectionGuard"),

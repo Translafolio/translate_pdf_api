@@ -82,6 +82,7 @@ def _child(script: str) -> Iterator[list[asyncio.subprocess.Process]]:
         stderr: int | None = None,
         env: Mapping[str, str],
         cwd: str,
+        pass_fds: tuple[int, ...] = (),
         start_new_session: bool = False,
     ) -> asyncio.subprocess.Process:
         process = await start(
@@ -93,6 +94,7 @@ def _child(script: str) -> Iterator[list[asyncio.subprocess.Process]]:
             stderr=stderr,
             env=env,
             cwd=cwd,
+            pass_fds=pass_fds,
             start_new_session=start_new_session,
         )
         started.append(process)
@@ -239,13 +241,17 @@ print(json.dumps({"result": {"cache_key": job["models"]["ocr"]["api_key"].encode
         return found
 
     async def test_render(self) -> None:
-        """The job, the PDF rendered before and the file go in; the new PDF comes out."""
+        """The job, the PDF rendered before and the file go in; the new PDF comes out.
+
+        Only through the open file: a path could be a link to any other one.
+        """
         block_id = uuid7()
         work = RenderInput(uuid7(), b"\x01\x02", (2, 3), {block_id: "mine"}, b"%PDF-old")
         script = f"""
-import json, sys
+import json, os, sys
 job = json.loads(sys.stdin.buffer.readline())
 render = job["render"]
+result = os.fdopen(render.pop("result"), "wb")
 base = sys.stdin.buffer.read(render["base_size"])
 source = sys.stdin.buffer.read()
 expected = {{"run_id": {str(work.run_id)!r}, "cache_key": "0102", "pages": [2, 3],
@@ -254,7 +260,10 @@ right = render == expected and base == b"%PDF-old" and source == b"%PDF-source"
 print(json.dumps({{"event": {{"type": "step_started", "step": "rendering", "page": None,
     "completed_pages": None, "cached_pages": None, "total_pages": 2, "error": None,
     "tokens": []}}}}))
-open("rendered.pdf", "wb").write(b"%PDF-new" if right else b"wrong")
+with result:
+    result.write(b"%PDF-new" if right else b"wrong")
+# What a PDF that took over the process would do to read files of the worker.
+os.symlink("/proc/self/environ", "rendered.pdf")
 print(json.dumps({{"rendered": {{"page_count": 3}}}}))
 """
         with _child(script):
@@ -274,11 +283,12 @@ print(json.dumps({{"rendered": {{"page_count": 3}}}}))
         """Every page, and no bytes before the file."""
         work = RenderInput(uuid7(), b"\xff", None, {}, None)
         script = """
-import json, sys
+import json, os, sys
 render = json.loads(sys.stdin.buffer.readline())["render"]
 right = render["pages"] is None and render["base_size"] == 0
 right = right and sys.stdin.buffer.read() == b"%PDF-source"
-open("rendered.pdf", "wb").write(b"%PDF-all" if right else b"wrong")
+with os.fdopen(render["result"], "wb") as result:
+    result.write(b"%PDF-all" if right else b"wrong")
 print(json.dumps({"rendered": {"page_count": 1}}))
 """
         with _child(script):
@@ -369,12 +379,14 @@ print(json.dumps({"rendered": {"page_count": 1}}))
             }
         }
         script = f"""
-import json, sys
+import json, os, sys
 job = json.loads(sys.stdin.buffer.readline())
+result = os.fdopen(job.pop("result"), "w")
 right = job == {expected!r} and sys.stdin.buffer.read() == b"%PDF-source"
 print({json.dumps(event)!r})
-json.dump([{{"page": 2, "text": "a\\0b" if right else "wrong"}}],
-    open("extracted.json", "w"))
+with result:
+    json.dump([{{"page": 2, "text": "a\\0b" if right else "wrong"}}], result)
+os.symlink("/proc/self/environ", "extracted.json")
 print(json.dumps({{"extracted": {{"sdk_run_id": 3, "cache_hit": True}}}}))
 """
         with _child(script):
@@ -391,10 +403,11 @@ print(json.dumps({{"extracted": {{"sdk_run_id": 3, "cache_hit": True}}}}))
     async def test_extract_text_without_a_model(self) -> None:
         """Every page, and no settings that nothing uses."""
         script = """
-import json, sys
+import json, os, sys
 job = json.loads(sys.stdin.buffer.readline())
 right = job["ocr_model"] is None and job["pages"] is None
-open("extracted.json", "w").write("[]")
+with os.fdopen(job["result"], "w") as result:
+    result.write("[]")
 print(json.dumps({"extracted": {"sdk_run_id": 3, "cache_hit": right}}))
 """
         with _child(script):
@@ -488,7 +501,12 @@ print(json.dumps({"extracted": {"sdk_run_id": 3, "cache_hit": right}}))
             )
             with _child(script) as started:
                 task = asyncio.create_task(self._translate())
-                await until(lambda: marker.exists() and bool(marker.read_text()))
+                # The child may write this before its start is reported here.
+                await until(
+                    lambda: bool(started)
+                    and marker.exists()
+                    and bool(marker.read_text())
+                )
                 grandchild = int(marker.read_text())
                 task.cancel()
                 await asyncio.wait({task})

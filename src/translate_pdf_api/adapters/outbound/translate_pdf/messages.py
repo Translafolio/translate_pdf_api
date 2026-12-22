@@ -24,19 +24,12 @@ class ModelJson(TypedDict):
     max_output_tokens: int | None
 
 
-# The rendering process leaves the PDF in its working directory, under this name.
-RENDERED_FILE_NAME = "rendered.pdf"
-
-
-# The extraction process leaves a list of PageJson there, under this name.
-EXTRACTED_FILE_NAME = "extracted.json"
-
-
 class RenderJson(TypedDict):
     """Pages of a completed run to render again with its edits.
 
     The PDF rendered before, if any, comes right after the job line, with the number of
-    bytes of ``base_size``.
+    bytes of ``base_size``. ``result`` is the descriptor of an open file, which gets the
+    new PDF. The server never opens a path that the process could have changed.
     """
 
     run_id: str
@@ -44,6 +37,7 @@ class RenderJson(TypedDict):
     pages: list[int] | None
     edits: dict[str, str]
     base_size: int
+    result: int
 
 
 class JobJson(TypedDict):
@@ -70,7 +64,8 @@ class JobJson(TypedDict):
 class ExtractionJobJson(TypedDict):
     """The first line that an extraction process reads. The PDF follows it.
 
-    ``ocr_model`` is only set for the engine that uses one.
+    ``ocr_model`` is only set for the engine that uses one. ``result`` is the descriptor
+    of an open file, which gets the text as a list of PageJson.
     """
 
     database: DatabaseJson
@@ -83,6 +78,7 @@ class ExtractionJobJson(TypedDict):
     ocr_quality: str
     pages: list[int] | None
     no_cache: bool
+    result: int
 
 
 class TokensJson(TypedDict):
@@ -117,7 +113,7 @@ class ResultJson(TypedDict):
 
 
 class RenderedJson(TypedDict):
-    """The rendering is done, and its PDF is in RENDERED_FILE_NAME."""
+    """The rendering is done, and its PDF is in the result file."""
 
     page_count: int
 
@@ -130,7 +126,7 @@ class PageJson(TypedDict):
 
 
 class ExtractedJson(TypedDict):
-    """The text is read, and in EXTRACTED_FILE_NAME."""
+    """The text is read, and in the result file."""
 
     sdk_run_id: int
     cache_hit: bool

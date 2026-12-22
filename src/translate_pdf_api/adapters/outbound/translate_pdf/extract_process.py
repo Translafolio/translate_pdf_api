@@ -2,17 +2,17 @@
 
 Works like the translation process: an ExtractionJobJson line and then the PDF come
 from standard input, and one UpdateJson per line goes out. The text itself is too long
-for a line, so it is left in the working directory.
+for a line, so it goes to a file that the server opened.
 """
 
 import json
+import os
 import sys
-from pathlib import Path
 
 from translate_pdf.sdk.v1 import OcrProviderType, SdkConfig, TranslationSDK
 
 from ....domain.run import RunError
-from .messages import EXTRACTED_FILE_NAME, ExtractionJobJson, PageJson
+from .messages import ExtractionJobJson, PageJson
 from .translate_process import (
     FILE_NAME,
     database_config,
@@ -48,7 +48,8 @@ def main() -> None:
     pages: list[PageJson] = [
         {"page": page.page, "text": page.text} for page in extraction.pages
     ]
-    Path(EXTRACTED_FILE_NAME).write_text(json.dumps(pages), encoding="utf-8")
+    with os.fdopen(job["result"], "w", encoding="utf-8") as result:
+        json.dump(pages, result)
     reporter.write(
         {
             "extracted": {

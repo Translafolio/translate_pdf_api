@@ -8,8 +8,8 @@ import signal
 import sys
 from collections.abc import AsyncGenerator, Mapping
 from contextlib import aclosing
-from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
+from typing import IO
 from uuid import UUID
 
 from ....application.ports import (
@@ -31,8 +31,6 @@ from ....domain.run import (
 from ....domain.text_extraction import ExtractedPage, TextExtractionOptions
 from ....domain.token_usage import StepTokens, TokenCounts
 from .messages import (
-    EXTRACTED_FILE_NAME,
-    RENDERED_FILE_NAME,
     DatabaseJson,
     EventJson,
     ExtractionJobJson,
@@ -80,7 +78,7 @@ class ProcessTranslator:
         job = self._job(user_id, options, models, None)
         # Closing this generator then stops the process at once.
         async with aclosing(self._exchange(_TRANSLATE_MODULE, job, content)) as updates:
-            async for update, _ in updates:
+            async for update in updates:
                 yield _read_translation(update)
 
     async def render(
@@ -93,18 +91,22 @@ class ProcessTranslator:
     ) -> AsyncGenerator[EventDetails | RenderFinished]:
         """Report the rendering step and then the PDF, or raise TranslationFailed."""
         base_pdf = work.base_pdf or b""
-        render: RenderJson = {
-            "run_id": str(work.run_id),
-            "cache_key": work.cache_key.hex(),
-            "pages": None if work.pages is None else list(work.pages),
-            "edits": {str(block_id): text for block_id, text in work.edits.items()},
-            "base_size": len(base_pdf),
-        }
-        job = self._job(user_id, options, models, render)
-        exchange = self._exchange(_TRANSLATE_MODULE, job, base_pdf, content)
-        async with aclosing(exchange) as updates:
-            async for update, directory in updates:
-                yield _read_render(update, directory)
+        with TemporaryFile() as result:
+            render: RenderJson = {
+                "run_id": str(work.run_id),
+                "cache_key": work.cache_key.hex(),
+                "pages": None if work.pages is None else list(work.pages),
+                "edits": {str(block_id): text for block_id, text in work.edits.items()},
+                "base_size": len(base_pdf),
+                "result": result.fileno(),
+            }
+            job = self._job(user_id, options, models, render)
+            exchange = self._exchange(
+                _TRANSLATE_MODULE, job, base_pdf, content, result=result
+            )
+            async with aclosing(exchange) as updates:
+                async for update in updates:
+                    yield _read_render(update, result)
 
     async def extract_text(
         self,
@@ -114,30 +116,36 @@ class ProcessTranslator:
         ocr_model: ModelAccess | None,
     ) -> AsyncGenerator[EventDetails | ExtractionFinished]:
         """Report the OCR step and then the text, or raise TranslationFailed."""
-        job: ExtractionJobJson = {
-            "database": self._database,
-            "cache_scope": str(user_id),
-            "allow_private_hosts": self._allow_private_hosts,
-            "ocr_model": None if ocr_model is None else _model(ocr_model),
-            "language": options.language,
-            "document_type": options.document_type.value,
-            "ocr_engine": options.ocr_engine.value,
-            "ocr_quality": options.ocr_quality.value,
-            "pages": None if options.pages is None else list(options.pages),
-            "no_cache": options.no_cache,
-        }
-        exchange = self._exchange(_EXTRACT_MODULE, job, content)
-        async with aclosing(exchange) as updates:
-            async for update, directory in updates:
-                yield _read_extraction(update, directory)
+        with TemporaryFile() as result:
+            job: ExtractionJobJson = {
+                "database": self._database,
+                "cache_scope": str(user_id),
+                "allow_private_hosts": self._allow_private_hosts,
+                "ocr_model": None if ocr_model is None else _model(ocr_model),
+                "language": options.language,
+                "document_type": options.document_type.value,
+                "ocr_engine": options.ocr_engine.value,
+                "ocr_quality": options.ocr_quality.value,
+                "pages": None if options.pages is None else list(options.pages),
+                "no_cache": options.no_cache,
+                "result": result.fileno(),
+            }
+            exchange = self._exchange(_EXTRACT_MODULE, job, content, result=result)
+            async with aclosing(exchange) as updates:
+                async for update in updates:
+                    yield _read_extraction(update, result)
 
     async def _exchange(
-        self, module: str, job: JobJson | ExtractionJobJson, *parts: bytes
-    ) -> AsyncGenerator[tuple[UpdateJson, Path]]:
+        self,
+        module: str,
+        job: JobJson | ExtractionJobJson,
+        *parts: bytes,
+        result: IO[bytes] | None = None,
+    ) -> AsyncGenerator[UpdateJson]:
         """Start a process, send it the job, and pass on what it reports.
 
-        Each update comes with the process's working directory, which exists until the
-        next one is asked for.
+        The process can write to the open file ``result``, whose descriptor is in the
+        job.
         """
         line = json.dumps(job).encode("utf-8") + b"\n"
         with TemporaryDirectory(prefix="translate-pdf-api-") as directory:
@@ -159,6 +167,7 @@ class ProcessTranslator:
                     "LITELLM_LOCAL_MODEL_COST_MAP": "True",
                 },
                 cwd=directory,
+                pass_fds=() if result is None else (result.fileno(),),
                 # Its own process group, so that its OCR workers stop with it.
                 start_new_session=True,
             )
@@ -170,7 +179,7 @@ class ProcessTranslator:
                         if "log" in update:
                             _log(update["log"])
                         else:
-                            yield update, Path(directory)
+                            yield update
                 logger.warning(
                     "Translation process died exit_code: %s", await process.wait()
                 )
@@ -244,22 +253,24 @@ def _read_translation(update: UpdateJson) -> EventDetails | TranslationFinished:
     return _event(update["event"])
 
 
-def _read_render(update: UpdateJson, directory: Path) -> EventDetails | RenderFinished:
+def _read_render(
+    update: UpdateJson, result: IO[bytes]
+) -> EventDetails | RenderFinished:
     _raise_failure(update)
     if "rendered" in update:
-        return RenderFinished(content=(directory / RENDERED_FILE_NAME).read_bytes())
+        result.seek(0)
+        return RenderFinished(content=result.read())
     return _event(update["event"])
 
 
 def _read_extraction(
-    update: UpdateJson, directory: Path
+    update: UpdateJson, result: IO[bytes]
 ) -> EventDetails | ExtractionFinished:
     _raise_failure(update)
     if "extracted" in update:
         extracted = update["extracted"]
-        pages: list[PageJson] = json.loads(
-            (directory / EXTRACTED_FILE_NAME).read_text(encoding="utf-8")
-        )
+        result.seek(0)
+        pages: list[PageJson] = json.load(result)
         return ExtractionFinished(
             pages=tuple(ExtractedPage(page["page"], page["text"]) for page in pages),
             sdk_run_id=extracted["sdk_run_id"],

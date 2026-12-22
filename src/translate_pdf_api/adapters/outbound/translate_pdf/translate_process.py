@@ -8,7 +8,6 @@ import json
 import os
 import resource
 import sys
-from pathlib import Path
 from threading import Lock
 from typing import TextIO
 from uuid import UUID
@@ -40,7 +39,6 @@ from .connection_guard import ConnectionGuard
 from .library import machine_block
 from .log_forwarder import LogForwarder
 from .messages import (
-    RENDERED_FILE_NAME,
     DatabaseJson,
     JobJson,
     ModelJson,
@@ -198,7 +196,7 @@ def _render(
     content: bytes,
     base_pdf: bytes | None,
 ) -> None:
-    """Render pages of a completed run again with its edits, and leave the PDF here.
+    """Render pages of a completed run again with its edits, and hand over the PDF.
 
     Edits are matched to the blocks as they are read now. Those of blocks that a rerun
     read differently match none and are left out.
@@ -231,7 +229,8 @@ def _render(
     except Exception as error:
         report_failure(reporter, guard, error, RunError.RENDERING_FAILED)
         raise SystemExit(1) from error
-    Path(RENDERED_FILE_NAME).write_bytes(rendered.content)
+    with os.fdopen(render["result"], "wb") as result:
+        result.write(rendered.content)
     reporter.write({"rendered": {"page_count": rendered.page_count}})
 
 
