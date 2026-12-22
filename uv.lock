@@ -1957,7 +1957,7 @@ dependencies = [
     { name = "rapidocr" },
 ]
 wheels = [
-    { filename = "translate_pdf-1.3.0-py3-none-any.whl", hash = "sha256:07f2d2d65fb4a821525a8c48806cbd4c9a272e5d418701ed03f62d287d056d5c" },
+    { filename = "translate_pdf-1.3.0-py3-none-any.whl", hash = "sha256:599b6fc66aa3565248cdb524c01562856361ed94bec87b17fcfa9656604e0cde" },
 ]
 
 [package.metadata]
