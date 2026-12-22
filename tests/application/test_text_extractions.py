@@ -136,6 +136,17 @@ class TextExtractionsTest(unittest.TestCase):
             self.user_id, extraction_id, 2, 5
         )
 
+    def test_delete(self) -> None:
+        """The store decides whether it can go, and no event is left to send."""
+        extraction_id = uuid7()
+
+        self.extractions.delete(self.user_id, extraction_id)
+
+        self.store.delete_extraction.assert_called_once_with(
+            self.user_id, extraction_id
+        )
+        self.messenger.events_saved.assert_not_called()
+
     def test_cancel(self) -> None:
         """A running one is told to stop; a queued one is already over."""
         running = text_extraction(RunStatus.RUNNING)

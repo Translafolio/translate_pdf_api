@@ -72,6 +72,28 @@ class TextExtractionRoutesTest(ApiTestCase):
         for call in (self.text_extractions.get, self.text_extractions.cancel):
             call.assert_called_once_with(self.session.user_id, self.extraction.id)
 
+    def test_delete(self) -> None:
+        """Nothing to show afterwards."""
+        response = self.client.delete(self.path, headers=AUTHORIZATION)
+
+        self.assertEqual((response.status_code, response.content), (204, b""))
+        self.text_extractions.delete.assert_called_once_with(
+            self.session.user_id, self.extraction.id
+        )
+
+    def test_delete_refused(self) -> None:
+        """One that is not there, or not over."""
+        for code, status in (
+            (ProblemCode.NOT_FOUND, 404),
+            (ProblemCode.RUN_ACTIVE, 409),
+        ):
+            with self.subTest(code=code):
+                self.text_extractions.delete.side_effect = ApplicationError(code, "No")
+
+                response = self.client.delete(self.path, headers=AUTHORIZATION)
+
+                self.assert_problem(response, status, code.value)
+
     def test_stream(self) -> None:
         """The events of the extraction, after the last one received."""
 
@@ -143,6 +165,7 @@ class TextExtractionRoutesTest(ApiTestCase):
             ("POST", f"/v1/files/{uuid7()}/text-extractions"),
             ("GET", "/v1/text-extractions"),
             ("GET", self.path),
+            ("DELETE", self.path),
             ("POST", f"{self.path}/cancel"),
             ("GET", f"{self.path}/events/stream"),
             ("GET", f"{self.path}/pages"),
