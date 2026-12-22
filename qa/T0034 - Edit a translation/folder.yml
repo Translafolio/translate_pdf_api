@@ -25,4 +25,4 @@ request:
           }
         }
 
-docs: "The blocks of a page, their edits and `POST /runs/{id}/render`. The run has blank pages, as no model is available: text blocks need a real translation."
+docs: "The blocks of a page, their edits and `POST /runs/{id}/render`, of a run with blank pages. T0038 edits real blocks."

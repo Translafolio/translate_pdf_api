@@ -1,0 +1,25 @@
+info:
+  name: "T0040-09 Delete the text (204)"
+  type: http
+  seq: 9
+
+http:
+  method: DELETE
+  url: "{{base_url}}/text-extractions/{{first}}"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        if (bru.getEnvVar("small_quota") !== "true") { bru.runner.skipRequest(); return; }
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "204"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

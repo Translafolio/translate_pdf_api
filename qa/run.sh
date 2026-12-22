@@ -63,16 +63,24 @@ uv run --project "$repo" python "$qa/fixtures/make_fixtures.py" --oversize 151 |
 # The sign-in lockout measures time, so it runs alone and first.
 run sign-in "T0002 - Sign in"
 
+edits="T0038 - Edit real blocks"
 set --
 for folder in T0*; do
-    [ "$folder" = "T0002 - Sign in" ] || set -- "$@" "$folder"
+    case "$folder" in
+        "T0002 - Sign in" | "$edits") ;;
+        *) set -- "$@" "$folder" ;;
+    esac
 done
 run all "$@" --env-var oversize=true
+
+# It uploads PDFs from a script, and the default sandbox can't send binary data.
+run edits "$edits" --sandbox developer
 
 restart_api MAX_USER_STORAGE_MIB=1
 upload="T0012 - Upload file"
 run small-quota "$upload"/T0012-00* "$upload"/T0012-6[7-9]* "$upload"/T0012-7* \
-    "$upload"/T0012-99* --env-var small_quota=true
+    "$upload"/T0012-99* "T0040 - Text extraction with full storage" \
+    --env-var small_quota=true
 
 restart_api SIGNUP_ENABLED=false
 run signup-disabled "T0001 - Register"/T0001-74* --env-var signup_disabled=true

@@ -1,0 +1,30 @@
+info:
+  name: "T0037-00d Setup - use it for every step (200)"
+  type: http
+  seq: 4
+
+http:
+  method: PUT
+  url: "{{base_url}}/llm-settings"
+  body:
+    type: json
+    data: |-
+      {
+        "default": {
+          "credential_id": "{{credential_id}}",
+          "model": "qa-model"
+        }
+      }
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

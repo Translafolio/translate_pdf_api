@@ -1,0 +1,24 @@
+info:
+  name: "T0038-11 Only that block changed (200)"
+  type: http
+  seq: 11
+
+http:
+  method: GET
+  url: "{{base_url}}/runs/{{run}}/pages/1/blocks"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: "test(\"one edit\", () => { const b = res.getBody(); expect(b.map((x) => x.edited)).to.eql([true, false]); expect(b[0].translated_text).to.equal(\"Hola mundo\"); });"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0
