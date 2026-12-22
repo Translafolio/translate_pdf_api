@@ -220,7 +220,8 @@ class PostgresRunStore:
         """Queue the rendering of a completed run's pages, with the same job as a run.
 
         The run is queued again, and completed again when the rendering ends, however
-        it ends. Its attempts count anew.
+        it ends. Its lost workers count anew, but its attempts go on, so that no worker
+        of an earlier one can write to it.
         """
         with self._database.transaction() as cursor:
             take_turn(cursor, user_id)
@@ -252,7 +253,7 @@ class PostgresRunStore:
                 """
                 UPDATE api.runs SET
                     status = 'queued', rendering = TRUE, render_pages = %s,
-                    attempts = 0, cancel_requested = FALSE, heartbeat_at = NULL,
+                    lost_workers = 0, cancel_requested = FALSE, heartbeat_at = NULL,
                     finished_at = NULL
                 WHERE id = %s
                 """,

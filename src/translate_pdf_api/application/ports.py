@@ -634,7 +634,7 @@ class ExecutionStore(Protocol):
         ...
 
     def release(self, claim: RunClaim) -> None:
-        """Queue the run again, without counting this attempt."""
+        """Queue the run again, without counting its worker as lost."""
         ...
 
     def add_event(

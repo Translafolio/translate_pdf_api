@@ -262,12 +262,15 @@ CREATE TABLE api.runs (
     -- Model and credential ID of each step at the time of the request, no keys. Empty
     -- for a text extraction that uses no model.
     llm_settings JSONB NOT NULL,
-    -- How often a worker started the run. A worker may only write while this is
-    -- still the attempt it started, so one that was replaced can do no harm.
-    attempts SMALLINT NOT NULL DEFAULT 0,
+    -- How often a worker started the run, renderings included. A worker may only write
+    -- while this is still the attempt it started, so one that was replaced can do no
+    -- harm. It never goes down, or an old worker could pass for a new one.
+    attempts INTEGER NOT NULL DEFAULT 0,
+    -- How many of those workers were lost since the run or its rendering was requested.
+    lost_workers SMALLINT NOT NULL DEFAULT 0,
     cancel_requested BOOLEAN NOT NULL DEFAULT FALSE,
     -- Last sign of life of the worker. A running run without a recent one is queued
-    -- again, or ended when it had its last attempt.
+    -- again, or ended when it lost too many.
     heartbeat_at TIMESTAMPTZ,
     -- What the SDK produced. The result is read from its shared PDF cache.
     sdk_run_id BIGINT REFERENCES public.processing_runs (id) ON DELETE SET NULL,
@@ -291,6 +294,7 @@ CREATE TABLE api.runs (
     CONSTRAINT chk_run_options CHECK (jsonb_typeof(options) = 'object'),
     CONSTRAINT chk_run_llm_settings CHECK (jsonb_typeof(llm_settings) = 'object'),
     CONSTRAINT chk_run_attempts CHECK (attempts >= 0),
+    CONSTRAINT chk_run_lost_workers CHECK (lost_workers >= 0),
     CONSTRAINT chk_run_heartbeat
         CHECK (status <> 'running' OR heartbeat_at IS NOT NULL),
     CONSTRAINT chk_run_finished CHECK (

@@ -192,16 +192,16 @@ class PostgresExecutionStoreTest(unittest.TestCase):
 
         self.assertEqual(self._state(), ("canceled", None, 1))
 
-    def test_a_released_run_keeps_its_attempts(self) -> None:
+    def test_a_released_run_loses_no_worker(self) -> None:
         """Restarting the workers never makes a run fail."""
         self.store.release(self._claim())
-        self.assertEqual(self._state(), ("queued", None, 0))
+        self.assertEqual(self._state(), ("queued", None, 1))
 
         claim = self._claim()
         self.runs.request_cancel(self.user_id, self.run_id)
         self.store.release(claim)
 
-        self.assertEqual(self._state(), ("canceled", None, 1))
+        self.assertEqual(self._state(), ("canceled", None, 2))
 
     def test_only_an_old_job_is_sent_again(self) -> None:
         """A job that was just sent is probably still waiting."""
@@ -373,7 +373,8 @@ class PostgresRenderWriteTest(DatabaseTestCase):
         claim = self._claim()
 
         self.assertEqual(claim.render, RenderJob(self.key, (2,)))
-        self.assertEqual(claim.attempt, 1)
+        # Attempts go on after those of the run itself.
+        self.assertEqual(claim.attempt, 2)
         self.assertNotIn(("run_started", None), self._events()[3:])
         self.assertEqual(self._events()[-1], ("run_queued", None))
 
@@ -494,8 +495,8 @@ class PostgresRenderWriteTest(DatabaseTestCase):
         self._claim()
         with self.admin() as cursor:
             cursor.execute(
-                "UPDATE api.runs SET attempts = %s, heartbeat_at = heartbeat_at - %s",
-                (MAX_RUN_ATTEMPTS, _LOST_AFTER * 2),
+                "UPDATE api.runs SET lost_workers = %s, heartbeat_at = heartbeat_at - %s",
+                (MAX_RUN_ATTEMPTS - 1, _LOST_AFTER * 2),
             )
 
         self.assertEqual(self.store.recover(_LOST_AFTER, _RESEND_AFTER).runs, 1)

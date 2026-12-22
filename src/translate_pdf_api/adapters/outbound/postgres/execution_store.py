@@ -59,7 +59,7 @@ class PostgresExecutionStore:
                 """
                 SELECT r.attempts, f.owner_id, r.file_id, r.options, r.llm_settings,
                        r.rendering, r.render_pages, r.result_cache_key,
-                       r.kind
+                       r.kind, r.lost_workers
                 FROM api.runs r JOIN api.files f ON f.id = r.file_id
                 WHERE r.id = %s AND r.status = 'queued' FOR UPDATE OF r
                 """,
@@ -92,7 +92,7 @@ class PostgresExecutionStore:
                     run_id,
                     EventDetails(
                         RunEventType.RUN_RETRIED
-                        if attempts
+                        if row[9]
                         else RunEventType.RUN_STARTED
                     ),
                 )
@@ -126,15 +126,11 @@ class PostgresExecutionStore:
             return cancel_requested
 
     def release(self, claim: RunClaim) -> None:
-        """Queue the run again, without counting this attempt."""
+        """Queue the run again, without counting its worker as lost."""
         with self._database.transaction() as cursor:
             if _lock(cursor, claim):
                 finish_run(cursor, claim.run_id, RunStatus.CANCELED)
                 return
-            cursor.execute(
-                "UPDATE api.runs SET attempts = attempts - 1 WHERE id = %s",
-                (claim.run_id,),
-            )
             _requeue(cursor, claim.run_id)
 
     def recover(
@@ -144,19 +140,24 @@ class PostgresExecutionStore:
         with self._database.transaction() as cursor:
             cursor.execute(
                 """
-                SELECT id, attempts, cancel_requested FROM api.runs
+                SELECT id, lost_workers, cancel_requested FROM api.runs
                 WHERE status = 'running' AND heartbeat_at < CURRENT_TIMESTAMP - %s
                 ORDER BY heartbeat_at LIMIT %s FOR UPDATE SKIP LOCKED
                 """,
                 (worker_lost_after, _RECOVERY_BATCH),
             )
             lost = cursor.fetchall()
-            for run_id, attempts, cancel_requested in lost:
+            for run_id, lost_before, cancel_requested in lost:
                 if cancel_requested:
                     finish_run(cursor, run_id, RunStatus.CANCELED)
-                elif attempts >= MAX_RUN_ATTEMPTS:
+                elif lost_before + 1 >= MAX_RUN_ATTEMPTS:
                     finish_run(cursor, run_id, RunStatus.FAILED, RunError.WORKER_LOST)
                 else:
+                    cursor.execute(
+                        "UPDATE api.runs SET lost_workers = lost_workers + 1"
+                        " WHERE id = %s",
+                        (run_id,),
+                    )
                     _requeue(cursor, run_id)
             # The outbox sends every event that is not marked as published.
             cursor.execute(
