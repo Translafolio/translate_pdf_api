@@ -73,7 +73,7 @@ jobs:
       - name: Push beta version to develop
         if: steps.beta.outputs.changed == 'true'
         env:
-          GIT_TOKEN: ${{ secrets.VERSION_BUMP_TOKEN_API || github.token }}
+          GIT_TOKEN: ${{ secrets.VERSION_BUMP_TOKEN || github.token }}
         run: bash .github/scripts/version.sh push HEAD:refs/heads/develop
 
       - name: Publish image
