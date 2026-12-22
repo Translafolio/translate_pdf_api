@@ -319,7 +319,9 @@ paths:
         - $ref: "#/components/parameters/Cursor"
         - name: q
           in: query
-          description: Only files whose name contains this text, ignoring case.
+          description: |
+            Only files whose name contains this text, ignoring case. Control characters are
+            refused.
           schema: { type: string, minLength: 1, maxLength: 255 }
         - name: status
           in: query
@@ -428,7 +430,8 @@ paths:
       description: |
         Send `Range` with one byte range, such as `bytes=0-65535`, to get only those bytes
         (206). A `Range` with several ranges, or with none inside the PDF, gets the whole
-        PDF (200). Responses say `Accept-Ranges: bytes`.
+        PDF (200). A header of more than 64 characters is refused (422). Responses say
+        `Accept-Ranges: bytes`.
       parameters:
         - name: range
           in: header
@@ -447,6 +450,7 @@ paths:
               schema: { type: string, format: binary }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
 
   /files/{file_id}/thumbnail:
     parameters:

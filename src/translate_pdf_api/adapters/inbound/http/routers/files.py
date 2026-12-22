@@ -23,6 +23,7 @@ from ..pdf_response import (
     PdfResponse,
 )
 from ..problems import Responses, problems
+from ..schemas.base import NO_CONTROL_CHARACTERS
 from ..schemas.file import FileBody, FilePageBody, StorageUsageBody
 from ..services import Services, ServicesDependency, SessionDependency
 
@@ -42,7 +43,10 @@ def list_files(
     services: ServicesDependency,
     limit: Limit = DEFAULT_LIMIT,
     cursor: Cursor = None,
-    q: Annotated[str | None, Query(min_length=1, max_length=255)] = None,
+    q: Annotated[
+        Annotated[str, NO_CONTROL_CHARACTERS] | None,
+        Query(min_length=1, max_length=255),
+    ] = None,
     status: Annotated[
         list[FileRunState] | None, Query(min_length=1, max_length=6)
     ] = None,
@@ -149,7 +153,7 @@ def delete_file(
     "/files/{file_id}/content",
     operation_id="downloadFile",
     response_class=Response,
-    responses=PDF_RESPONSE | PARTIAL_PDF_RESPONSE | problems(401, 404),
+    responses=PDF_RESPONSE | PARTIAL_PDF_RESPONSE | problems(401, 404, 422),
 )
 def download_file(
     file_id: UUID,

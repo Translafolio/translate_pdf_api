@@ -135,6 +135,8 @@ class FileRoutesTest(ApiTestCase):
         for query, field in (
             ("q=", "q"),
             (f"q={'a' * 256}", "q"),
+            ("q=%00", "q"),
+            ("q=a%0Ab", "q"),
             ("status=", "status.0"),
             ("status=none&status=done", "status.1"),
             ("&".join(["status=none"] * 7), "status"),
