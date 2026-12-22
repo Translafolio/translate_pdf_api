@@ -62,6 +62,7 @@ def _kernel(kernel: _Kernel, error: int = 0) -> Iterator[Mock]:
         patch.object(sandbox, "_libc", kernel.libc),
         patch.object(ctypes, "get_errno", return_value=error),
         patch.object(os, "close") as close,
+        patch.object(sandbox, "_allow"),
     ):
         yield close
 

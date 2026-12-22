@@ -45,7 +45,6 @@ from .messages import (
     RenderJson,
     UpdateJson,
 )
-from .sandbox import isolate
 
 # The same for every file: the SDK stores it where all users' runs can meet.
 FILE_NAME = "document.pdf"
@@ -128,9 +127,7 @@ class Reporter:
 
 
 def start() -> Reporter:
-    """Isolate this process, and return what reports its progress."""
-    # It needs the database and the LLM provider.
-    isolate(network=True)
+    """Prepare this process, which is isolated already, and return its reporter."""
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     # Libraries may print to standard output, so the updates get a private copy.
     reporter = Reporter(os.fdopen(os.dup(1), "w", encoding="utf-8"))

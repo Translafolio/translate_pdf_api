@@ -74,7 +74,9 @@ class ToolProcessTest(unittest.TestCase):
             self._process(tool, *sources) as process,
         ):
             tool_process.main()
-        isolate.assert_called_once_with(network=False)
+        isolate.assert_called_once()
+        self.assertFalse(isolate.call_args.kwargs["network"])
+        self.assertEqual(list(isolate.call_args.kwargs["readable"]), list(sources))
         descriptor, answer = process["write"].call_args.args
         self.assertEqual(descriptor, 99)
         outcome = json.loads(answer)

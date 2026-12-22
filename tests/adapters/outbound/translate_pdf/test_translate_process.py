@@ -25,7 +25,6 @@ from translate_pdf.sdk.v1 import (
 from translate_pdf_api.adapters.outbound.translate_pdf import (
     connection_guard,
     log_forwarder,
-    sandbox,
     translate_process,
 )
 from translate_pdf_api.adapters.outbound.translate_pdf.library import machine_block
@@ -255,7 +254,6 @@ class ProcessTestCase(unittest.TestCase):
         self.job = _job()
         self.stdin = Mock()
         self.stdin.buffer = BytesIO(json.dumps(self.job).encode() + b"\n%PDF-content")
-        self.isolate = self._replace(translate_process, "isolate")
         self.setrlimit = self._replace(resource, "setrlimit")
         self._replace(os, "dup", Mock(return_value=99))
         self.fdopen = self._replace(os, "fdopen", Mock(return_value=self.output))
@@ -292,14 +290,13 @@ class MainTest(ProcessTestCase):
     """The process from its job to its result."""
 
     def test_result(self) -> None:
-        """Isolated, without core dumps, and with a fixed file name."""
+        """Without core dumps, and with a fixed file name."""
         translate_process.main()
 
         self.assertEqual(
             self._written(),
             [{"result": {"cache_key": "ab", "sdk_run_id": 5, "cache_hit": False}}],
         )
-        self.isolate.assert_called_once_with(network=True)
         self.setrlimit.assert_called_once_with(resource.RLIMIT_CORE, (0, 0))
         self.dup2.assert_called_once_with(2, 1)
         self.fdopen.assert_called_once_with(99, "w", encoding="utf-8")
@@ -376,7 +373,6 @@ class MainTest(ProcessTestCase):
     def test_as_a_script(self) -> None:
         """``python -m`` runs a job."""
         with (
-            patch.object(sandbox, "isolate"),
             patch.object(connection_guard, "ConnectionGuard"),
             patch.object(log_forwarder, "LogForwarder"),
             patch.object(v1, "TranslationSDK", self.sdk),
