@@ -18,6 +18,7 @@ from ....application.live import LiveRuns
 from ....application.llm import LlmConfiguration
 from ....application.runs import Runs
 from ....application.token_usage import TokenUsageReport
+from ....application.tools import Tools
 from ....domain.user import Session
 from .spool import Spool
 
@@ -35,6 +36,7 @@ class Services:
     editing: TextEditing
     live: LiveRuns
     glossary: Glossary
+    tools: Tools
     is_healthy: Callable[[], bool]
     max_upload_bytes: int
     # Uploads that are checked, and results that are in memory, at the same time.

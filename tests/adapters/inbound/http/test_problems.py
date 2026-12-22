@@ -37,6 +37,7 @@ _STATUSES = {
         "endpoint_not_allowed",
         "unknown_credential",
         "invalid_pdf",
+        "invalid_image",
         "unknown_language",
         "page_out_of_range",
     ],

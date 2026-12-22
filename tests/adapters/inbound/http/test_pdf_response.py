@@ -10,6 +10,8 @@ from translate_pdf_api.adapters.inbound.http.pdf_response import (
     PARTIAL_PDF_RESPONSE,
     PDF_MEDIA_TYPE,
     PDF_RESPONSE,
+    ZIP_MEDIA_TYPE,
+    ZIP_RESPONSE,
     PdfResponse,
     on_disk,
 )
@@ -72,6 +74,17 @@ class PdfResponseTest(unittest.TestCase):
             "attachment; filename*=UTF-8''a.pdf",
         )
 
+    def test_zip(self) -> None:
+        """A ZIP file is sent in the same way."""
+        app = FastAPI()
+        download = StreamedDownload("a.zip", 2, iter([b"PK"]))
+        app.add_api_route("/", lambda: PdfResponse(download, media_type=ZIP_MEDIA_TYPE))
+
+        response = TestClient(app).get("/")
+
+        self.assertEqual((response.status_code, response.content), (200, b"PK"))
+        self.assertEqual(response.headers["content-type"], "application/zip")
+
     def test_without_resources(self) -> None:
         """Nothing to free is fine."""
         app = FastAPI()
@@ -91,6 +104,10 @@ class PdfResponseTest(unittest.TestCase):
                 content,
                 {PDF_MEDIA_TYPE: {"schema": {"type": "string", "format": "binary"}}},
             )
+        self.assertEqual(
+            ZIP_RESPONSE[200]["content"],
+            {ZIP_MEDIA_TYPE: {"schema": {"type": "string", "format": "binary"}}},
+        )
 
 
 class OnDiskTest(unittest.TestCase):

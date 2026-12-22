@@ -35,6 +35,7 @@ from .adapters.outbound.rabbitmq.event_feed import RabbitEventFeed
 from .adapters.outbound.rabbitmq.job_queue import RabbitJobQueue
 from .adapters.outbound.rabbitmq.messenger import RabbitMessenger
 from .adapters.outbound.translate_pdf.pdf_inspector import ProcessPdfInspector
+from .adapters.outbound.translate_pdf.pdf_tools import ProcessPdfTools
 from .adapters.outbound.translate_pdf.sandbox import landlock_version
 from .adapters.outbound.translate_pdf.translator import ProcessTranslator
 from .application.accounts import Accounts
@@ -49,6 +50,7 @@ from .application.llm import LlmConfiguration
 from .application.recovery import RunRecovery
 from .application.runs import Runs
 from .application.token_usage import TokenUsageReport
+from .application.tools import Tools
 from .config import Config, ConfigurationError, load_config
 from .domain.file import StorageQuota
 from .logs import configure_logging
@@ -143,6 +145,7 @@ async def _serve(app: FastAPI, config: Config) -> AsyncIterator[None]:
         ),
         live=LiveRuns(runs, accounts, feed),
         glossary=glossary,
+        tools=Tools(files, ProcessPdfTools(config.tool_environment)),
         is_healthy=database.is_available,
         max_upload_bytes=config.max_upload_bytes,
         upload_slots=asyncio.Semaphore(_MAX_UPLOAD_CHECKS),

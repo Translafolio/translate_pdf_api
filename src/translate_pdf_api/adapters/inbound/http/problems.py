@@ -40,6 +40,7 @@ _STATUSES = {
     ProblemCode.ENDPOINT_NOT_ALLOWED: 422,
     ProblemCode.UNKNOWN_CREDENTIAL: 422,
     ProblemCode.INVALID_PDF: 422,
+    ProblemCode.INVALID_IMAGE: 422,
     ProblemCode.UNKNOWN_LANGUAGE: 422,
     ProblemCode.PAGE_OUT_OF_RANGE: 422,
     ProblemCode.TOO_MANY_ATTEMPTS: 429,

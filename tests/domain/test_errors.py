@@ -37,6 +37,7 @@ class ErrorsTest(ModelTestCase):
                 "storage_full",
                 "unsupported_media_type",
                 "invalid_pdf",
+                "invalid_image",
                 "folder_name_taken",
                 "too_many_folders",
                 "unknown_language",

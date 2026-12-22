@@ -1,6 +1,6 @@
 """Small PDFs, made with the library that the app reads them with."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Protocol, Self, cast
 
@@ -8,10 +8,15 @@ import pymupdf
 
 
 class Page(Protocol):
-    """The part of a page that the tests write to."""
+    """The part of a page that the tests write to and read."""
+
+    rotation: int
 
     def insert_text(self, point: tuple[int, int], text: str) -> int:
         """Write text at a point."""
+
+    def get_text(self) -> str:
+        """Return the page's text."""
 
 
 class Document(Protocol):
@@ -22,6 +27,9 @@ class Document(Protocol):
 
     def __exit__(self, *exc_info: object) -> None:
         """Close."""
+
+    def __iter__(self) -> Iterator[Page]:
+        """Go through the pages."""
 
     def new_page(self) -> Page:
         """Add a blank page."""
@@ -41,11 +49,13 @@ class Document(Protocol):
     def set_metadata(self, metadata: dict[str, str]) -> None:
         """Set the title and the like."""
 
-    def save(self, path: Path) -> None:
-        """Write the PDF."""
+    def save(self, path: Path, *, encryption: int = 0, user_pw: str = "") -> None:
+        """Write the PDF, with a password when an encryption is given."""
 
 
 new_document = cast("Callable[[], Document]", pymupdf.open)
+_open_document = cast("Callable[[Path], Document]", pymupdf.open)
+_AES_256 = 5
 
 
 def write_pdf(path: Path, *, pages: int = 1, script: str | None = None) -> Path:
@@ -61,3 +71,21 @@ def write_pdf(path: Path, *, pages: int = 1, script: str | None = None) -> Path:
             )
         document.save(path)
     return path
+
+
+def write_numbered_pdf(path: Path, pages: int, *, locked: bool = False) -> Path:
+    """Write pages that hold their own number, and may need a password."""
+    with new_document() as document:
+        for number in range(1, pages + 1):
+            document.new_page().insert_text((50, 50), str(number))
+        if locked:
+            document.save(path, encryption=_AES_256, user_pw="anything")
+        else:
+            document.save(path)
+    return path
+
+
+def read_pages(path: Path) -> list[tuple[str, int]]:
+    """Return the text and the rotation of each page."""
+    with _open_document(path) as document:
+        return [(page.get_text().strip(), page.rotation) for page in document]

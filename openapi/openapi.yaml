@@ -2020,7 +2020,7 @@ components:
       required: [page, text]
       properties:
         page: { type: integer, description: The page's number in the uploaded PDF. }
-        text: { type: string, description: In reading order, with a blank line between blocks. Empty for a page without text. }
+        text: { type: string, description: "In reading order, with a blank line between blocks. Empty for a page without text." }
 
     ToolInput:
       type: object

@@ -17,9 +17,12 @@ from .routers import (
     runs,
     service,
     token_usage,
+    tools,
 )
 
 API_PREFIX = "/v1"
+# These take files, and measure them on their own.
+_FILE_PATHS = {f"{API_PREFIX}{path}" for path in ("/files", *tools.PATHS)}
 
 
 def create_app(
@@ -44,10 +47,11 @@ def create_app(
         runs.router,
         editing.router,
         glossary.router,
+        tools.router,
         service.router,
     ):
         app.include_router(router, prefix=API_PREFIX)
     install_problem_handlers(app)
-    app.add_middleware(BodyLimitMiddleware, unlimited_path=f"{API_PREFIX}/files")
+    app.add_middleware(BodyLimitMiddleware, unlimited_paths=_FILE_PATHS)
     app.add_middleware(SecurityHeadersMiddleware)
     return app

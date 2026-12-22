@@ -1,4 +1,4 @@
-"""PDF downloads."""
+"""Downloads of PDFs, and of ZIP files that hold some."""
 
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
@@ -13,11 +13,19 @@ from ....domain.file import StreamedDownload
 from .problems import Responses
 
 PDF_MEDIA_TYPE = "application/pdf"
+ZIP_MEDIA_TYPE = "application/zip"
 
 PDF_RESPONSE: Responses = {
     200: {
         "description": "The PDF, as a download.",
         "content": {PDF_MEDIA_TYPE: {"schema": {"type": "string", "format": "binary"}}},
+    }
+}
+
+ZIP_RESPONSE: Responses = {
+    200: {
+        "description": "A ZIP file with PDFs, as a download.",
+        "content": {ZIP_MEDIA_TYPE: {"schema": {"type": "string", "format": "binary"}}},
     }
 }
 
@@ -40,6 +48,7 @@ class PdfResponse(StreamingResponse):
         resources: ExitStack | None = None,
         *,
         accept_ranges: bool = False,
+        media_type: str = PDF_MEDIA_TYPE,
     ) -> None:
         name = quote(download.name, safe="")
         headers = {"Content-Disposition": f"attachment; filename*=UTF-8''{name}"}
@@ -56,7 +65,7 @@ class PdfResponse(StreamingResponse):
         super().__init__(
             download.chunks,
             status_code=200 if part is None else 206,
-            media_type=PDF_MEDIA_TYPE,
+            media_type=media_type,
             headers=headers,
         )
         self._resources = resources or ExitStack()
@@ -73,9 +82,10 @@ def on_disk(content: bytes) -> Iterator[Iterator[bytes]]:
     with TemporaryFile() as file:
         file.write(content)
         file.seek(0)
-        yield _read(file)
+        yield read_pieces(file)
 
 
-def _read(file: IO[bytes]) -> Iterator[bytes]:
+def read_pieces(file: IO[bytes]) -> Iterator[bytes]:
+    """Give the rest of a file, a piece at a time."""
     while chunk := file.read(_CHUNK_BYTES):
         yield chunk

@@ -59,6 +59,7 @@ _METHODS = {
         "move_file",
     ],
     "PdfInspector": ["count_pages", "draw_thumbnail"],
+    "PdfTools": ["run"],
     "RunStore": [
         "create_run",
         "get_run",

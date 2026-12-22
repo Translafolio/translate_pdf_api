@@ -24,6 +24,7 @@ class ServicesModelTest(ModelTestCase):
                 "editing",
                 "live",
                 "glossary",
+                "tools",
                 "is_healthy",
                 "max_upload_bytes",
                 "upload_slots",

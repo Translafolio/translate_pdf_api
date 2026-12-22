@@ -13,7 +13,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Protocol
+from typing import IO, Protocol
 from uuid import UUID
 
 from ..domain.file import (
@@ -47,6 +47,7 @@ from ..domain.run import (
 )
 from ..domain.text_block import MachineBlock
 from ..domain.token_usage import TokenUsage
+from ..domain.tools import PdfTool
 from ..domain.user import LoginRecord, Session, User
 
 
@@ -264,6 +265,20 @@ class PdfInspector(Protocol):
 
     async def draw_thumbnail(self, content: Path) -> bytes | None:
         """Return a JPEG of the first page, or None when it can't be drawn."""
+        ...
+
+
+class PdfTools(Protocol):
+    """Safe changes of untrusted PDFs and pictures."""
+
+    async def run(
+        self, tool: PdfTool, sources: Sequence[Path], result: IO[bytes]
+    ) -> None:
+        """Check the sources, use the tool on them and write the new file.
+
+        Raises when a source is unusable or the new file is too large. Canceling
+        stops the tool.
+        """
         ...
 
 
