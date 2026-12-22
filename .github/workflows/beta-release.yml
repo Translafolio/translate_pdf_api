@@ -68,12 +68,12 @@ jobs:
         with:
           tags: type=raw,value=beta
 
-      # The commit only gets pull request checks when VERSION_BUMP_TOKEN is set:
+      # The commit only gets pull request checks when VERSION_BUMP_TOKEN_API is set:
       # pushes made with the default token do not start new workflow runs.
       - name: Push beta version to develop
         if: steps.beta.outputs.changed == 'true'
         env:
-          GIT_TOKEN: ${{ secrets.VERSION_BUMP_TOKEN || github.token }}
+          GIT_TOKEN: ${{ secrets.VERSION_BUMP_TOKEN_API || github.token }}
         run: bash .github/scripts/version.sh push HEAD:refs/heads/develop
 
       - name: Publish image
