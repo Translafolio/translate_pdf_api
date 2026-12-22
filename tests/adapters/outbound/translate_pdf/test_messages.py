@@ -38,7 +38,6 @@ class MessagesTest(ModelTestCase):
                 "ocr_engine": str,
                 "ocr_quality": str,
                 "pages": list[int] | None,
-                "series": str | None,
                 "no_cache": bool,
                 "render": messages.RenderJson | None,
             },

@@ -185,7 +185,6 @@ print(json.dumps({"result": {"cache_key": job["models"]["ocr"]["api_key"].encode
             OcrEngine.PYMUPDF,
             OcrQuality.HIGH,
             (2,),
-            "S",
             True,
         )
 
@@ -215,7 +214,6 @@ print(json.dumps({"result": {"cache_key": job["models"]["ocr"]["api_key"].encode
                 "ocr_engine": "pymupdf",
                 "ocr_quality": "high",
                 "pages": [2],
-                "series": "S",
                 "no_cache": True,
                 "render": None,
             },

@@ -208,7 +208,6 @@ class ProcessTranslator:
             "ocr_engine": options.ocr_engine.value,
             "ocr_quality": options.ocr_quality.value,
             "pages": None if options.pages is None else list(options.pages),
-            "series": options.series,
             "no_cache": options.no_cache,
             "render": render,
         }

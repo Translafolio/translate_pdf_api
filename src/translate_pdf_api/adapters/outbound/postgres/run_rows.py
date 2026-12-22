@@ -29,7 +29,6 @@ class OptionsJson(TypedDict):
     ocr_engine: str
     ocr_quality: str
     pages: list[int] | None
-    series: str | None
     no_cache: bool
 
 
@@ -51,7 +50,6 @@ def options_to_json(options: RunOptions) -> OptionsJson:
         "ocr_engine": options.ocr_engine.value,
         "ocr_quality": options.ocr_quality.value,
         "pages": None if options.pages is None else list(options.pages),
-        "series": options.series,
         "no_cache": options.no_cache,
     }
 
@@ -66,7 +64,6 @@ def options_from_json(value: OptionsJson) -> RunOptions:
         ocr_engine=OcrEngine(value["ocr_engine"]),
         ocr_quality=OcrQuality(value["ocr_quality"]),
         pages=None if pages is None else tuple(pages),
-        series=value["series"],
         no_cache=value["no_cache"],
     )
 

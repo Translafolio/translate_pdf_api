@@ -109,7 +109,6 @@ class RunModelsTest(ModelTestCase):
                 "ocr_engine": OcrEngine,
                 "ocr_quality": OcrQuality,
                 "pages": tuple[int, ...] | None,
-                "series": str | None,
                 "no_cache": bool,
             },
             {
@@ -117,7 +116,6 @@ class RunModelsTest(ModelTestCase):
                 "ocr_engine": OcrEngine.RAPIDOCR,
                 "ocr_quality": OcrQuality.MEDIUM,
                 "pages": None,
-                "series": None,
                 "no_cache": False,
             },
         )

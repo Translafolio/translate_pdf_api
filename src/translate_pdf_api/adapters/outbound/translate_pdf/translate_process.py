@@ -306,8 +306,7 @@ def _config(job: JobJson) -> SdkConfig:
         translation=_model(TranslationProviderConfig, models[LlmStep.TRANSLATION]),
         target_language=Language(job["target_language"]),
         no_cache=job["no_cache"],
-        series=job["series"],
-        # Series are shared, so a guess could apply another user's glossary.
+        # The SDK's glossaries are shared, so a guess could apply another user's terms.
         guess_series=False,
         # Otherwise a result would tell that another user has the same PDF.
         cache_scope=job["cache_scope"],

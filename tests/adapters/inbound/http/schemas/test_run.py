@@ -47,7 +47,6 @@ class RunOptionsBodyTest(SchemaTestCase):
                 "ocr_engine": OcrEngine.RAPIDOCR,
                 "ocr_quality": OcrQuality.MEDIUM,
                 "pages": None,
-                "series": None,
                 "no_cache": False,
                 "llm": None,
             },
@@ -79,7 +78,6 @@ class RunOptionsBodyTest(SchemaTestCase):
         self.assert_refuses(body, _OPTIONS, "document_type", "book")
         self.assert_refuses(body, _OPTIONS, "ocr_engine", "tesseract")
         self.assert_refuses(body, _OPTIONS, "ocr_quality", "best")
-        self.assert_refuses(body, _OPTIONS, "series", "", "a" * 256)
         self.assert_refuses(body, _OPTIONS, "no_cache", None)
         with self.assertRaises(ValueError):
             body.model_validate(_OPTIONS | {"no_cache": 1})
@@ -89,7 +87,7 @@ class RunOptionsBodyTest(SchemaTestCase):
         body = RunOptionsBody.model_validate_json(
             '{"source_language": "jpn", "target_language": "es",'
             ' "document_type": "document", "ocr_engine": "pymupdf",'
-            ' "ocr_quality": "high", "pages": [3, 1], "series": "S",'
+            ' "ocr_quality": "high", "pages": [3, 1],'
             ' "no_cache": true}'
         )
 
@@ -102,7 +100,6 @@ class RunOptionsBodyTest(SchemaTestCase):
                 OcrEngine.PYMUPDF,
                 OcrQuality.HIGH,
                 (1, 3),
-                "S",
                 True,
             ),
         )
@@ -141,7 +138,7 @@ class RunBodyTest(SchemaTestCase):
 
     def test_from_domain(self) -> None:
         """Every field, with the options and models."""
-        options = RunOptions("eng", "es", pages=(1, 2), series="S", no_cache=True)
+        options = RunOptions("eng", "es", pages=(1, 2), no_cache=True)
         usage = TokenUsage(
             LlmStep.OCR, LlmProvider.GEMINI, "model", TokenCounts(1, 2, 3, 0)
         )

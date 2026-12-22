@@ -1,6 +1,5 @@
 """The SDK's shared data, on a real database."""
 
-from collections.abc import Callable
 from datetime import timedelta
 from unittest.mock import patch
 from uuid import uuid7
@@ -14,18 +13,11 @@ from translate_pdf_api.adapters.outbound.translate_pdf.library import (
 )
 from translate_pdf_api.application.ports import (
     BlockSource,
-    Catalog,
+    LanguageCatalog,
     ResultCleaner,
     ResultStore,
 )
-from translate_pdf_api.domain.errors import ApplicationError, ProblemCode
-from translate_pdf_api.domain.glossary import (
-    GlossaryTerm,
-    Language,
-    SavedSeries,
-    SavedTerm,
-    TermKind,
-)
+from translate_pdf_api.domain.language import Language
 from translate_pdf_api.domain.text_block import BoundingBox, MachineBlock
 
 from ....support.database import DatabaseTestCase
@@ -33,7 +25,7 @@ from ....support.models import ModelTestCase
 
 
 class LibraryTest(DatabaseTestCase):
-    """Languages, series, terms and cached PDFs."""
+    """Languages and cached PDFs."""
 
     def setUp(self) -> None:
         """Create the library."""
@@ -51,61 +43,6 @@ class LibraryTest(DatabaseTestCase):
             Language("es-MX", "Spanish (Mexico)"),
         ):
             self.assertIn(language, languages)
-
-    def test_series_and_terms(self) -> None:
-        """Saved in the SDK's tables."""
-        self.library.save_series("Series", ["Alias"])
-        self.library.save_term(
-            GlossaryTerm("Series", "eng", "word", TermKind.PLACE, {"es-MX": "palabra"})
-        )
-
-        self.assertEqual(self.value("SELECT count(*) FROM public.series"), 1)
-        self.assertGreater(
-            int(str(self.value("SELECT count(*) FROM public.glossary_terms"))), 0
-        )
-
-    def test_list_series(self) -> None:
-        """By title, a page at a time, and found by any title."""
-        self.library.save_series("Beta", ["ベータ", "Second"])
-        self.library.save_series("Alpha", [])
-        self.library.save_term(
-            GlossaryTerm("Beta", "eng", "word", TermKind.ITEM, {"spa": "palabra"})
-        )
-        alpha = SavedSeries("Alpha", (), 0)
-        beta = SavedSeries("Beta", ("Second", "ベータ"), 1)
-
-        self.assertEqual(self.library.list_series(None, 10, 0), [alpha, beta])
-        self.assertEqual(self.library.list_series(None, 1, 1), [beta])
-        for search, expected in {
-            "ALPH": [alpha],
-            "second": [beta],
-            "ベー": [beta],
-            "%": [],
-        }.items():
-            with self.subTest(search=search):
-                self.assertEqual(self.library.list_series(search, 10, 0), expected)
-
-    def test_list_terms(self) -> None:
-        """With all translations, and found by the term or by any of them."""
-        self.library.save_series("Series", ["Alias"])
-        self.library.save_series("Empty", [])
-        self.library.save_term(
-            GlossaryTerm(
-                "Series", "es-MX", "zeta", TermKind.PLACE, {"eng": "Z", "jpn": "ゼ"}
-            )
-        )
-        self.library.save_term(
-            GlossaryTerm("Series", "jpn", "alfa", TermKind.OTHER, {"eng": "Alpha"})
-        )
-        alfa = SavedTerm("jpn", "alfa", TermKind.OTHER, {"eng": "Alpha"})
-        zeta = SavedTerm("es-MX", "zeta", TermKind.PLACE, {"eng": "Z", "jpn": "ゼ"})
-
-        self.assertEqual(self.library.list_terms("alias", None, 10, 0), [alfa, zeta])
-        self.assertEqual(self.library.list_terms("Series", None, 1, 1), [zeta])
-        self.assertEqual(self.library.list_terms("Series", "ALPHA", 10, 0), [alfa])
-        self.assertEqual(self.library.list_terms("Series", "ゼ", 10, 0), [zeta])
-        self.assertEqual(self.library.list_terms("Empty", None, 10, 0), [])
-        self.assertIsNone(self.library.list_terms("Unknown", None, 10, 0))
 
     def test_cached_pdfs(self) -> None:
         """Read by their key, or gone."""
@@ -168,27 +105,6 @@ class LibraryTest(DatabaseTestCase):
         self.assertIsNone(self.library.load_pdf(old))
         self.assertEqual(self.library.load_pdf(recent), b"%PDF-recent")
 
-    def test_refused_values(self) -> None:
-        """A value the SDK refuses is an invalid request."""
-        term = GlossaryTerm("S", "eng", "word", TermKind.OTHER, {"es-MX": "a"})
-        with (
-            patch.object(TranslationSDK, "save_series", side_effect=ValueError),
-            patch.object(
-                TranslationSDK, "save_glossary_term", side_effect=ValueError
-            ),
-        ):
-            calls: dict[str, Callable[[], object]] = {
-                "series": lambda: self.library.save_series("a", []),
-                "term": lambda: self.library.save_term(term),
-            }
-            for name, call in calls.items():
-                with self.subTest(name=name):
-                    with self.assertRaises(ApplicationError) as caught:
-                        call()
-                    self.assertEqual(
-                        caught.exception.code, ProblemCode.INVALID_REQUEST
-                    )
-
 
 class MachineBlockTest(ModelTestCase):
     """An SDK block as the application sees it."""
@@ -207,8 +123,8 @@ class LibraryPortTest(ModelTestCase):
     """The adapter follows its ports."""
 
     def test_ports(self) -> None:
-        """Catalog and results."""
-        self.assert_implements(SdkLibrary, Catalog)
+        """Languages and results."""
+        self.assert_implements(SdkLibrary, LanguageCatalog)
         self.assert_implements(SdkLibrary, ResultStore)
         self.assert_implements(SdkLibrary, ResultCleaner)
         self.assert_implements(SdkLibrary, BlockSource)

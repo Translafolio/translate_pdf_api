@@ -57,7 +57,7 @@ class ProblemsTest(ApiTestCase):
         self.assertEqual(sorted(expected), sorted(code.value for code in ProblemCode))
         for code in ProblemCode:
             with self.subTest(code=code):
-                self.glossary.languages.side_effect = ApplicationError(code, "Title")
+                self.languages.list.side_effect = ApplicationError(code, "Title")
                 response = self.client.get("/v1/languages")
                 body = self.assert_problem(response, expected[code.value], code.value)
                 self.assertEqual((body["title"], body["errors"]), ("Title", []))
@@ -69,7 +69,7 @@ class ProblemsTest(ApiTestCase):
 
     def test_details(self) -> None:
         """Field errors and the time to wait."""
-        self.glossary.languages.side_effect = ApplicationError(
+        self.languages.list.side_effect = ApplicationError(
             ProblemCode.UNAVAILABLE,
             "Later",
             errors=(FieldError("a", "b"),),
@@ -90,17 +90,15 @@ class ProblemsTest(ApiTestCase):
 
     def test_invalid_request(self) -> None:
         """At most a hundred errors, without the values that were sent."""
-        body = {"title": "a", "aliases": ["secret\u0000"] * 50} | {
-            f"extra{n}": "secret" for n in range(100)
-        }
+        body = {"name": "secret\u0000"} | {f"extra{n}": "secret" for n in range(100)}
 
-        response = self.client.post("/v1/series", json=body, headers=AUTHORIZATION)
+        response = self.client.post("/v1/folders", json=body, headers=AUTHORIZATION)
 
         errors = self.assert_problem(response, 422, "invalid_request")["errors"]
         if not isinstance(errors, list):
             self.fail("No list of errors")
         self.assertEqual(len(errors), 100)
-        self.assertEqual(errors[0]["field"], "aliases.0")
+        self.assertEqual(errors[0]["field"], "name")
         self.assertNotIn("secret", response.text)
 
     def test_unparsable_body(self) -> None:
@@ -119,18 +117,18 @@ class ProblemsTest(ApiTestCase):
         response = self.client.patch("/v1/health")
         self.assert_problem(response, 405, "invalid_request")
         self.assertEqual(response.headers["allow"], "GET")
-        self.glossary.languages.side_effect = HTTPException(400)
+        self.languages.list.side_effect = HTTPException(400)
         self.assert_problem(
             self.client.get("/v1/languages"), 422, "invalid_request"
         )
-        self.glossary.languages.side_effect = HTTPException(406)
+        self.languages.list.side_effect = HTTPException(406)
         self.assert_problem(
             self.client.get("/v1/languages"), 406, "invalid_request"
         )
 
     def test_crash(self) -> None:
         """Nothing internal is shown."""
-        self.glossary.languages.side_effect = RuntimeError("secret")
+        self.languages.list.side_effect = RuntimeError("secret")
 
         response = self.client.get("/v1/languages")
 

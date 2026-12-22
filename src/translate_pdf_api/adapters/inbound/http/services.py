@@ -13,7 +13,7 @@ from ....application.accounts import Accounts, unauthenticated
 from ....application.editing import TextEditing
 from ....application.files import Files
 from ....application.folders import Folders
-from ....application.glossary import Glossary
+from ....application.languages import Languages
 from ....application.live import LiveRuns
 from ....application.llm import LlmConfiguration
 from ....application.runs import Runs
@@ -37,7 +37,7 @@ class Services:
     editing: TextEditing
     text_extractions: TextExtractions
     live: LiveRuns
-    glossary: Glossary
+    languages: Languages
     tools: Tools
     is_healthy: Callable[[], bool]
     max_upload_bytes: int

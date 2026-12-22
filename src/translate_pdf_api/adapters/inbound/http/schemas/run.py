@@ -21,7 +21,7 @@ from .....domain.run import (
     RunStepName,
     StepStatus,
 )
-from .base import LanguageCode, Name, Schema
+from .base import LanguageCode, Schema
 from .llm import SettingsBody
 from .token_usage import TokenUsageBody
 
@@ -52,7 +52,6 @@ class RunOptionsBody(Schema):
     ocr_engine: OcrEngine = OcrEngine.RAPIDOCR
     ocr_quality: OcrQuality = OcrQuality.MEDIUM
     pages: Pages | None = None
-    series: Name | None = None
     no_cache: StrictBool = False
     llm: SettingsBody | None = None
 
@@ -65,7 +64,6 @@ class RunOptionsBody(Schema):
             ocr_engine=self.ocr_engine,
             ocr_quality=self.ocr_quality,
             pages=None if self.pages is None else tuple(sorted(self.pages)),
-            series=self.series,
             no_cache=self.no_cache,
         )
 
@@ -80,7 +78,6 @@ class RunOptionsBody(Schema):
             ocr_engine=options.ocr_engine,
             ocr_quality=options.ocr_quality,
             pages=None if options.pages is None else list(options.pages),
-            series=options.series,
             no_cache=options.no_cache,
             llm=SettingsBody.from_domain(run.llm),
         )

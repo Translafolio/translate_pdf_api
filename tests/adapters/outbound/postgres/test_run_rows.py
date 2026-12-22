@@ -44,7 +44,6 @@ class RunRowsTest(ModelTestCase):
                 "ocr_engine": str,
                 "ocr_quality": str,
                 "pages": list[int] | None,
-                "series": str | None,
                 "no_cache": bool,
             },
         )
@@ -69,7 +68,6 @@ class RunRowsTest(ModelTestCase):
                 OcrEngine.LLM_OCR,
                 OcrQuality.HIGH,
                 (1, 2),
-                "S",
                 True,
             ),
         ):

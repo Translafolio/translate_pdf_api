@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import Mock
 from uuid import uuid7
 
-from translate_pdf_api.application.glossary import Glossary
+from translate_pdf_api.application.languages import Languages
 from translate_pdf_api.application.llm import LlmConfiguration
 from translate_pdf_api.application.ports import (
     FileStore,
@@ -29,14 +29,14 @@ class TextExtractionsTest(unittest.TestCase):
         self.store = Mock(spec=TextExtractionStore)
         self.files = Mock(spec=FileStore)
         self.llm = Mock(spec=LlmConfiguration)
-        self.glossary = Mock(spec=Glossary)
+        self.languages = Mock(spec=Languages)
         self.messenger = Mock(spec=Messenger)
         self.quota = StorageQuota(100)
         self.extractions = TextExtractions(
             self.store,
             self.files,
             self.llm,
-            self.glossary,
+            self.languages,
             self.messenger,
             self.quota,
         )
@@ -54,7 +54,7 @@ class TextExtractionsTest(unittest.TestCase):
 
         self.assertEqual(result, (self.queued, True))
         self.files.get_file.assert_called_once_with(self.user_id, self.file.id)
-        self.glossary.check_language.assert_called_once_with("language", "eng")
+        self.languages.check.assert_called_once_with("language", "eng")
         self.llm.settings_for_run.assert_not_called()
         self.store.create_extraction.assert_called_once_with(
             self.user_id, self.file.id, options, None, MAX_ACTIVE_RUNS, self.quota

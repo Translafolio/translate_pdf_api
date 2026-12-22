@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import Mock
 from uuid import uuid7
 
-from translate_pdf_api.application.glossary import Glossary
+from translate_pdf_api.application.languages import Languages
 from translate_pdf_api.application.llm import LlmConfiguration
 from translate_pdf_api.application.ports import (
     FileStore,
@@ -30,14 +30,14 @@ class RunsTest(unittest.TestCase):
         self.files = Mock(spec=FileStore)
         self.results = Mock(spec=ResultStore)
         self.llm = Mock(spec=LlmConfiguration)
-        self.glossary = Mock(spec=Glossary)
+        self.languages = Mock(spec=Languages)
         self.messenger = Mock(spec=Messenger)
         self.runs = Runs(
             self.store,
             self.files,
             self.results,
             self.llm,
-            self.glossary,
+            self.languages,
             self.messenger,
         )
         self.user_id = uuid7()
@@ -62,7 +62,7 @@ class RunsTest(unittest.TestCase):
             MAX_ACTIVE_RUNS,
         )
         self.assertEqual(
-            [call.args for call in self.glossary.check_language.call_args_list],
+            [call.args for call in self.languages.check.call_args_list],
             [("source_language", "eng"), ("target_language", "es-MX")],
         )
         self.messenger.events_saved.assert_called_once_with()
