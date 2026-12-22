@@ -16,6 +16,7 @@ _CAUSES = {
     "NotFoundError": RunErrorCause.MODEL_NOT_FOUND,
     "RateLimitError": RunErrorCause.RATE_LIMITED,
     "BudgetExceededError": RunErrorCause.RATE_LIMITED,
+    "PaymentRequiredError": RunErrorCause.RATE_LIMITED,
     "APIConnectionError": RunErrorCause.PROVIDER_UNAVAILABLE,
     "Timeout": RunErrorCause.PROVIDER_UNAVAILABLE,
     "ServiceUnavailableError": RunErrorCause.PROVIDER_UNAVAILABLE,

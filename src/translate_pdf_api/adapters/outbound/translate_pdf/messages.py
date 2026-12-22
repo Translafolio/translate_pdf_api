@@ -90,7 +90,7 @@ class RenderedJson(TypedDict):
 
 
 class FailureJson(TypedDict):
-    """Why a translation stopped. The kind is a class name, for the log only."""
+    """Why a translation stopped. The kind is a class name, never a message."""
 
     error: str
     kind: str
