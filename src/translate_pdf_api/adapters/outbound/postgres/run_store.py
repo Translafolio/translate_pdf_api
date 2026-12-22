@@ -343,17 +343,21 @@ def _load_runs(cursor: Cursor, user_id: UUID, run_ids: list[UUID]) -> list[Run]:
     """Load the user's runs and the progress of their steps, newest first."""
     cursor.execute(
         """
-        SELECT DISTINCT ON (e.run_id, e.step)
-               e.run_id, e.type, e.step, e.page, e.completed_pages, e.cached_pages,
-               e.total_pages, e.error_code
+        SELECT DISTINCT ON (e.run_id, last_step)
+               e.run_id, e.type,
+               -- Queued again, a completed run waits for its rendering step only.
+               CASE e.type WHEN 'run_queued' THEN 'rendering' ELSE e.step END
+                   AS last_step,
+               e.page, e.completed_pages, e.cached_pages, e.total_pages, e.error_code
         FROM api.run_events e
-        WHERE e.run_id = ANY(%s) AND (e.step IS NOT NULL OR e.type = 'cache_hit')
+        WHERE e.run_id = ANY(%s)
+          AND (e.step IS NOT NULL OR e.type IN ('cache_hit', 'run_queued'))
           -- Steps of an attempt that another one replaced don't count.
           AND e.sequence > (
               SELECT COALESCE(MAX(a.sequence), 0) FROM api.run_events a
               WHERE a.run_id = e.run_id AND a.type IN ('run_started', 'run_retried')
           )
-        ORDER BY e.run_id, e.step, e.sequence DESC
+        ORDER BY e.run_id, last_step, e.sequence DESC
         """,
         (run_ids,),
     )

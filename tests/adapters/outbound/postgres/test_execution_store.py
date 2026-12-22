@@ -40,6 +40,7 @@ from translate_pdf_api.domain.run import (
     RunEventType,
     RunOptions,
     RunStepName,
+    StepStatus,
 )
 
 from ....support.database import DatabaseTestCase
@@ -457,6 +458,25 @@ class PostgresRenderWriteTest(DatabaseTestCase):
         self.runs.request_cancel(self.user_id, self.run_id)
         self.store.release(claim)
         self.assertEqual(self._state(), self._completed_again())
+
+    def test_step_of_each_rendering(self) -> None:
+        """What an earlier rendering reported no longer counts once queued again."""
+
+        def step() -> StepStatus:
+            return self.runs.get_run(self.user_id, self.run_id).steps[2].status
+
+        claim = self._claim()
+        self.assertEqual(step(), StepStatus.PENDING)
+        self.store.add_event(
+            claim, EventDetails(RunEventType.STEP_COMPLETED, RunStepName.RENDERING)
+        )
+        self.store.complete_render(claim, b"%PDF-first")
+        self.assertEqual(step(), StepStatus.COMPLETED)
+
+        claim = self._again()
+        self.assertEqual(step(), StepStatus.PENDING)
+        self.store.cancel(claim)
+        self.assertEqual(step(), StepStatus.STOPPED)
 
     def test_lost_too_often(self) -> None:
         """The rendering fails, and the run keeps its result."""

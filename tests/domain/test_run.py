@@ -232,6 +232,25 @@ class StepProgressTest(ModelTestCase):
             steps[2], RunStep(RunStepName.RENDERING, StepStatus.RUNNING, 0, 0, 1)
         )
 
+    def test_rendering_that_has_not_started(self) -> None:
+        """It waits, and stops when it is canceled, whatever was rendered before."""
+        hit = EventDetails(
+            RunEventType.CACHE_HIT, completed_pages=2, cached_pages=2, total_pages=2
+        )
+        queued = EventDetails(RunEventType.RUN_QUEUED, RunStepName.RENDERING)
+        for status, expected in (
+            (RunStatus.QUEUED, StepStatus.PENDING),
+            (RunStatus.RUNNING, StepStatus.PENDING),
+            (RunStatus.CANCELED, StepStatus.PENDING),
+            (RunStatus.COMPLETED, StepStatus.STOPPED),
+        ):
+            for cache_hit in (None, hit):
+                with self.subTest(status=status, cache_hit=cache_hit):
+                    steps = step_progress(
+                        status, {RunStepName.RENDERING: queued}, cache_hit
+                    )
+                    self.assertEqual(steps[2], RunStep(RunStepName.RENDERING, expected))
+
     def test_cache_hit_without_counts(self) -> None:
         """Missing counts are zero."""
         hit = EventDetails(RunEventType.CACHE_HIT)

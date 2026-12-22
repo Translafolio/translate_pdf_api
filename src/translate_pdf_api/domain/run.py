@@ -204,7 +204,8 @@ def step_progress(
     """Work out each step's state from the last event it reported.
 
     With a full cache hit no step runs, because the work of all three was done before.
-    Only rendering the pages again reports a step after that, which then counts.
+    Only rendering the pages again reports a step after that, which then counts. Until
+    it starts, being queued is the last event of that step.
     """
     return tuple(
         _step_from_cache_hit(name, cache_hit)
@@ -229,6 +230,10 @@ def _step_from_event(
 ) -> RunStep:
     if event is None:
         return RunStep(name)
+    if event.type is RunEventType.RUN_QUEUED:
+        # A completed run that did not get to rendering its pages again.
+        is_over = run_status is RunStatus.COMPLETED
+        return RunStep(name, StepStatus.STOPPED if is_over else StepStatus.PENDING)
     if event.type is RunEventType.STEP_COMPLETED:
         status = StepStatus.COMPLETED
     elif event.type is RunEventType.STEP_FAILED:
