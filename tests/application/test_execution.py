@@ -316,6 +316,14 @@ class RunExecutorOutcomeTest(OutcomeTestCase):
             (LlmProvider.OLLAMA, "ollama/llama3", "ollama_chat/llama3"),
             (LlmProvider.OLLAMA, "ollama_chat/llama3", "ollama_chat/llama3"),
             (LlmProvider.OPENROUTER, "openai/gpt-4o", "openrouter/openai/gpt-4o"),
+            (
+                LlmProvider.OPENROUTER,
+                "openrouter/openai/gpt-4o",
+                "openrouter/openai/gpt-4o",
+            ),
+            (LlmProvider.OPENROUTER, "openrouter/auto", "openrouter/openrouter/auto"),
+            (LlmProvider.GROQ, "groq/compound", "groq/groq/compound"),
+            (LlmProvider.GROQ, "groq/llama-3.3", "groq/llama-3.3"),
             (LlmProvider.OPENAI, "openai-model", "openai/openai-model"),
             (LlmProvider.OPENAI, "openai/", "openai/openai/"),
         )

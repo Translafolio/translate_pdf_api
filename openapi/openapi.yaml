@@ -1126,7 +1126,8 @@ components:
           pattern: "^[\\x21-\\x7E]+$"
           description: |
             The provider's name for the model. A leading provider prefix, such as `deepseek/` on a
-            DeepSeek credential, is ignored.
+            DeepSeek credential, is ignored. It is kept where it belongs to the name, as in
+            `openrouter/auto` on OpenRouter and `groq/compound` on Groq.
           examples: [gpt-4o-mini]
         context_window_tokens: { type: [integer, "null"], minimum: 1, maximum: 100000000, default: null }
         max_output_tokens:

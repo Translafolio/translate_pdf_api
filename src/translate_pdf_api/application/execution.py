@@ -38,6 +38,8 @@ logger = logging.getLogger(__name__)
 
 # The SDK names providers by model prefix. Ollama's chat endpoint has its own.
 _MODEL_PREFIXES = {LlmProvider.OLLAMA: "ollama_chat"}
+# Names that Groq itself starts with "groq/".
+_GROQ_OWN_MODELS = frozenset({"groq/compound", "groq/compound-mini"})
 
 
 class RunExecutor:
@@ -265,8 +267,22 @@ def _log_lost(claim: Claim) -> None:
 def _provider_model(provider: LlmProvider, model: str) -> str:
     """Name the model as the SDK wants it, once, even if it was saved with its prefix."""
     prefix = _MODEL_PREFIXES.get(provider, provider.value)
+    if _has_own_prefix(provider, model):
+        return f"{prefix}/{model}"
     for written in (f"{prefix}/", f"{provider.value}/"):
         if model.startswith(written) and len(model) > len(written):
             model = model.removeprefix(written)
             break
     return f"{prefix}/{model}"
+
+
+def _has_own_prefix(provider: LlmProvider, model: str) -> bool:
+    """Tell whether the provider's own name for the model starts with its prefix."""
+    if provider is LlmProvider.GROQ:
+        return model in _GROQ_OWN_MODELS
+    # OpenRouter writes vendor/model, so a prefix before that leaves another slash.
+    return (
+        provider is LlmProvider.OPENROUTER
+        and model.startswith("openrouter/")
+        and model.count("/") == 1
+    )
