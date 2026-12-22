@@ -56,6 +56,17 @@ class EditStoreTest(DatabaseTestCase):
             self.store.load_edits(self.user_id, self.run_id), {self.block_id: "mine"}
         )
 
+    def test_text_extraction(self) -> None:
+        """It has no translation to edit."""
+        file = self.new_file(self.user_id, b"%PDF-read")
+        extraction = self.completed_extraction(self.user_id, file.id)
+
+        with self.assertRaises(ApplicationError) as caught:
+            self.store.save_edit(self.user_id, extraction.id, self.block_id, "text")
+
+        self.assertEqual(caught.exception.code, ProblemCode.NOT_FOUND)
+        self.assertEqual(self.count("run_edits"), 0)
+
     def test_delete_unused(self) -> None:
         """Only PDFs unused long enough go, and the edits stay."""
         self.store.save_edit(self.user_id, self.run_id, self.block_id, "mine")

@@ -28,6 +28,10 @@ class ModelJson(TypedDict):
 RENDERED_FILE_NAME = "rendered.pdf"
 
 
+# The extraction process leaves a list of PageJson there, under this name.
+EXTRACTED_FILE_NAME = "extracted.json"
+
+
 class RenderJson(TypedDict):
     """Pages of a completed run to render again with its edits.
 
@@ -63,6 +67,24 @@ class JobJson(TypedDict):
     render: RenderJson | None
 
 
+class ExtractionJobJson(TypedDict):
+    """The first line that an extraction process reads. The PDF follows it.
+
+    ``ocr_model`` is only set for the engine that uses one.
+    """
+
+    database: DatabaseJson
+    cache_scope: str
+    allow_private_hosts: bool
+    ocr_model: ModelJson | None
+    language: str
+    document_type: str
+    ocr_engine: str
+    ocr_quality: str
+    pages: list[int] | None
+    no_cache: bool
+
+
 class TokensJson(TypedDict):
     """What the model of one step used so far in the process."""
 
@@ -74,7 +96,7 @@ class TokensJson(TypedDict):
 
 
 class EventJson(TypedDict):
-    """Progress of a translation."""
+    """Progress of a translation or an extraction."""
 
     type: str
     step: str | None
@@ -100,8 +122,22 @@ class RenderedJson(TypedDict):
     page_count: int
 
 
+class PageJson(TypedDict):
+    """The text of one page, by the page's number in the PDF."""
+
+    page: int
+    text: str
+
+
+class ExtractedJson(TypedDict):
+    """The text is read, and in EXTRACTED_FILE_NAME."""
+
+    sdk_run_id: int
+    cache_hit: bool
+
+
 class FailureJson(TypedDict):
-    """Why a translation stopped. The kind is a class name, never a message."""
+    """Why the work stopped. The kind is a class name, never a message."""
 
     error: str
     kind: str
@@ -116,11 +152,12 @@ class LogJson(TypedDict):
 
 
 class UpdateJson(TypedDict, total=False):
-    """One line that a translation process writes. Only one field is set."""
+    """One line that an SDK process writes. Only one field is set."""
 
     event: EventJson
     result: ResultJson
     rendered: RenderedJson
+    extracted: ExtractedJson
     failure: FailureJson
     log: LogJson
 

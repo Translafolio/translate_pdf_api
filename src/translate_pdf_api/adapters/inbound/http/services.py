@@ -17,6 +17,7 @@ from ....application.glossary import Glossary
 from ....application.live import LiveRuns
 from ....application.llm import LlmConfiguration
 from ....application.runs import Runs
+from ....application.text_extractions import TextExtractions
 from ....application.token_usage import TokenUsageReport
 from ....application.tools import Tools
 from ....domain.user import Session
@@ -34,6 +35,7 @@ class Services:
     runs: Runs
     token_usage: TokenUsageReport
     editing: TextEditing
+    text_extractions: TextExtractions
     live: LiveRuns
     glossary: Glossary
     tools: Tools

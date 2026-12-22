@@ -16,6 +16,7 @@ from translate_pdf_api.domain.run import (
     RunErrorCause,
     RunEvent,
     RunEventType,
+    RunKind,
     RunOptions,
     RunStatus,
     RunStep,
@@ -47,6 +48,7 @@ class RunModelsTest(ModelTestCase):
             DocumentType: ["manga", "document"],
             OcrEngine: ["rapidocr", "llm_ocr", "pymupdf", "pymupdf4llm", "rapidtess"],
             OcrQuality: ["low", "medium_low", "medium", "medium_high", "high"],
+            RunKind: ["translation", "text_extraction"],
             RunStatus: ["queued", "running", "completed", "failed", "canceled"],
             RunStepName: ["ocr", "translation", "rendering"],
             StepStatus: ["pending", "running", "completed", "failed", "stopped"],
@@ -88,6 +90,13 @@ class RunModelsTest(ModelTestCase):
         for enum, values in cases.items():
             with self.subTest(enum=enum.__name__):
                 self.assertEqual([member.value for member in enum], values)
+
+    def test_final_states(self) -> None:
+        """Everything but waiting and working."""
+        self.assertEqual(
+            [status.value for status in RunStatus if status.is_final],
+            ["completed", "failed", "canceled"],
+        )
 
     def test_options(self) -> None:
         """Only the languages are required."""

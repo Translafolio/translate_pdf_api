@@ -107,6 +107,15 @@ class StorageTotalsTest(DatabaseTestCase):
 
         self.assertEqual(self._totals(user_id), StorageTotals(1, 2, 6, 0, 6, 0))
 
+    def test_text_extractions_do_not_count(self) -> None:
+        """Reading a file changes nothing in the split by translations."""
+        user_id = self.new_user().id
+        translated, _ = self.completed_run(user_id, b"%PDF-1")
+        self.new_extraction(user_id, translated.file_id)
+        self.completed_extraction(user_id, self.new_file(user_id, b"%PDF-22").id)
+
+        self.assertEqual(self._totals(user_id), StorageTotals(2, 4, 13, 6, 0, 0))
+
 
 class StorageAnswersTest(ModelTestCase):
     """The refusal, and an answer that a working database never gives."""

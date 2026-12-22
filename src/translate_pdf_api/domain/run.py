@@ -1,4 +1,4 @@
-"""Translation runs, their progress and their events."""
+"""Runs, their progress and their events."""
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -63,6 +63,13 @@ class RunOptions:
     no_cache: bool = False
 
 
+class RunKind(StrEnum):
+    """What a run does. Each kind is shown to users as a resource of its own."""
+
+    TRANSLATION = "translation"
+    TEXT_EXTRACTION = "text_extraction"
+
+
 class RunStatus(StrEnum):
     """State of a run."""
 
@@ -71,6 +78,11 @@ class RunStatus(StrEnum):
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELED = "canceled"
+
+    @property
+    def is_final(self) -> bool:
+        """Tell whether the run is over. Only rendering its pages again reopens it."""
+        return self not in {RunStatus.QUEUED, RunStatus.RUNNING}
 
 
 class RunStepName(StrEnum):
@@ -182,7 +194,7 @@ class RunStep:
 
 @dataclass(frozen=True)
 class Run:
-    """A run and its progress."""
+    """A translation run and its progress."""
 
     id: UUID
     file_id: UUID

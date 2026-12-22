@@ -36,7 +36,7 @@ class PostgresEditStore:
                 INSERT INTO api.run_edits (run_id, block_id, translated_text)
                 SELECT r.id, %s, %s
                 FROM api.runs r JOIN api.files f ON f.id = r.file_id
-                WHERE f.owner_id = %s AND r.id = %s
+                WHERE f.owner_id = %s AND r.id = %s AND r.kind = 'translation'
                 ON CONFLICT (run_id, block_id)
                     DO UPDATE SET translated_text = EXCLUDED.translated_text
                 """,

@@ -34,6 +34,7 @@ from ..domain.llm import (
     LlmProvider,
     LlmSettings,
     LlmStep,
+    LlmStepSettings,
     StoredCredential,
 )
 from ..domain.run import (
@@ -46,6 +47,11 @@ from ..domain.run import (
     RunOptions,
 )
 from ..domain.text_block import MachineBlock
+from ..domain.text_extraction import (
+    ExtractedPage,
+    TextExtraction,
+    TextExtractionOptions,
+)
 from ..domain.token_usage import TokenUsage
 from ..domain.tools import PdfTool
 from ..domain.user import LoginRecord, Session, User
@@ -310,8 +316,25 @@ class EditableRun:
         return page in self.pages
 
 
-class RunStore(Protocol):
-    """Runs and events, as their owner sees them."""
+class EventSource(Protocol):
+    """Runs of one kind, whose events can be followed."""
+
+    def has_finished(self, user_id: UUID, run_id: UUID) -> bool:
+        """Tell whether a run is over, or raise when the user has no such run."""
+        ...
+
+    def list_events(
+        self, user_id: UUID, run_id: UUID, after: int, limit: int
+    ) -> list[RunEvent]:
+        """Return the events that follow a sequence number."""
+        ...
+
+
+class RunStore(EventSource, Protocol):
+    """Translation runs and their events, as their owner sees them.
+
+    Runs of another kind don't exist here.
+    """
 
     def create_run(
         self,
@@ -346,10 +369,6 @@ class RunStore(Protocol):
         """Cancel a queued run, or ask for a running one to be stopped."""
         ...
 
-    def list_events(
-        self, user_id: UUID, run_id: UUID, after: int, limit: int
-    ) -> list[RunEvent]: ...
-
     def get_result(self, user_id: UUID, run_id: UUID) -> FinishedResult:
         """Find the PDF of a completed run, or raise while it isn't one."""
         ...
@@ -370,6 +389,44 @@ class RunStore(Protocol):
 
         Raises when the user has too many unfinished runs, or their storage is full.
         """
+        ...
+
+
+class TextExtractionStore(EventSource, Protocol):
+    """Text extractions, their events and texts, as their owner sees them.
+
+    Runs of another kind don't exist here.
+    """
+
+    def create_extraction(
+        self,
+        user_id: UUID,
+        file_id: UUID,
+        options: TextExtractionOptions,
+        ocr_model: LlmStepSettings | None,
+        max_active: int,
+    ) -> tuple[TextExtraction, bool]:
+        """Return an extraction and whether it is new.
+
+        An unfinished one that does the same is returned instead of a new one. Raises
+        when the user has too many unfinished runs of any kind.
+        """
+        ...
+
+    def get_extraction(self, user_id: UUID, extraction_id: UUID) -> TextExtraction: ...
+
+    def list_extractions(
+        self, user_id: UUID, file_id: UUID | None, limit: int, before: UUID | None
+    ) -> list[TextExtraction]: ...
+
+    def request_cancel(self, user_id: UUID, extraction_id: UUID) -> TextExtraction:
+        """Cancel a queued extraction, or ask for a running one to be stopped."""
+        ...
+
+    def list_pages(
+        self, user_id: UUID, extraction_id: UUID, after: int, limit: int
+    ) -> list[ExtractedPage]:
+        """Return the pages that follow a page number, or raise before completion."""
         ...
 
 
@@ -511,16 +568,33 @@ class RenderJob:
 
 
 @dataclass(frozen=True)
-class Claim:
-    """A worker's right to execute one attempt of a run, or of rendering its pages."""
+class RunClaim:
+    """A worker's right to execute one attempt of a run of any kind."""
 
     run_id: UUID
     attempt: int
     user_id: UUID
     file_id: UUID
+
+
+@dataclass(frozen=True)
+class Claim(RunClaim):
+    """The right to execute a translation, or to render its pages again."""
+
     options: RunOptions
     llm: LlmSettings
     render: RenderJob | None = None
+
+
+@dataclass(frozen=True)
+class ExtractionClaim(RunClaim):
+    """The right to execute a text extraction. Only the LLM engine uses a model."""
+
+    options: TextExtractionOptions
+    ocr_model: LlmStepSettings | None
+
+
+type AnyClaim = Claim | ExtractionClaim
 
 
 @dataclass(frozen=True)
@@ -541,20 +615,20 @@ class ExecutionStore(Protocol):
     Every write raises RunLost when the claim is no longer the current attempt.
     """
 
-    def claim(self, run_id: UUID) -> Claim | None:
+    def claim(self, run_id: UUID) -> AnyClaim | None:
         """Start an attempt of a queued run, or return None when it isn't queued."""
         ...
 
-    def heartbeat(self, claim: Claim) -> bool:
+    def heartbeat(self, claim: RunClaim) -> bool:
         """Show that the worker is alive, and tell whether the user asked to cancel."""
         ...
 
-    def release(self, claim: Claim) -> None:
+    def release(self, claim: RunClaim) -> None:
         """Queue the run again, without counting this attempt."""
         ...
 
     def add_event(
-        self, claim: Claim, event: EventDetails, usage: Sequence[TokenUsage] = ()
+        self, claim: RunClaim, event: EventDetails, usage: Sequence[TokenUsage] = ()
     ) -> bool:
         """Save an event and tell whether the user asked to cancel.
 
@@ -567,6 +641,17 @@ class ExecutionStore(Protocol):
         self, claim: Claim, cache_key: bytes, sdk_run_id: int | None, *, cache_hit: bool
     ) -> None: ...
 
+    def complete_extraction(
+        self,
+        claim: ExtractionClaim,
+        pages: Sequence[ExtractedPage],
+        sdk_run_id: int,
+        *,
+        cache_hit: bool,
+    ) -> None:
+        """Keep the text of the pages and end the extraction, all or nothing."""
+        ...
+
     def load_render_input(self, claim: Claim) -> tuple[dict[UUID, str], bytes | None]:
         """Return the run's edits by block ID, and the PDF rendered with them before."""
         ...
@@ -576,12 +661,12 @@ class ExecutionStore(Protocol):
         ...
 
     def fail(
-        self, claim: Claim, error: RunError, cause: RunErrorCause | None = None
+        self, claim: RunClaim, error: RunError, cause: RunErrorCause | None = None
     ) -> None:
         """End a run that can't be completed, or a rendering, which keeps the result."""
         ...
 
-    def cancel(self, claim: Claim) -> None:
+    def cancel(self, claim: RunClaim) -> None:
         """End a run that the user canceled, or a rendering, which keeps the result."""
         ...
 
@@ -642,8 +727,18 @@ class RenderFinished:
     content: bytes
 
 
+@dataclass(frozen=True)
+class ExtractionFinished:
+    """The last thing a successful text extraction reports."""
+
+    pages: tuple[ExtractedPage, ...]
+    sdk_run_id: int
+    # Whether every page came from the cache.
+    cache_hit: bool
+
+
 class TranslationFailed(Exception):
-    """A translation stopped with an error that is safe to show."""
+    """The work of a run stopped with an error that is safe to show."""
 
     def __init__(self, error: RunError, cause: RunErrorCause | None = None) -> None:
         super().__init__(error.value)
@@ -682,6 +777,20 @@ class Translator(Protocol):
         stored PDF without one. Nothing is stored in the SDK's cache. Edits of blocks
         that are read differently by now are left out. Closing the iterator early
         stops the rendering.
+        """
+        ...
+
+    def extract_text(
+        self,
+        user_id: UUID,
+        content: bytes,
+        options: TextExtractionOptions,
+        ocr_model: ModelAccess | None,
+    ) -> AsyncGenerator[EventDetails | ExtractionFinished]:
+        """Report the OCR step and then the text, or raise TranslationFailed.
+
+        Only results of the same user's earlier runs are reused. Closing the iterator
+        early stops the reading.
         """
         ...
 

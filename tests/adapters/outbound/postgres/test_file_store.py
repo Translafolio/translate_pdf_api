@@ -6,6 +6,9 @@ from unittest.mock import patch
 from uuid import UUID, uuid7
 
 from translate_pdf_api.adapters.outbound.postgres import file_store
+from translate_pdf_api.adapters.outbound.postgres.extraction_store import (
+    PostgresTextExtractionStore,
+)
 from translate_pdf_api.adapters.outbound.postgres.file_store import PostgresFileStore
 from translate_pdf_api.adapters.outbound.postgres.folder_store import (
     PostgresFolderStore,
@@ -315,6 +318,24 @@ class FilterTest(FileStoreTestCase):
 
         self.assertEqual(self._names(FileFilter(folder_id=theirs)), [])
 
+    def test_text_extractions_do_not_count(self) -> None:
+        """A file that was only read has no state, and a translation keeps its own."""
+        read, _ = self.add(self.user_id, b"%PDF-read")
+        self.completed_extraction(self.user_id, read.id)
+        translated, _ = self.completed_run(self.user_id, b"%PDF-translated")
+        self.new_extraction(self.user_id, translated.file_id)
+
+        for state, expected in (
+            (FileRunState.NONE, [read.id]),
+            (FileRunState.COMPLETED, [translated.file_id]),
+            (FileRunState.QUEUED, []),
+        ):
+            with self.subTest(state=state):
+                found = self.store.list_files(
+                    self.user_id, 10, None, FileFilter(states=frozenset({state}))
+                )
+                self.assertEqual([file.id for file in found], expected)
+
     def test_together(self) -> None:
         """Name, state and page all have to match."""
         self._add_named("first a.pdf", "b.pdf", "second a.pdf")
@@ -464,6 +485,23 @@ class DeleteFileTest(FileStoreTestCase):
         self.assert_refused(
             ProblemCode.RUN_ACTIVE, self.store.delete_file, self.user_id, run.file_id
         )
+
+    def test_text_extractions(self) -> None:
+        """An active one keeps the file, and a finished one goes with its text."""
+        file, _ = self.add(self.user_id)
+        self.completed_extraction(self.user_id, file.id)
+        self.assertEqual(self.count("extracted_pages"), 2)
+        active = self.new_extraction(self.user_id, file.id)
+        self.assert_refused(
+            ProblemCode.RUN_ACTIVE, self.store.delete_file, self.user_id, file.id
+        )
+        PostgresTextExtractionStore(self.database).request_cancel(
+            self.user_id, active.id
+        )
+
+        self.store.delete_file(self.user_id, file.id)
+
+        self.assertEqual((self.count("runs"), self.count("extracted_pages")), (0, 0))
 
 
 class ImpossibleAnswerTest(ModelTestCase):

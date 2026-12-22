@@ -5,7 +5,7 @@ import logging
 from uuid import UUID
 
 from ....application.execution import RunExecutor
-from ....application.ports import Claim, JobQueue
+from ....application.ports import AnyClaim, JobQueue
 from ....domain.errors import ApplicationError
 
 logger = logging.getLogger(__name__)
@@ -37,7 +37,7 @@ class RunWorker:
             return False
         return True
 
-    async def _execute(self, claim: Claim) -> None:
+    async def _execute(self, claim: AnyClaim) -> None:
         """Run until the end or a cancellation.
 
         A run also goes on while the job queue is unavailable. Other workers leave it

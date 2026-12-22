@@ -22,6 +22,7 @@ class ServicesModelTest(ModelTestCase):
                 "runs",
                 "token_usage",
                 "editing",
+                "text_extractions",
                 "live",
                 "glossary",
                 "tools",

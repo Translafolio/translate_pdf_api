@@ -1,4 +1,4 @@
-"""Translations in processes of their own."""
+"""The work of runs in processes of their own."""
 
 import asyncio
 import json
@@ -13,6 +13,7 @@ from tempfile import TemporaryDirectory
 from uuid import UUID
 
 from ....application.ports import (
+    ExtractionFinished,
     ModelAccess,
     RenderFinished,
     RenderInput,
@@ -27,13 +28,18 @@ from ....domain.run import (
     RunOptions,
     RunStepName,
 )
+from ....domain.text_extraction import ExtractedPage, TextExtractionOptions
 from ....domain.token_usage import StepTokens, TokenCounts
 from .messages import (
+    EXTRACTED_FILE_NAME,
     RENDERED_FILE_NAME,
     DatabaseJson,
     EventJson,
+    ExtractionJobJson,
     JobJson,
     LogJson,
+    ModelJson,
+    PageJson,
     RenderJson,
     UpdateJson,
 )
@@ -41,7 +47,9 @@ from .provider_errors import provider_cause
 
 logger = logging.getLogger(__name__)
 
-_MODULE = "translate_pdf_api.adapters.outbound.translate_pdf.translate_process"
+_PACKAGE = "translate_pdf_api.adapters.outbound.translate_pdf"
+_TRANSLATE_MODULE = f"{_PACKAGE}.translate_process"
+_EXTRACT_MODULE = f"{_PACKAGE}.extract_process"
 
 
 class ProcessTranslator:
@@ -71,7 +79,7 @@ class ProcessTranslator:
         """Report progress and then the result, or raise TranslationFailed."""
         job = self._job(user_id, options, models, None)
         # Closing this generator then stops the process at once.
-        async with aclosing(self._exchange(job, content)) as updates:
+        async with aclosing(self._exchange(_TRANSLATE_MODULE, job, content)) as updates:
             async for update, _ in updates:
                 yield _read_translation(update)
 
@@ -93,12 +101,38 @@ class ProcessTranslator:
             "base_size": len(base_pdf),
         }
         job = self._job(user_id, options, models, render)
-        async with aclosing(self._exchange(job, base_pdf, content)) as updates:
+        exchange = self._exchange(_TRANSLATE_MODULE, job, base_pdf, content)
+        async with aclosing(exchange) as updates:
             async for update, directory in updates:
                 yield _read_render(update, directory)
 
+    async def extract_text(
+        self,
+        user_id: UUID,
+        content: bytes,
+        options: TextExtractionOptions,
+        ocr_model: ModelAccess | None,
+    ) -> AsyncGenerator[EventDetails | ExtractionFinished]:
+        """Report the OCR step and then the text, or raise TranslationFailed."""
+        job: ExtractionJobJson = {
+            "database": self._database,
+            "cache_scope": str(user_id),
+            "allow_private_hosts": self._allow_private_hosts,
+            "ocr_model": None if ocr_model is None else _model(ocr_model),
+            "language": options.language,
+            "document_type": options.document_type.value,
+            "ocr_engine": options.ocr_engine.value,
+            "ocr_quality": options.ocr_quality.value,
+            "pages": None if options.pages is None else list(options.pages),
+            "no_cache": options.no_cache,
+        }
+        exchange = self._exchange(_EXTRACT_MODULE, job, content)
+        async with aclosing(exchange) as updates:
+            async for update, directory in updates:
+                yield _read_extraction(update, directory)
+
     async def _exchange(
-        self, job: JobJson, *parts: bytes
+        self, module: str, job: JobJson | ExtractionJobJson, *parts: bytes
     ) -> AsyncGenerator[tuple[UpdateJson, Path]]:
         """Start a process, send it the job, and pass on what it reports.
 
@@ -111,7 +145,7 @@ class ProcessTranslator:
                 sys.executable,
                 "-I",
                 "-m",
-                _MODULE,
+                module,
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 # It could hold document text or provider messages. The SDK's own log
@@ -157,15 +191,7 @@ class ProcessTranslator:
             "cache_scope": str(user_id),
             "allow_private_hosts": self._allow_private_hosts,
             "models": {
-                step.value: {
-                    "model": model.provider_model,
-                    "base_url": model.base_url,
-                    "verify_tls": model.verify_tls,
-                    "api_key": model.api_key,
-                    "context_window_tokens": model.context_window_tokens,
-                    "max_output_tokens": model.max_output_tokens,
-                }
-                for step, model in models.items()
+                step.value: _model(model) for step, model in models.items()
             },
             "source_language": options.source_language,
             "target_language": options.target_language,
@@ -191,6 +217,17 @@ async def _send(process: asyncio.subprocess.Process, *parts: bytes) -> None:
         return
 
 
+def _model(access: ModelAccess) -> ModelJson:
+    return {
+        "model": access.provider_model,
+        "base_url": access.base_url,
+        "verify_tls": access.verify_tls,
+        "api_key": access.api_key,
+        "context_window_tokens": access.context_window_tokens,
+        "max_output_tokens": access.max_output_tokens,
+    }
+
+
 def _log(line: LogJson) -> None:
     logging.getLogger(line["logger"]).log(line["level"], "%s", line["message"])
 
@@ -211,6 +248,23 @@ def _read_render(update: UpdateJson, directory: Path) -> EventDetails | RenderFi
     _raise_failure(update)
     if "rendered" in update:
         return RenderFinished(content=(directory / RENDERED_FILE_NAME).read_bytes())
+    return _event(update["event"])
+
+
+def _read_extraction(
+    update: UpdateJson, directory: Path
+) -> EventDetails | ExtractionFinished:
+    _raise_failure(update)
+    if "extracted" in update:
+        extracted = update["extracted"]
+        pages: list[PageJson] = json.loads(
+            (directory / EXTRACTED_FILE_NAME).read_text(encoding="utf-8")
+        )
+        return ExtractionFinished(
+            pages=tuple(ExtractedPage(page["page"], page["text"]) for page in pages),
+            sdk_run_id=extracted["sdk_run_id"],
+            cache_hit=extracted["cache_hit"],
+        )
     return _event(update["event"])
 
 

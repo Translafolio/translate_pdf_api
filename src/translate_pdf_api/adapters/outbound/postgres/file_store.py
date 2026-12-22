@@ -122,7 +122,8 @@ class PostgresFileStore:
                 FROM api.files f JOIN api.file_contents c ON c.sha256 = f.content_sha256
                 LEFT JOIN LATERAL (
                     SELECT r.status FROM api.runs r
-                    WHERE r.file_id = f.id ORDER BY r.id DESC LIMIT 1
+                    WHERE r.file_id = f.id AND r.kind = 'translation'
+                    ORDER BY r.id DESC LIMIT 1
                 ) latest ON TRUE
                 WHERE f.owner_id = %(user)s
                   AND (%(before)s::uuid IS NULL OR f.id < %(before)s::uuid)

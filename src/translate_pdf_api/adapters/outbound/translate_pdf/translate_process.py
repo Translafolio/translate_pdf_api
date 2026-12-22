@@ -50,7 +50,7 @@ from .messages import (
 from .sandbox import isolate
 
 # The same for every file: the SDK stores it where all users' runs can meet.
-_FILE_NAME = "document.pdf"
+FILE_NAME = "document.pdf"
 
 _STEPS = {
     RunStep.OCR: RunStepName.OCR,
@@ -129,8 +129,8 @@ class Reporter:
         )
 
 
-def main() -> None:
-    """Translate the PDF, or render a run's pages again, and report the progress."""
+def start() -> Reporter:
+    """Isolate this process, and return what reports its progress."""
     # It needs the database and the LLM provider.
     isolate(network=True)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
@@ -138,6 +138,20 @@ def main() -> None:
     reporter = Reporter(os.fdopen(os.dup(1), "w", encoding="utf-8"))
     os.dup2(2, 1)
     LogForwarder(reporter.write).install()
+    return reporter
+
+
+def guard_connections(*, allow_private_hosts: bool) -> ConnectionGuard:
+    """Refuse connections to private addresses, unless the server allows them."""
+    guard = ConnectionGuard()
+    if not allow_private_hosts:
+        guard.install()
+    return guard
+
+
+def main() -> None:
+    """Translate the PDF, or render a run's pages again, and report the progress."""
+    reporter = start()
     job: JobJson = json.loads(sys.stdin.buffer.readline())
     render = job["render"]
     base_pdf = (
@@ -146,34 +160,24 @@ def main() -> None:
         else None
     )
     content = sys.stdin.buffer.read()
-    guard = ConnectionGuard()
-    if not job["allow_private_hosts"]:
-        guard.install()
+    guard = guard_connections(allow_private_hosts=job["allow_private_hosts"])
     try:
-        sdk = TranslationSDK(_database(job["database"]), _config(job))
+        sdk = TranslationSDK(database_config(job["database"]), _config(job))
     except ValueError as error:
-        # Everything else was checked before, so it is a URL the SDK refuses.
-        reporter.write(
-            {
-                "failure": {
-                    "error": RunError.ENDPOINT_NOT_ALLOWED.value,
-                    "kind": type(error).__name__,
-                }
-            }
-        )
+        report_refused_url(reporter, error)
         return
     if render is not None:
         _render(sdk, reporter, guard, render, content, base_pdf)
         return
     try:
         result = sdk.translate(
-            content, file_name=_FILE_NAME, on_event=reporter.on_event
+            content, file_name=FILE_NAME, on_event=reporter.on_event
         )
     except BrokenPipeError:
         # The worker is gone, so nobody waits for the result.
         sys.exit(1)
     except Exception as error:
-        _report_failure(reporter, guard, error, RunError.INTERNAL_ERROR)
+        report_failure(reporter, guard, error, RunError.INTERNAL_ERROR)
         raise SystemExit(1) from error
     reporter.write(
         {
@@ -219,19 +223,34 @@ def _render(
             ],
             pages=None if pages is None else tuple(pages),
             base_pdf=base_pdf,
-            file_name=_FILE_NAME,
+            file_name=FILE_NAME,
             on_event=reporter.on_event,
         )
     except BrokenPipeError:
         sys.exit(1)
     except Exception as error:
-        _report_failure(reporter, guard, error, RunError.RENDERING_FAILED)
+        report_failure(reporter, guard, error, RunError.RENDERING_FAILED)
         raise SystemExit(1) from error
     Path(RENDERED_FILE_NAME).write_bytes(rendered.content)
     reporter.write({"rendered": {"page_count": rendered.page_count}})
 
 
-def _report_failure(
+def report_refused_url(reporter: Reporter, error: ValueError) -> None:
+    """Report settings that the SDK does not take.
+
+    Everything else was checked before, so it is a URL the SDK refuses.
+    """
+    reporter.write(
+        {
+            "failure": {
+                "error": RunError.ENDPOINT_NOT_ALLOWED.value,
+                "kind": type(error).__name__,
+            }
+        }
+    )
+
+
+def report_failure(
     reporter: Reporter, guard: ConnectionGuard, error: Exception, default: RunError
 ) -> None:
     """Report why the work stopped."""
@@ -243,7 +262,8 @@ def _report_failure(
     reporter.write({"failure": {"error": step_error.value, "kind": kind}})
 
 
-def _database(value: DatabaseJson) -> DatabaseConfig:
+def database_config(value: DatabaseJson) -> DatabaseConfig:
+    """Describe the connection to the SDK's cache."""
     return DatabaseConfig(
         host=value["host"],
         port=value["port"],
@@ -254,20 +274,30 @@ def _database(value: DatabaseJson) -> DatabaseConfig:
     )
 
 
+def ocr_config(
+    language: str, quality: str, document_type: str, model: ModelJson | None
+) -> OCRConfig:
+    """Describe the OCR step, in the same way for all runs, which share its cache."""
+    return OCRConfig(
+        ocr_language=Language(language),
+        ocr_dpi=OCRDpi[quality.upper()],
+        # An unused model stays at its default, or it would cause cache misses.
+        llm_ocr=LlmOcrConfig() if model is None else _model(LlmOcrConfig, model),
+        document_type=DocumentType(document_type),
+    )
+
+
 def _config(job: JobJson) -> SdkConfig:
     models = {LlmStep(step): value for step, value in job["models"].items()}
     engine = OcrEngine(job["ocr_engine"])
     pages = job["pages"]
     return SdkConfig(
         ocr_provider=OcrProviderType(engine.value),
-        ocr=OCRConfig(
-            ocr_language=Language(job["source_language"]),
-            ocr_dpi=OCRDpi[job["ocr_quality"].upper()],
-            # An unused model stays at its default, or it would cause cache misses.
-            llm_ocr=_model(LlmOcrConfig, models[LlmStep.OCR])
-            if engine is OcrEngine.LLM_OCR
-            else LlmOcrConfig(),
-            document_type=DocumentType(job["document_type"]),
+        ocr=ocr_config(
+            job["source_language"],
+            job["ocr_quality"],
+            job["document_type"],
+            models[LlmStep.OCR] if engine is OcrEngine.LLM_OCR else None,
         ),
         text2pdf=Text2PdfConfig(
             # Never left out: the SDK would fall back to a local Ollama model.

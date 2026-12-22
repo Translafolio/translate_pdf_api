@@ -241,7 +241,7 @@ class ModelConfigTest(unittest.TestCase):
 
     def test_database(self) -> None:
         """With a name that tells what connects."""
-        config = translate_process._database(_job(None)["database"])
+        config = translate_process.database_config(_job(None)["database"])
 
         self.assertEqual(
             (config.host, config.port, config.database, config.user),

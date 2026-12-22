@@ -71,34 +71,38 @@ def options_from_json(value: OptionsJson) -> RunOptions:
     )
 
 
+def step_to_json(settings: LlmStepSettings) -> StepSettingsJson:
+    """Describe the model of one step for storage, without any key."""
+    return {
+        "credential_id": str(settings.credential_id),
+        "model": settings.model,
+        "context_window_tokens": settings.context_window_tokens,
+        "max_output_tokens": settings.max_output_tokens,
+    }
+
+
+def step_from_json(value: StepSettingsJson) -> LlmStepSettings:
+    """Rebuild the stored model of one step."""
+    return LlmStepSettings(
+        UUID(value["credential_id"]),
+        value["model"],
+        value["context_window_tokens"],
+        value["max_output_tokens"],
+    )
+
+
 def llm_to_json(settings: LlmSettings) -> dict[str, StepSettingsJson]:
     """Describe model settings for storage, without any key."""
     steps = {"default": settings.default} | {
         step.value: value for step, value in settings.overrides().items()
     }
-    return {
-        step: {
-            "credential_id": str(value.credential_id),
-            "model": value.model,
-            "context_window_tokens": value.context_window_tokens,
-            "max_output_tokens": value.max_output_tokens,
-        }
-        for step, value in steps.items()
-    }
+    return {step: step_to_json(value) for step, value in steps.items()}
 
 
 def llm_from_json(value: dict[str, StepSettingsJson]) -> LlmSettings:
     """Rebuild stored model settings."""
     return LlmSettings(
-        **{
-            step: LlmStepSettings(
-                UUID(settings["credential_id"]),
-                settings["model"],
-                settings["context_window_tokens"],
-                settings["max_output_tokens"],
-            )
-            for step, settings in value.items()
-        }
+        **{step: step_from_json(settings) for step, settings in value.items()}
     )
 
 

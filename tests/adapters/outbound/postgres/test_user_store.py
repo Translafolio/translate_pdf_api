@@ -6,6 +6,9 @@ from uuid import uuid7
 
 from psycopg2.extensions import connection as Connection
 
+from translate_pdf_api.adapters.outbound.postgres.extraction_store import (
+    PostgresTextExtractionStore,
+)
 from translate_pdf_api.adapters.outbound.postgres.folder_store import (
     PostgresFolderStore,
 )
@@ -222,6 +225,21 @@ class DeleteUserTest(UserStoreTestCase):
         self.assert_code(ProblemCode.RUN_ACTIVE, caught.exception)
         self.assertEqual(self.value("SELECT count(*) FROM api.files"), 1)
         self.delete_cache.assert_not_called()
+
+    def test_text_extractions(self) -> None:
+        """An active one keeps the account, and a finished one goes with its text."""
+        user = self.new_user()
+        file = self.new_file(user.id)
+        self.completed_extraction(user.id, file.id)
+        active = self.new_extraction(user.id, file.id)
+        with self.assertRaises(ApplicationError) as caught:
+            self.store.delete_user(user.id)
+        self.assert_code(ProblemCode.RUN_ACTIVE, caught.exception)
+        PostgresTextExtractionStore(self.database).request_cancel(user.id, active.id)
+
+        self.store.delete_user(user.id)
+
+        self.assertEqual((self.count("runs"), self.count("extracted_pages")), (0, 0))
 
     def test_active_run_of_someone_else(self) -> None:
         """Theirs doesn't keep you from leaving."""

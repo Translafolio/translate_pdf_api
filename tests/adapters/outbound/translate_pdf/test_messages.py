@@ -55,6 +55,25 @@ class MessagesTest(ModelTestCase):
         )
         self.assertEqual(messages.RENDERED_FILE_NAME, "rendered.pdf")
 
+    def test_extraction_job(self) -> None:
+        """What an extraction process is told, without any setting it does not use."""
+        self.assert_fields(
+            messages.ExtractionJobJson,
+            {
+                "database": messages.DatabaseJson,
+                "cache_scope": str,
+                "allow_private_hosts": bool,
+                "ocr_model": messages.ModelJson | None,
+                "language": str,
+                "document_type": str,
+                "ocr_engine": str,
+                "ocr_quality": str,
+                "pages": list[int] | None,
+                "no_cache": bool,
+            },
+        )
+        self.assertEqual(messages.EXTRACTED_FILE_NAME, "extracted.json")
+
     def test_updates(self) -> None:
         """What it answers."""
         self.assert_fields(
@@ -85,6 +104,10 @@ class MessagesTest(ModelTestCase):
             {"cache_key": str, "sdk_run_id": int | None, "cache_hit": bool},
         )
         self.assert_fields(messages.RenderedJson, {"page_count": int})
+        self.assert_fields(messages.PageJson, {"page": int, "text": str})
+        self.assert_fields(
+            messages.ExtractedJson, {"sdk_run_id": int, "cache_hit": bool}
+        )
         self.assert_fields(messages.FailureJson, {"error": str, "kind": str})
         self.assert_fields(
             messages.LogJson, {"logger": str, "level": int, "message": str}
@@ -95,6 +118,7 @@ class MessagesTest(ModelTestCase):
                 "event": messages.EventJson,
                 "result": messages.ResultJson,
                 "rendered": messages.RenderedJson,
+                "extracted": messages.ExtractedJson,
                 "failure": messages.FailureJson,
                 "log": messages.LogJson,
             },

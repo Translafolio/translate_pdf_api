@@ -15,9 +15,14 @@ from pathlib import Path
 from unittest.mock import Mock
 from uuid import UUID, uuid4
 
+from psycopg2.errors import UniqueViolation
+
 from translate_pdf_api.adapters.outbound.postgres.database import Database
 from translate_pdf_api.adapters.outbound.postgres.execution_store import (
     PostgresExecutionStore,
+)
+from translate_pdf_api.adapters.outbound.postgres.extraction_store import (
+    PostgresTextExtractionStore,
 )
 from translate_pdf_api.adapters.outbound.postgres.file_store import PostgresFileStore
 from translate_pdf_api.adapters.outbound.postgres.run_store import PostgresRunStore
@@ -25,6 +30,7 @@ from translate_pdf_api.adapters.outbound.postgres.user_store import PostgresUser
 from translate_pdf_api.application.ports import (
     Claim,
     ExecutionStore,
+    ExtractionClaim,
     Recovered,
     RecoveryStore,
     RenderJob,
@@ -35,12 +41,17 @@ from translate_pdf_api.domain.llm import LlmSettings, LlmStepSettings
 from translate_pdf_api.domain.run import (
     MAX_RUN_ATTEMPTS,
     EventDetails,
+    OcrEngine,
     RunError,
     RunErrorCause,
     RunEventType,
     RunOptions,
     RunStepName,
     StepStatus,
+)
+from translate_pdf_api.domain.text_extraction import (
+    ExtractedPage,
+    TextExtractionOptions,
 )
 
 from ....support.database import DatabaseTestCase
@@ -493,6 +504,113 @@ class PostgresRenderWriteTest(DatabaseTestCase):
             self._events()[-2:],
             [("step_failed", "rendering"), ("run_completed", None)],
         )
+
+
+class PostgresExtractionWriteTest(DatabaseTestCase):
+    """What the worker writes for a text extraction."""
+
+    def setUp(self) -> None:
+        """Queue one with a model."""
+        super().setUp()
+        self.user_id = self.new_user().id
+        self.file_id = self.new_file(self.user_id).id
+        self.store = PostgresExecutionStore(self.database)
+        self.extractions = PostgresTextExtractionStore(self.database)
+        self.options = TextExtractionOptions("eng", ocr_engine=OcrEngine.LLM_OCR)
+        self.model = LlmStepSettings(uuid4(), "model")
+        extraction, _ = self.extractions.create_extraction(
+            self.user_id, self.file_id, self.options, self.model, 3
+        )
+        self.extraction_id = extraction.id
+
+    def _claim(self) -> ExtractionClaim:
+        claim = self.store.claim(self.extraction_id)
+        if not isinstance(claim, ExtractionClaim):
+            self.fail("The extraction was not queued")
+        return claim
+
+    def test_claim_says_which_kind_it_is(self) -> None:
+        """With its own options and only the model that reads."""
+        self.assertEqual(
+            self._claim(),
+            ExtractionClaim(
+                self.extraction_id,
+                1,
+                self.user_id,
+                self.file_id,
+                self.options,
+                self.model,
+            ),
+        )
+
+    def test_complete(self) -> None:
+        """The text is there together with the end, and no more writes."""
+        claim = self._claim()
+        sdk_run_id = self.sdk_run()
+
+        self.store.complete_extraction(
+            claim,
+            [ExtractedPage(2, "a\0b\ud800c \U0001f600"), ExtractedPage(1, "")],
+            sdk_run_id,
+            cache_hit=True,
+        )
+
+        # PostgreSQL can't store NUL characters or lone surrogates.
+        self.assertEqual(
+            self.extractions.list_pages(self.user_id, self.extraction_id, 0, 10),
+            [ExtractedPage(1, ""), ExtractedPage(2, "abc \U0001f600")],
+        )
+        with self.admin() as cursor:
+            cursor.execute("SELECT status, cache_hit, sdk_run_id FROM api.runs")
+            self.assertEqual(cursor.fetchone(), ("completed", True, sdk_run_id))
+        events = self.extractions.list_events(self.user_id, self.extraction_id, 0, 9)
+        self.assertEqual(
+            [event.details.type.value for event in events],
+            ["run_queued", "run_started", "run_completed"],
+        )
+        with self.assertRaises(RunLost):
+            self.store.complete_extraction(claim, [], sdk_run_id, cache_hit=True)
+
+    def test_replaced_worker_writes_nothing(self) -> None:
+        """Its text would mix with that of the new attempt."""
+        old = self._claim()
+        with self.admin() as cursor:
+            cursor.execute("UPDATE api.runs SET attempts = 2")
+
+        with self.assertRaises(RunLost):
+            self.store.complete_extraction(
+                old, [ExtractedPage(1, "old")], self.sdk_run(), cache_hit=False
+            )
+
+        self.assertEqual(self.count("extracted_pages"), 0)
+
+    def test_all_or_nothing(self) -> None:
+        """A page that can't be saved leaves the extraction running."""
+        claim = self._claim()
+        page = ExtractedPage(1, "twice")
+
+        with self.assertRaises(UniqueViolation):
+            self.store.complete_extraction(
+                claim, [page, page], self.sdk_run(), cache_hit=False
+            )
+
+        self.assertEqual(self.count("extracted_pages"), 0)
+        self.assertFalse(self.store.heartbeat(claim))
+
+    def test_recovered_like_any_run(self) -> None:
+        """A lost worker's extraction is tried again, and its job is sent again."""
+        self._claim()
+        with self.admin() as cursor:
+            cursor.execute(
+                "UPDATE api.runs SET heartbeat_at = heartbeat_at - %s",
+                (_LOST_AFTER * 2,),
+            )
+
+        self.assertEqual(
+            self.store.recover(_LOST_AFTER, _RESEND_AFTER), Recovered(1, 0)
+        )
+
+        self.assertEqual(self._claim().attempt, 2)
 
 
 class ExecutionStorePortTest(ModelTestCase):

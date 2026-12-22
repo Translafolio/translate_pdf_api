@@ -9,6 +9,7 @@ from translate_pdf_api.adapters.outbound.postgres.run_store import PostgresRunSt
 from translate_pdf_api.application.ports import (
     Claim,
     EditableRun,
+    EventSource,
     FinishedResult,
     RunStore,
 )
@@ -56,7 +57,7 @@ class RunStoreTestCase(DatabaseTestCase):
     def claim(self, run: Run) -> Claim:
         """Start a run."""
         claim = self.executions.claim(run.id)
-        if claim is None:
+        if not isinstance(claim, Claim):
             self.fail("Not queued")
         return claim
 
@@ -212,6 +213,7 @@ class ReadRunTest(RunStoreTestCase):
         other = self.new_user().id
         for call, values in (
             (self.store.get_run, (other, run.id)),
+            (self.store.has_finished, (other, run.id)),
             (self.store.request_cancel, (other, run.id)),
             (self.store.list_events, (other, run.id, 0, 10)),
             (self.store.get_result, (other, run.id)),
@@ -219,6 +221,17 @@ class ReadRunTest(RunStoreTestCase):
         ):
             with self.subTest(call=call.__name__):
                 self.assert_refused(ProblemCode.NOT_FOUND, call, *values)
+
+    def test_has_finished(self) -> None:
+        """Only once it has ended."""
+        run, _ = self.create()
+        self.assertFalse(self.store.has_finished(self.user_id, run.id))
+        claim = self.claim(run)
+        self.assertFalse(self.store.has_finished(self.user_id, run.id))
+
+        self.executions.fail(claim, RunError.TIMED_OUT)
+
+        self.assertTrue(self.store.has_finished(self.user_id, run.id))
 
     def test_events_after_a_sequence(self) -> None:
         """In order and limited."""
@@ -278,6 +291,57 @@ class ReadRunTest(RunStoreTestCase):
         self.assertEqual(stored.error, RunError.TIMED_OUT)
         self.assertEqual(
             [step.status for step in stored.steps], [StepStatus.COMPLETED] * 3
+        )
+
+
+class TextExtractionsTest(RunStoreTestCase):
+    """Runs of another kind don't exist here, although they share the tables."""
+
+    def setUp(self) -> None:
+        """Read the file to the end."""
+        super().setUp()
+        self.extraction = self.completed_extraction(self.user_id, self.file_id)
+
+    def test_not_found(self) -> None:
+        """Every call that names a run."""
+        extraction_id = self.extraction.id
+        for call, values in (
+            (self.store.get_run, ()),
+            (self.store.has_finished, ()),
+            (self.store.request_cancel, ()),
+            (self.store.list_events, (0, 10)),
+            (self.store.get_result, ()),
+            (self.store.get_editable, ()),
+            (self.store.request_render, (None, 3, _QUOTA)),
+        ):
+            with self.subTest(call=call.__name__):
+                self.assert_refused(
+                    ProblemCode.NOT_FOUND, call, self.user_id, extraction_id, *values
+                )
+
+    def test_not_listed(self) -> None:
+        """Neither with all runs, nor with those of the file, nor as its pages."""
+        self.new_extraction(self.user_id, self.file_id)
+        files = [self.file_id]
+
+        for file_id in (None, self.file_id):
+            self.assertEqual(self.store.list_runs(self.user_id, file_id, 9, None), [])
+        self.assertEqual(self.store.latest_runs(self.user_id, files), {})
+        self.assertEqual(self.store.translated_pages(self.user_id, files), {})
+
+        run, _ = self.create()
+        self.new_extraction(self.user_id, self.file_id)
+        self.assertEqual(
+            self.store.latest_runs(self.user_id, files), {self.file_id: run}
+        )
+        self.assertEqual(self.store.list_runs(self.user_id, None, 1, None), [run])
+
+    def test_counts_toward_the_limit(self) -> None:
+        """Both kinds share the unfinished runs of an account."""
+        self.new_extraction(self.user_id, self.file_id)
+
+        self.assert_refused(
+            ProblemCode.TOO_MANY_ACTIVE_RUNS, self.create, _OPTIONS, 1
         )
 
 
@@ -619,3 +683,4 @@ class RunStorePortTest(ModelTestCase):
     def test_port(self) -> None:
         """Same methods and parameters."""
         self.assert_implements(PostgresRunStore, RunStore)
+        self.assert_implements(PostgresRunStore, EventSource)

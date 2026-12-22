@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
+from .errors import ApplicationError, FieldError, ProblemCode
+
 MAX_FILES = 10_000
 MAX_NAME_LENGTH = 255
 # The largest first-page picture kept for a PDF.
@@ -48,6 +50,15 @@ class StoredFile:
     page_count: int
     created_at: datetime
     folder_id: UUID | None = None
+
+    def check_pages(self, pages: tuple[int, ...] | None) -> None:
+        """Raise when the PDF lacks one of these pages. None asks for all of them."""
+        if pages is not None and max(pages) > self.page_count:
+            raise ApplicationError(
+                ProblemCode.PAGE_OUT_OF_RANGE,
+                "The PDF does not have all of these pages",
+                errors=(FieldError("pages", f"The PDF has {self.page_count} pages"),),
+            )
 
 
 @dataclass(frozen=True)

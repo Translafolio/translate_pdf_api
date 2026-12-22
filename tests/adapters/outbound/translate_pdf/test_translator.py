@@ -22,6 +22,7 @@ from translate_pdf_api.adapters.outbound.translate_pdf.translator import (
     ProcessTranslator,
 )
 from translate_pdf_api.application.ports import (
+    ExtractionFinished,
     ModelAccess,
     RenderFinished,
     RenderInput,
@@ -41,12 +42,16 @@ from translate_pdf_api.domain.run import (
     RunOptions,
     RunStepName,
 )
+from translate_pdf_api.domain.text_extraction import (
+    ExtractedPage,
+    TextExtractionOptions,
+)
 from translate_pdf_api.domain.token_usage import StepTokens, TokenCounts
 
 from ....support.broker import until
 from ....support.database import DatabaseTestCase
 from ....support.models import ModelTestCase
-from ....support.pdfs import write_pdf
+from ....support.pdfs import new_document, write_pdf
 
 _DATABASE: DatabaseJson = {
     "host": "host",
@@ -311,6 +316,108 @@ print(json.dumps({"rendered": {"page_count": 1}}))
             (RunError.RENDERING_FAILED, RunErrorCause.RATE_LIMITED),
         )
 
+    async def _extract(
+        self,
+        options: TextExtractionOptions,
+        model: ModelAccess | None = None,
+    ) -> list[EventDetails | ExtractionFinished]:
+        updates = self.translator.extract_text(
+            self.user_id, b"%PDF-source", options, model
+        )
+        found: list[EventDetails | ExtractionFinished] = []
+        async with asyncio.timeout(30), aclosing(updates):
+            async for update in updates:
+                found.append(update)
+                if isinstance(update, ExtractionFinished):
+                    break
+        return found
+
+    async def test_extract_text(self) -> None:
+        """The job and the PDF go in; progress and the text of a file come out."""
+        options = TextExtractionOptions(
+            "jpn", DocumentType.MANGA, OcrEngine.LLM_OCR, OcrQuality.HIGH, (2,), True
+        )
+        expected = {
+            "database": _DATABASE,
+            "cache_scope": str(self.user_id),
+            "allow_private_hosts": False,
+            "ocr_model": {
+                "model": "openai/model",
+                "base_url": None,
+                "verify_tls": True,
+                "api_key": "secret-key",
+                "context_window_tokens": 10,
+                "max_output_tokens": 5,
+            },
+            "language": "jpn",
+            "document_type": "manga",
+            "ocr_engine": "llm_ocr",
+            "ocr_quality": "high",
+            "pages": [2],
+            "no_cache": True,
+        }
+        event: UpdateJson = {
+            "event": {
+                "type": "step_started",
+                "step": "ocr",
+                "page": None,
+                "completed_pages": None,
+                "cached_pages": None,
+                "total_pages": 1,
+                "error": None,
+                "tokens": [],
+            }
+        }
+        script = f"""
+import json, sys
+job = json.loads(sys.stdin.buffer.readline())
+right = job == {expected!r} and sys.stdin.buffer.read() == b"%PDF-source"
+print({json.dumps(event)!r})
+json.dump([{{"page": 2, "text": "a\\0b" if right else "wrong"}}],
+    open("extracted.json", "w"))
+print(json.dumps({{"extracted": {{"sdk_run_id": 3, "cache_hit": True}}}}))
+"""
+        with _child(script):
+            updates = await self._extract(options, _MODEL)
+
+        self.assertEqual(
+            updates,
+            [
+                EventDetails(RunEventType.STEP_STARTED, RunStepName.OCR, total_pages=1),
+                ExtractionFinished((ExtractedPage(2, "a\0b"),), 3, True),
+            ],
+        )
+
+    async def test_extract_text_without_a_model(self) -> None:
+        """Every page, and no settings that nothing uses."""
+        script = """
+import json, sys
+job = json.loads(sys.stdin.buffer.readline())
+right = job["ocr_model"] is None and job["pages"] is None
+open("extracted.json", "w").write("[]")
+print(json.dumps({"extracted": {"sdk_run_id": 3, "cache_hit": right}}))
+"""
+        with _child(script):
+            updates = await self._extract(TextExtractionOptions("eng"))
+
+        self.assertEqual(updates, [ExtractionFinished((), 3, True)])
+
+    async def test_extract_text_failure(self) -> None:
+        """What the error of the provider means."""
+        failure: UpdateJson = {
+            "failure": {"error": "ocr_failed", "kind": "RateLimitError"}
+        }
+
+        with _child(_writing(failure)), self.assertLogs(
+            translator.logger, "WARNING"
+        ), self.assertRaises(TranslationFailed) as caught:
+            await self._extract(TextExtractionOptions("eng"))
+
+        self.assertEqual(
+            (caught.exception.error, caught.exception.cause),
+            (RunError.OCR_FAILED, RunErrorCause.RATE_LIMITED),
+        )
+
     async def test_log_lines(self) -> None:
         """The SDK's lines appear in the worker's log."""
         log: UpdateJson = {
@@ -438,10 +545,9 @@ class PipeTest(unittest.IsolatedAsyncioTestCase):
 
 
 class RealChildTest(DatabaseTestCase):
-    """The real translation process, without any model to call."""
+    """The real processes, without any model to call."""
 
-    def test_blank_page(self) -> None:
-        """The SDK runs isolated and stores a PDF for the user's scope."""
+    def _translator(self) -> ProcessTranslator:
         sdk_user: DatabaseJson = {
             "host": "127.0.0.1",
             "port": int(os.environ["TEST_DB_PORT"]),
@@ -454,7 +560,61 @@ class RealChildTest(DatabaseTestCase):
             for name in ("PATH", "TESSDATA_PREFIX", "SSL_CERT_FILE")
             if name in os.environ
         }
-        child = ProcessTranslator(sdk_user, environment, allow_private_hosts=False)
+        return ProcessTranslator(sdk_user, environment, allow_private_hosts=False)
+
+    def test_text_extraction(self) -> None:
+        """The text of the chosen pages, first read and then from the cache."""
+        child = self._translator()
+        user_id = uuid7()
+        options = TextExtractionOptions(
+            "eng", ocr_engine=OcrEngine.PYMUPDF, pages=(2, 3)
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "text.pdf"
+            with new_document() as document:
+                for text in ("First page", "Second page"):
+                    document.new_page().insert_text((72, 72), text)
+                document.new_page()
+                document.save(path)
+            content = path.read_bytes()
+
+        async def extract() -> list[EventDetails | ExtractionFinished]:
+            updates = child.extract_text(user_id, content, options, None)
+            found: list[EventDetails | ExtractionFinished] = []
+            try:
+                async with asyncio.timeout(120), aclosing(updates):
+                    async for update in updates:
+                        found.append(update)
+                        if isinstance(update, ExtractionFinished):
+                            break
+            except TranslationFailed as failure:
+                self.fail(f"The extraction failed: {failure.error}")
+            return found
+
+        for cache_hit in (False, True):
+            with self.subTest(cache_hit=cache_hit):
+                *events, finished = asyncio.run(extract())
+
+                if not isinstance(finished, ExtractionFinished):
+                    self.fail("No text")
+                self.assertEqual(
+                    [(page.page, page.text.strip()) for page in finished.pages],
+                    [(2, "Second page"), (3, "")],
+                )
+                self.assertEqual(finished.cache_hit, cache_hit)
+                self.assertEqual(
+                    {event.step for event in events if isinstance(event, EventDetails)},
+                    {RunStepName.OCR},
+                )
+        self.assertEqual(
+            self.value("SELECT DISTINCT cache_scope FROM public.documents"),
+            str(user_id),
+        )
+        self.assertEqual(self.value("SELECT count(*) FROM public.text2pdf_cache"), 0)
+
+    def test_blank_page(self) -> None:
+        """The SDK runs isolated and stores a PDF for the user's scope."""
+        child = self._translator()
         with tempfile.TemporaryDirectory() as directory:
             content = write_pdf(Path(directory) / "blank.pdf").read_bytes()
 

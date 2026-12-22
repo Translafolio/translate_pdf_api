@@ -2,11 +2,15 @@
 
 from uuid import UUID
 
+from translate_pdf_api.adapters.outbound.postgres.execution_store import (
+    PostgresExecutionStore,
+)
 from translate_pdf_api.adapters.outbound.postgres.token_usage_store import (
     PostgresTokenUsageStore,
 )
-from translate_pdf_api.application.ports import TokenUsageStore
+from translate_pdf_api.application.ports import ExtractionClaim, TokenUsageStore
 from translate_pdf_api.domain.llm import LlmProvider, LlmStep
+from translate_pdf_api.domain.run import EventDetails, RunEventType, RunStepName
 from translate_pdf_api.domain.token_usage import TokenCounts, TokenUsage
 
 from ....support.database import DatabaseTestCase
@@ -89,6 +93,31 @@ class RecentUsageTest(DatabaseTestCase):
                 ("ocr", "openai", "a", TokenCounts(11, 2, 4, 2)),
                 ("ocr", "openai", "b", TokenCounts(8, 1, 2, 1)),
                 ("layout", "openai", "b", TokenCounts(8, 1, 2, 1)),
+            ],
+        )
+
+    def test_text_extraction(self) -> None:
+        """What its worker reported counts like that of a translation."""
+        file = self.new_file(self.user_id)
+        extraction = self.new_extraction(self.user_id, file.id)
+        executions = PostgresExecutionStore(self.database)
+        claim = executions.claim(extraction.id)
+        if not isinstance(claim, ExtractionClaim):
+            self.fail("Not queued")
+        event = EventDetails(RunEventType.PAGE_COMPLETED, RunStepName.OCR, 1, 1, 0, 2)
+        usage = TokenUsage(
+            LlmStep.OCR, LlmProvider.OPENAI, "eyes", TokenCounts(10, 5, 1, 0)
+        )
+
+        for _ in range(2):
+            executions.add_event(claim, event, (usage,))
+
+        self.assertEqual(
+            self.store.recent_usage(self.user_id, 1),
+            [
+                TokenUsage(
+                    LlmStep.OCR, LlmProvider.OPENAI, "eyes", TokenCounts(20, 10, 2, 0)
+                )
             ],
         )
 

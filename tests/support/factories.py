@@ -18,7 +18,13 @@ from translate_pdf_api.domain.run import (
     RunEventType,
     RunOptions,
     RunStatus,
+    RunStep,
+    RunStepName,
     step_progress,
+)
+from translate_pdf_api.domain.text_extraction import (
+    TextExtraction,
+    TextExtractionOptions,
 )
 
 NOW = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
@@ -63,6 +69,28 @@ def run(
         cache_hit=None,
         error=error,
         error_cause=error_cause,
+        created_at=NOW,
+        started_at=None,
+        finished_at=NOW if finished else None,
+    )
+
+
+def text_extraction(
+    status: RunStatus = RunStatus.QUEUED,
+    *,
+    finished: bool = False,
+    ocr_model: LlmStepSettings | None = None,
+) -> TextExtraction:
+    """A text extraction that has not reported any progress."""
+    return TextExtraction(
+        id=uuid7(),
+        file_id=uuid7(),
+        status=status,
+        options=TextExtractionOptions("eng"),
+        ocr_model=ocr_model,
+        reading=RunStep(RunStepName.OCR),
+        error=None,
+        error_cause=None,
         created_at=NOW,
         started_at=None,
         finished_at=NOW if finished else None,

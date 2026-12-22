@@ -1,11 +1,9 @@
-"""Runs in PostgreSQL, for the users who own them."""
+"""Translation runs in PostgreSQL, for the users who own them."""
 
-from collections import defaultdict
 from datetime import timedelta
-from uuid import UUID, uuid7
+from uuid import UUID
 
 from psycopg2.extensions import cursor as Cursor
-from psycopg2.extras import Json
 
 from ....application.ports import EditableRun, FinishedResult
 from ....domain.errors import ApplicationError, ProblemCode, not_found
@@ -18,15 +16,23 @@ from ....domain.run import (
     RunErrorCause,
     RunEvent,
     RunEventType,
+    RunKind,
     RunOptions,
     RunStatus,
-    RunStepName,
     step_progress,
 )
 from .database import Database
+from .run_queue import (
+    cancel_run,
+    check_active_runs,
+    last_events,
+    list_run_ids,
+    queue_run,
+    run_events,
+    run_status,
+    take_turn,
+)
 from .run_rows import (
-    event_from_row,
-    finish_run,
     insert_event,
     llm_from_json,
     llm_to_json,
@@ -36,6 +42,7 @@ from .run_rows import (
 from .storage_usage import storage_full, storage_usage
 from .token_usage_rows import load_run_usage
 
+_KIND = RunKind.TRANSLATION
 _USE_INTERVAL = timedelta(days=1)
 
 
@@ -54,41 +61,17 @@ class PostgresRunStore:
         max_active: int,
     ) -> tuple[Run, bool]:
         """Queue a run, unless an unfinished one already does the same."""
-        run_id = uuid7()
-        stored_options = Json(options_to_json(options))
-        stored_llm = Json(llm_to_json(llm))
         with self._database.transaction() as cursor:
-            _take_turn(cursor, user_id)
-            cursor.execute(
-                "SELECT 1 FROM api.files WHERE owner_id = %s AND id = %s",
-                (user_id, file_id),
+            run_id, is_new = queue_run(
+                cursor,
+                user_id,
+                file_id,
+                _KIND,
+                options_to_json(options),
+                llm_to_json(llm),
+                max_active,
             )
-            if cursor.fetchone() is None:
-                raise not_found()
-            if not options.no_cache:
-                cursor.execute(
-                    """
-                    SELECT id FROM api.runs
-                    WHERE file_id = %s AND status IN ('queued', 'running')
-                        AND NOT cancel_requested AND NOT rendering
-                        AND options = %s AND llm_settings = %s
-                    ORDER BY id LIMIT 1
-                    """,
-                    (file_id, stored_options, stored_llm),
-                )
-                existing = cursor.fetchone()
-                if existing is not None:
-                    return _get_run(cursor, user_id, existing[0]), False
-            _check_active_runs(cursor, user_id, max_active)
-            cursor.execute(
-                """
-                INSERT INTO api.runs (id, file_id, options, llm_settings)
-                VALUES (%s, %s, %s, %s)
-                """,
-                (run_id, file_id, stored_options, stored_llm),
-            )
-            insert_event(cursor, run_id, EventDetails(RunEventType.RUN_QUEUED))
-            return _get_run(cursor, user_id, run_id), True
+            return _get_run(cursor, user_id, run_id), is_new
 
     def get_run(self, user_id: UUID, run_id: UUID) -> Run:
         """Return one of the user's runs."""
@@ -100,17 +83,8 @@ class PostgresRunStore:
     ) -> list[Run]:
         """Return the user's runs, newest first."""
         with self._database.transaction() as cursor:
-            cursor.execute(
-                """
-                SELECT r.id FROM api.runs r JOIN api.files f ON f.id = r.file_id
-                WHERE f.owner_id = %(user)s
-                  AND (%(file)s::uuid IS NULL OR r.file_id = %(file)s::uuid)
-                  AND (%(before)s::uuid IS NULL OR r.id < %(before)s::uuid)
-                ORDER BY r.id DESC LIMIT %(limit)s
-                """,
-                {"user": user_id, "file": file_id, "before": before, "limit": limit},
-            )
-            return _load_runs(cursor, user_id, [row[0] for row in cursor.fetchall()])
+            found = list_run_ids(cursor, user_id, _KIND, file_id, limit, before)
+            return _load_runs(cursor, user_id, found)
 
     def latest_runs(self, user_id: UUID, file_ids: list[UUID]) -> dict[UUID, Run]:
         """Return the newest run of each of these files that has one, by file."""
@@ -120,6 +94,7 @@ class PostgresRunStore:
                 SELECT DISTINCT ON (r.file_id) r.id
                 FROM api.runs r JOIN api.files f ON f.id = r.file_id
                 WHERE f.owner_id = %s AND r.file_id = ANY(%s)
+                  AND r.kind = 'translation'
                 ORDER BY r.file_id, r.id DESC
                 """,
                 (user_id, file_ids),
@@ -147,6 +122,7 @@ class PostgresRunStore:
                         WHEN 'array' THEN r.options -> 'pages' ELSE '[]'::jsonb END
                 ) AS chosen(page) ON TRUE
                 WHERE f.owner_id = %s AND r.file_id = ANY(%s)
+                  AND r.kind = 'translation'
                   AND (r.status = 'completed' OR r.rendering)
                 GROUP BY f.id, c.page_count
                 """,
@@ -157,57 +133,20 @@ class PostgresRunStore:
     def request_cancel(self, user_id: UUID, run_id: UUID) -> Run:
         """Cancel a queued run, or ask for a running one to be stopped."""
         with self._database.transaction() as cursor:
-            cursor.execute(
-                """
-                SELECT r.status FROM api.runs r JOIN api.files f ON f.id = r.file_id
-                WHERE f.owner_id = %s AND r.id = %s FOR UPDATE OF r
-                """,
-                (user_id, run_id),
-            )
-            row = cursor.fetchone()
-            if row is None:
-                raise not_found()
-            status = RunStatus(row[0])
-            if status is RunStatus.QUEUED:
-                finish_run(cursor, run_id, RunStatus.CANCELED)
-            elif status is RunStatus.RUNNING:
-                cursor.execute(
-                    "UPDATE api.runs SET cancel_requested = TRUE WHERE id = %s",
-                    (run_id,),
-                )
-            else:
-                raise ApplicationError(
-                    ProblemCode.RUN_FINISHED, "The run has already finished"
-                )
+            cancel_run(cursor, user_id, run_id, _KIND)
             return _get_run(cursor, user_id, run_id)
+
+    def has_finished(self, user_id: UUID, run_id: UUID) -> bool:
+        """Tell whether a run is over. Rendering its pages again reopens it."""
+        with self._database.transaction() as cursor:
+            return run_status(cursor, user_id, run_id, _KIND).is_final
 
     def list_events(
         self, user_id: UUID, run_id: UUID, after: int, limit: int
     ) -> list[RunEvent]:
         """Return the events that follow a sequence number."""
         with self._database.transaction() as cursor:
-            cursor.execute(
-                """
-                SELECT 1 FROM api.runs r JOIN api.files f ON f.id = r.file_id
-                WHERE f.owner_id = %s AND r.id = %s
-                """,
-                (user_id, run_id),
-            )
-            if cursor.fetchone() is None:
-                raise not_found()
-            cursor.execute(
-                """
-                SELECT sequence, created_at, type, step, page, completed_pages,
-                       cached_pages, total_pages, error_code
-                FROM api.run_events WHERE run_id = %s AND sequence > %s
-                ORDER BY sequence LIMIT %s
-                """,
-                (run_id, after, limit),
-            )
-            return [
-                RunEvent(run_id, row[0], event_from_row(row[2:]), row[1])
-                for row in cursor.fetchall()
-            ]
+            return run_events(cursor, user_id, run_id, _KIND, after, limit)
 
     def get_result(self, user_id: UUID, run_id: UUID) -> FinishedResult:
         """Find the PDF of a completed run, or raise while it isn't one.
@@ -221,7 +160,7 @@ class PostgresRunStore:
                        r.result_cache_key, e.content
                 FROM api.runs r JOIN api.files f ON f.id = r.file_id
                     LEFT JOIN api.edited_results e ON e.run_id = r.id
-                WHERE f.owner_id = %s AND r.id = %s
+                WHERE f.owner_id = %s AND r.id = %s AND r.kind = 'translation'
                 """,
                 (user_id, run_id),
             )
@@ -254,7 +193,7 @@ class PostgresRunStore:
                        c.page_count
                 FROM api.runs r JOIN api.files f ON f.id = r.file_id
                     JOIN api.file_contents c ON c.sha256 = f.content_sha256
-                WHERE f.owner_id = %s AND r.id = %s
+                WHERE f.owner_id = %s AND r.id = %s AND r.kind = 'translation'
                 """,
                 (user_id, run_id),
             )
@@ -284,12 +223,13 @@ class PostgresRunStore:
         it ends. Its attempts count anew.
         """
         with self._database.transaction() as cursor:
-            _take_turn(cursor, user_id)
+            take_turn(cursor, user_id)
             cursor.execute(
                 """
                 SELECT r.status, r.result_cache_key
                 FROM api.runs r JOIN api.files f ON f.id = r.file_id
-                WHERE f.owner_id = %s AND r.id = %s FOR UPDATE OF r
+                WHERE f.owner_id = %s AND r.id = %s AND r.kind = 'translation'
+                FOR UPDATE OF r
                 """,
                 (user_id, run_id),
             )
@@ -304,7 +244,7 @@ class PostgresRunStore:
             _require_result(status, rendering=False)
             if row[1] is None:
                 raise _result_unavailable()
-            _check_active_runs(cursor, user_id, max_active)
+            check_active_runs(cursor, user_id, max_active)
             # The new PDF's size is not known yet. It may go over by one PDF.
             if quota.is_full(storage_usage(cursor, user_id)[1]):
                 raise storage_full(quota)
@@ -320,32 +260,6 @@ class PostgresRunStore:
             )
             insert_event(cursor, run_id, EventDetails(RunEventType.RUN_QUEUED))
             return _get_run(cursor, user_id, run_id)
-
-
-def _take_turn(cursor: Cursor, user_id: UUID) -> None:
-    """Make the user's requests take turns.
-
-    Then two can't queue the same work, the limit can't be outrun and the file can't
-    be deleted meanwhile.
-    """
-    cursor.execute("SELECT 1 FROM api.users WHERE id = %s FOR UPDATE", (user_id,))
-
-
-def _check_active_runs(cursor: Cursor, user_id: UUID, max_active: int) -> None:
-    """Raise when the user has as many unfinished runs as allowed."""
-    cursor.execute(
-        """
-        SELECT count(*) FROM api.runs r JOIN api.files f ON f.id = r.file_id
-        WHERE f.owner_id = %s AND r.status IN ('queued', 'running')
-        """,
-        (user_id,),
-    )
-    row = cursor.fetchone()
-    if row is not None and row[0] >= max_active:
-        raise ApplicationError(
-            ProblemCode.TOO_MANY_ACTIVE_RUNS,
-            f"You can have {max_active} unfinished runs at a time",
-        )
 
 
 def _require_result(status: RunStatus, *, rendering: bool) -> None:
@@ -369,34 +283,7 @@ def _get_run(cursor: Cursor, user_id: UUID, run_id: UUID) -> Run:
 
 def _load_runs(cursor: Cursor, user_id: UUID, run_ids: list[UUID]) -> list[Run]:
     """Load the user's runs and the progress of their steps, newest first."""
-    cursor.execute(
-        """
-        SELECT DISTINCT ON (e.run_id, last_step)
-               e.run_id, e.type,
-               -- Queued again, a completed run waits for its rendering step only.
-               CASE e.type WHEN 'run_queued' THEN 'rendering' ELSE e.step END
-                   AS last_step,
-               e.page, e.completed_pages, e.cached_pages, e.total_pages, e.error_code
-        FROM api.run_events e
-        WHERE e.run_id = ANY(%s)
-          AND (e.step IS NOT NULL OR e.type IN ('cache_hit', 'run_queued'))
-          -- Steps of an attempt that another one replaced don't count.
-          AND e.sequence > (
-              SELECT COALESCE(MAX(a.sequence), 0) FROM api.run_events a
-              WHERE a.run_id = e.run_id AND a.type IN ('run_started', 'run_retried')
-          )
-        ORDER BY e.run_id, last_step, e.sequence DESC
-        """,
-        (run_ids,),
-    )
-    last_events: defaultdict[UUID, dict[RunStepName, EventDetails]] = defaultdict(dict)
-    cache_hits: dict[UUID, EventDetails] = {}
-    for row in cursor.fetchall():
-        event = event_from_row(row[1:])
-        if event.step is None:
-            cache_hits[row[0]] = event
-        else:
-            last_events[row[0]][event.step] = event
+    by_step, cache_hits = last_events(cursor, run_ids)
     token_usage = load_run_usage(cursor, user_id, run_ids)
     cursor.execute(
         """
@@ -404,7 +291,8 @@ def _load_runs(cursor: Cursor, user_id: UUID, run_ids: list[UUID]) -> list[Run]:
                r.error_code, r.created_at, r.started_at, r.finished_at, r.rendering,
                r.error_cause
         FROM api.runs r JOIN api.files f ON f.id = r.file_id
-        WHERE f.owner_id = %s AND r.id = ANY(%s) ORDER BY r.id DESC
+        WHERE f.owner_id = %s AND r.id = ANY(%s) AND r.kind = 'translation'
+        ORDER BY r.id DESC
         """,
         (user_id, run_ids),
     )
@@ -417,7 +305,7 @@ def _load_runs(cursor: Cursor, user_id: UUID, run_ids: list[UUID]) -> list[Run]:
             options=options_from_json(row[3]),
             llm=llm_from_json(row[4]),
             steps=step_progress(
-                RunStatus(row[2]), last_events[row[0]], cache_hits.get(row[0])
+                RunStatus(row[2]), by_step[row[0]], cache_hits.get(row[0])
             ),
             cache_hit=row[5],
             error=None if row[6] is None else RunError(row[6]),

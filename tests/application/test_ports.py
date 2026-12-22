@@ -4,12 +4,16 @@ from collections.abc import Mapping
 from uuid import UUID
 
 from translate_pdf_api.application import ports
-from translate_pdf_api.domain.llm import LlmProvider, LlmSettings
+from translate_pdf_api.domain.llm import LlmProvider, LlmSettings, LlmStepSettings
 from translate_pdf_api.domain.run import (
     RunError,
     RunErrorCause,
     RunEventType,
     RunOptions,
+)
+from translate_pdf_api.domain.text_extraction import (
+    ExtractedPage,
+    TextExtractionOptions,
 )
 
 from ..support.models import ModelTestCase, signatures_of
@@ -59,6 +63,7 @@ _METHODS = {
         "move_file",
     ],
     "PdfInspector": ["count_pages", "draw_thumbnail"],
+    "EventSource": ["has_finished", "list_events"],
     "PdfTools": ["run"],
     "RunStore": [
         "create_run",
@@ -67,10 +72,16 @@ _METHODS = {
         "latest_runs",
         "translated_pages",
         "request_cancel",
-        "list_events",
         "get_result",
         "get_editable",
         "request_render",
+    ],
+    "TextExtractionStore": [
+        "create_extraction",
+        "get_extraction",
+        "list_extractions",
+        "request_cancel",
+        "list_pages",
     ],
     "TokenUsageStore": ["recent_usage"],
     "EditStore": ["load_edits", "save_edit", "delete_edit", "delete_unused"],
@@ -88,13 +99,14 @@ _METHODS = {
         "release",
         "add_event",
         "complete",
+        "complete_extraction",
         "load_render_input",
         "complete_render",
         "fail",
         "cancel",
     ],
     "RecoveryStore": ["recover"],
-    "Translator": ["translate", "render"],
+    "Translator": ["translate", "render", "extract_text"],
     "Clock": ["__call__"],
 }
 
@@ -118,6 +130,12 @@ _PARAMETERS = {
     ],
     ("ExecutionStore", "add_event"): ["claim", "event", "usage"],
     ("ExecutionStore", "complete"): ["claim", "cache_key", "sdk_run_id", "cache_hit"],
+    ("ExecutionStore", "complete_extraction"): [
+        "claim",
+        "pages",
+        "sdk_run_id",
+        "cache_hit",
+    ],
     ("ExecutionStore", "fail"): ["claim", "error", "cause"],
     ("RunStore", "request_render"): [
         "user_id",
@@ -126,9 +144,17 @@ _PARAMETERS = {
         "max_active",
         "quota",
     ],
+    ("TextExtractionStore", "create_extraction"): [
+        "user_id",
+        "file_id",
+        "options",
+        "ocr_model",
+        "max_active",
+    ],
     ("EditStore", "save_edit"): ["user_id", "run_id", "block_id", "text"],
     ("Translator", "translate"): ["user_id", "content", "options", "models"],
     ("Translator", "render"): ["user_id", "content", "options", "models", "work"],
+    ("Translator", "extract_text"): ["user_id", "content", "options", "ocr_model"],
 }
 
 
@@ -165,7 +191,9 @@ class PortsTest(ModelTestCase):
             ports.LlmStore,
             ports.FileStore,
             ports.FolderStore,
+            ports.EventSource,
             ports.RunStore,
+            ports.TextExtractionStore,
             ports.TokenUsageStore,
         ):
             for name, signature in signatures_of(port).items():
@@ -222,6 +250,29 @@ class PortsTest(ModelTestCase):
         self.assert_dataclass(
             ports.UnsentEvent,
             {"run_id": UUID, "sequence": int, "type": RunEventType},
+        )
+        self.assert_dataclass(
+            ports.RunClaim,
+            {"run_id": UUID, "attempt": int, "user_id": UUID, "file_id": UUID},
+        )
+        self.assert_dataclass(
+            ports.ExtractionClaim,
+            {
+                "run_id": UUID,
+                "attempt": int,
+                "user_id": UUID,
+                "file_id": UUID,
+                "options": TextExtractionOptions,
+                "ocr_model": LlmStepSettings | None,
+            },
+        )
+        self.assert_dataclass(
+            ports.ExtractionFinished,
+            {
+                "pages": tuple[ExtractedPage, ...],
+                "sdk_run_id": int,
+                "cache_hit": bool,
+            },
         )
         self.assert_dataclass(
             ports.Claim,

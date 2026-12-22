@@ -2,8 +2,9 @@
 
 from collections.abc import Iterator
 from datetime import datetime
-from uuid import UUID
+from uuid import UUID, uuid7
 
+from translate_pdf_api.domain.errors import ApplicationError, ProblemCode
 from translate_pdf_api.domain.file import (
     MAX_FILES,
     MAX_NAME_LENGTH,
@@ -19,6 +20,7 @@ from translate_pdf_api.domain.file import (
     resolve_range,
 )
 
+from ..support.factories import NOW
 from ..support.models import ModelTestCase
 
 
@@ -82,6 +84,25 @@ class FileModelsTest(ModelTestCase):
     def test_thumbnail_limit(self) -> None:
         """The largest picture that is kept."""
         self.assertEqual(MAX_THUMBNAIL_BYTES, 4 * 1024 * 1024)
+
+
+class PagesTest(ModelTestCase):
+    """Which pages of a file can be asked for."""
+
+    def test_check_pages(self) -> None:
+        """All of them, or some up to the last one."""
+        file = StoredFile(uuid7(), "a.pdf", 10, 3, NOW)
+
+        for pages in (None, (3,), (1, 2, 3)):
+            with self.subTest(pages=pages):
+                file.check_pages(pages)
+        with self.assertRaises(ApplicationError) as caught:
+            file.check_pages((4, 1))
+        self.assertEqual(caught.exception.code, ProblemCode.PAGE_OUT_OF_RANGE)
+        self.assertEqual(
+            [(error.field, error.message) for error in caught.exception.errors],
+            [("pages", "The PDF has 3 pages")],
+        )
 
 
 class StorageQuotaTest(ModelTestCase):

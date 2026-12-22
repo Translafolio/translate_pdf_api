@@ -19,6 +19,7 @@ from translate_pdf_api.application.glossary import Glossary
 from translate_pdf_api.application.live import LiveRuns
 from translate_pdf_api.application.llm import LlmConfiguration
 from translate_pdf_api.application.runs import Runs
+from translate_pdf_api.application.text_extractions import TextExtractions
 from translate_pdf_api.application.token_usage import TokenUsageReport
 from translate_pdf_api.application.tools import Tools
 from translate_pdf_api.domain.user import Session
@@ -45,6 +46,7 @@ class ApiTestCase(unittest.TestCase):
         self.live: Mock = create_autospec(LiveRuns, instance=True)
         self.glossary: Mock = create_autospec(Glossary, instance=True)
         self.editing: Mock = create_autospec(TextEditing, instance=True)
+        self.text_extractions: Mock = create_autospec(TextExtractions, instance=True)
         self.tools: Mock = create_autospec(Tools, instance=True)
         self.is_healthy = Mock(return_value=True)
         self.app = create_app()
@@ -58,6 +60,7 @@ class ApiTestCase(unittest.TestCase):
             live=self.live,
             glossary=self.glossary,
             editing=self.editing,
+            text_extractions=self.text_extractions,
             tools=self.tools,
             is_healthy=self.is_healthy,
             max_upload_bytes=MAX_UPLOAD_BYTES,

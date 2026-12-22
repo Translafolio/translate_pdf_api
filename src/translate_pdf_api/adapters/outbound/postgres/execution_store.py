@@ -5,18 +5,30 @@ from datetime import timedelta
 from uuid import UUID
 
 from psycopg2.extensions import cursor as Cursor
+from psycopg2.extras import execute_values
 
-from ....application.ports import Claim, Recovered, RenderJob, RunLost
+from ....application.ports import (
+    AnyClaim,
+    Claim,
+    ExtractionClaim,
+    Recovered,
+    RenderJob,
+    RunClaim,
+    RunLost,
+)
 from ....domain.run import (
     MAX_RUN_ATTEMPTS,
     EventDetails,
     RunError,
     RunErrorCause,
     RunEventType,
+    RunKind,
     RunStatus,
 )
+from ....domain.text_extraction import ExtractedPage
 from ....domain.token_usage import TokenUsage
 from .database import Database
+from .extraction_rows import extraction_options_from_json, ocr_model_from_json
 from .run_rows import (
     end_rendering,
     finish_run,
@@ -36,7 +48,7 @@ class PostgresExecutionStore:
     def __init__(self, database: Database) -> None:
         self._database = database
 
-    def claim(self, run_id: UUID) -> Claim | None:
+    def claim(self, run_id: UUID) -> AnyClaim | None:
         """Start an attempt of a queued run, or return None when it isn't queued.
 
         Messages may arrive twice, so one for a running run is ignored. If its worker
@@ -46,7 +58,8 @@ class PostgresExecutionStore:
             cursor.execute(
                 """
                 SELECT r.attempts, f.owner_id, r.file_id, r.options, r.llm_settings,
-                       r.rendering, r.render_pages, r.result_cache_key
+                       r.rendering, r.render_pages, r.result_cache_key,
+                       r.kind
                 FROM api.runs r JOIN api.files f ON f.id = r.file_id
                 WHERE r.id = %s AND r.status = 'queued' FOR UPDATE OF r
                 """,
@@ -83,6 +96,15 @@ class PostgresExecutionStore:
                         else RunEventType.RUN_STARTED
                     ),
                 )
+            if RunKind(row[8]) is RunKind.TEXT_EXTRACTION:
+                return ExtractionClaim(
+                    run_id=run_id,
+                    attempt=attempts + 1,
+                    user_id=row[1],
+                    file_id=row[2],
+                    options=extraction_options_from_json(row[3]),
+                    ocr_model=ocr_model_from_json(row[4]),
+                )
             return Claim(
                 run_id=run_id,
                 attempt=attempts + 1,
@@ -93,7 +115,7 @@ class PostgresExecutionStore:
                 render=render,
             )
 
-    def heartbeat(self, claim: Claim) -> bool:
+    def heartbeat(self, claim: RunClaim) -> bool:
         """Note that the worker is alive, and tell whether the user asked to cancel."""
         with self._database.transaction() as cursor:
             cancel_requested = _lock(cursor, claim)
@@ -103,7 +125,7 @@ class PostgresExecutionStore:
             )
             return cancel_requested
 
-    def release(self, claim: Claim) -> None:
+    def release(self, claim: RunClaim) -> None:
         """Queue the run again, without counting this attempt."""
         with self._database.transaction() as cursor:
             if _lock(cursor, claim):
@@ -154,7 +176,7 @@ class PostgresExecutionStore:
             return Recovered(runs=len(lost), jobs=cursor.rowcount)
 
     def add_event(
-        self, claim: Claim, event: EventDetails, usage: Sequence[TokenUsage] = ()
+        self, claim: RunClaim, event: EventDetails, usage: Sequence[TokenUsage] = ()
     ) -> bool:
         """Save an event and what was used, and tell whether the user asked to cancel."""
         with self._database.transaction() as cursor:
@@ -183,6 +205,35 @@ class PostgresExecutionStore:
                 WHERE id = %s
                 """,
                 (cache_key, sdk_run_id, cache_hit, claim.run_id),
+            )
+            insert_event(
+                cursor, claim.run_id, EventDetails(RunEventType.RUN_COMPLETED)
+            )
+
+    def complete_extraction(
+        self,
+        claim: ExtractionClaim,
+        pages: Sequence[ExtractedPage],
+        sdk_run_id: int,
+        *,
+        cache_hit: bool,
+    ) -> None:
+        """Keep the text of the pages, and finish the extraction."""
+        with self._database.transaction() as cursor:
+            _lock(cursor, claim)
+            execute_values(
+                cursor,
+                "INSERT INTO api.extracted_pages (run_id, page, text) VALUES %s",
+                [(claim.run_id, page.page, _storable(page.text)) for page in pages],
+            )
+            cursor.execute(
+                """
+                UPDATE api.runs SET
+                    status = 'completed', finished_at = CURRENT_TIMESTAMP,
+                    sdk_run_id = %s, cache_hit = %s
+                WHERE id = %s
+                """,
+                (sdk_run_id, cache_hit, claim.run_id),
             )
             insert_event(
                 cursor, claim.run_id, EventDetails(RunEventType.RUN_COMPLETED)
@@ -219,21 +270,21 @@ class PostgresExecutionStore:
             end_rendering(cursor, claim.run_id)
 
     def fail(
-        self, claim: Claim, error: RunError, cause: RunErrorCause | None = None
+        self, claim: RunClaim, error: RunError, cause: RunErrorCause | None = None
     ) -> None:
         """Finish a run that can't be completed, or a rendering, which keeps the result."""
         with self._database.transaction() as cursor:
             _lock(cursor, claim)
             finish_run(cursor, claim.run_id, RunStatus.FAILED, error, cause)
 
-    def cancel(self, claim: Claim) -> None:
+    def cancel(self, claim: RunClaim) -> None:
         """Finish a run that the user canceled, or a rendering, which keeps the result."""
         with self._database.transaction() as cursor:
             _lock(cursor, claim)
             finish_run(cursor, claim.run_id, RunStatus.CANCELED)
 
 
-def _lock(cursor: Cursor, claim: Claim) -> bool:
+def _lock(cursor: Cursor, claim: RunClaim) -> bool:
     """Lock the run and return its cancel flag, or raise RunLost."""
     cursor.execute(
         """
@@ -253,3 +304,7 @@ def _requeue(cursor: Cursor, run_id: UUID) -> None:
     cursor.execute("UPDATE api.runs SET status = 'queued' WHERE id = %s", (run_id,))
     insert_event(cursor, run_id, EventDetails(RunEventType.RUN_QUEUED))
 
+
+def _storable(text: str) -> str:
+    """Leave out what a PDF's text can hold but PostgreSQL can't: NUL and surrogates."""
+    return text.replace("\0", "").encode("utf-8", "ignore").decode("utf-8")

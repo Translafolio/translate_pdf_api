@@ -14,6 +14,8 @@ from translate_pdf_api.application.ports import (
     Claim,
     EndpointPolicy,
     ExecutionStore,
+    ExtractionClaim,
+    ExtractionFinished,
     FileStore,
     KeyCipher,
     KeyUnreadable,
@@ -38,11 +40,16 @@ from translate_pdf_api.domain.llm import (
 )
 from translate_pdf_api.domain.run import (
     EventDetails,
+    OcrEngine,
     RunError,
     RunErrorCause,
     RunEventType,
     RunOptions,
     RunStepName,
+)
+from translate_pdf_api.domain.text_extraction import (
+    ExtractedPage,
+    TextExtractionOptions,
 )
 from translate_pdf_api.domain.token_usage import (
     StepTokens,
@@ -124,6 +131,35 @@ class ScriptedTranslator:
         for update in self._updates:
             if not isinstance(update, TranslationFinished):
                 yield update
+        if self._failure is not None:
+            raise self._failure
+
+
+class ExtractingTranslator:
+    """Report the given updates of a text extraction, and remember the calls."""
+
+    def __init__(
+        self,
+        *updates: EventDetails | ExtractionFinished,
+        failure: Exception | None = None,
+    ) -> None:
+        self._updates = updates
+        self._failure = failure
+        self.calls: list[
+            tuple[UUID, bytes, TextExtractionOptions, ModelAccess | None]
+        ] = []
+
+    async def extract_text(
+        self,
+        user_id: UUID,
+        content: bytes,
+        options: TextExtractionOptions,
+        ocr_model: ModelAccess | None,
+    ) -> AsyncGenerator[EventDetails | ExtractionFinished]:
+        """Remember the call, then report or fail."""
+        self.calls.append((user_id, content, options, ocr_model))
+        for update in self._updates:
+            yield update
         if self._failure is not None:
             raise self._failure
 
@@ -591,3 +627,108 @@ class RenderOutcomeTest(OutcomeTestCase):
 
         self._assert_failed(RunError.RENDERING_FAILED, RunErrorCause.MODEL_NOT_FOUND)
         self.runs.complete_render.assert_not_called()
+
+
+class ExtractionOutcomeTest(OutcomeTestCase):
+    """How a text extraction can end."""
+
+    def setUp(self) -> None:
+        """A claim whose model has a credential."""
+        super().setUp()
+        self.model = self.claim.llm.default
+        self.finished = ExtractionFinished((ExtractedPage(1, "text"),), 7, True)
+        self.translator = ExtractingTranslator(self.finished)
+        self.claim = self._extraction(self.model)
+
+    def _extraction(self, model: LlmStepSettings | None) -> ExtractionClaim:
+        options = TextExtractionOptions("eng", ocr_engine=OcrEngine.LLM_OCR)
+        return ExtractionClaim(uuid7(), 1, uuid7(), uuid7(), options, model)
+
+    async def test_saves_events_and_completes(self) -> None:
+        """The text is saved with the end, and only the OCR model is opened."""
+        counts = TokenCounts(10, 5, 1, 0)
+        progress = EventDetails(
+            RunEventType.STEP_COMPLETED,
+            RunStepName.OCR,
+            tokens_so_far=(StepTokens(LlmStep.OCR, counts),),
+        )
+        self.translator = ExtractingTranslator(progress, self.finished)
+
+        await self._executor().execute(self.claim)
+
+        self.runs.add_event.assert_called_once_with(
+            self.claim,
+            progress,
+            (TokenUsage(LlmStep.OCR, LlmProvider.OPENAI, "model", counts),),
+        )
+        self.runs.complete_extraction.assert_called_once_with(
+            self.claim, self.finished.pages, 7, cache_hit=True
+        )
+        self.runs.complete.assert_not_called()
+        self.assertEqual(self.messenger.events_saved.call_count, 2)
+        self.llm.load_credentials.assert_called_once_with(
+            self.claim.user_id, {self.model.credential_id}
+        )
+        access = ModelAccess(
+            "openai/model",
+            "https://llm.example.com",
+            True,
+            "plain",
+            None,
+            None,
+            LlmProvider.OPENAI,
+            "model",
+        )
+        self.assertEqual(
+            self.translator.calls,
+            [
+                (
+                    self.claim.user_id,
+                    self.files.load_content.return_value,
+                    self.claim.options,
+                    access,
+                )
+            ],
+        )
+
+    async def test_without_a_model(self) -> None:
+        """No credential is read."""
+        self.claim = self._extraction(None)
+
+        await self._executor().execute(self.claim)
+
+        self.assertIsNone(self.translator.calls[0][3])
+        self.llm.load_credentials.assert_not_called()
+        self.runs.complete_extraction.assert_called_once()
+
+    async def test_deleted_credential(self) -> None:
+        """Gone since the extraction was queued, as for a translation."""
+        self.llm.load_credentials.return_value = {}
+
+        await self._executor().execute(self.claim)
+
+        self._assert_failed(RunError.CREDENTIAL_UNAVAILABLE)
+        self.assertEqual(self.translator.calls, [])
+
+    async def test_failed_because_of_the_provider(self) -> None:
+        """With the errors of the OCR step of a translation."""
+        cause = RunErrorCause.PROVIDER_AUTH_FAILED
+        self.translator = ExtractingTranslator(
+            failure=TranslationFailed(RunError.OCR_FAILED, cause)
+        )
+
+        await self._executor().execute(self.claim)
+
+        self._assert_failed(RunError.OCR_FAILED, cause)
+        self.runs.complete_extraction.assert_not_called()
+
+    async def test_canceled(self) -> None:
+        """Noticed with an event."""
+        self.runs.add_event.return_value = True
+        progress = EventDetails(RunEventType.STEP_STARTED, RunStepName.OCR)
+        self.translator = ExtractingTranslator(progress, self.finished)
+
+        await self._executor().execute(self.claim)
+
+        self.runs.cancel.assert_called_once_with(self.claim)
+        self.runs.complete_extraction.assert_not_called()

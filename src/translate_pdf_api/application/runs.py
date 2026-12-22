@@ -1,9 +1,9 @@
-"""Runs, as the user who starts them sees them."""
+"""Translation runs, as the user who starts them sees them."""
 
 from pathlib import PurePath
 from uuid import UUID
 
-from ..domain.errors import ApplicationError, FieldError, ProblemCode
+from ..domain.errors import ApplicationError, ProblemCode
 from ..domain.file import Download
 from ..domain.llm import LlmSettings
 from ..domain.run import MAX_ACTIVE_RUNS, Run, RunEvent, RunOptions
@@ -42,12 +42,7 @@ class Runs:
         file = self._files.get_file(user_id, file_id)
         self._glossary.check_language("source_language", options.source_language)
         self._glossary.check_language("target_language", options.target_language)
-        if options.pages is not None and max(options.pages) > file.page_count:
-            raise ApplicationError(
-                ProblemCode.PAGE_OUT_OF_RANGE,
-                "The PDF does not have all of these pages",
-                errors=(FieldError("pages", f"The PDF has {file.page_count} pages"),),
-            )
+        file.check_pages(options.pages)
         settings = self._llm.settings_for_run(user_id, llm)
         run, is_new = self._store.create_run(
             user_id, file_id, options, settings, MAX_ACTIVE_RUNS

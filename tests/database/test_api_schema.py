@@ -20,6 +20,7 @@ from translate_pdf_api.domain.llm import LlmProvider, LlmStep
 from translate_pdf_api.domain.run import (
     RunErrorCause,
     RunEventType,
+    RunKind,
     RunStatus,
     RunStepName,
 )
@@ -299,6 +300,7 @@ class ShapeTest(DatabaseTestCase):
         cases = {
             "llm_provider": [value.value for value in LlmProvider],
             "llm_step": ["default", *(value.value for value in LlmStep)],
+            "run_kind": [value.value for value in RunKind],
             "run_status": [value.value for value in RunStatus],
             "run_event_type": [value.value for value in RunEventType],
             "run_step": [value.value for value in RunStepName],
@@ -407,6 +409,11 @@ class ConstraintTest(DatabaseTestCase):
             cursor.execute(
                 "INSERT INTO api.edited_results (run_id, content) VALUES (%s, %s)",
                 (run_id, b"%PDF-edited"),
+            )
+            cursor.execute(
+                "INSERT INTO api.extracted_pages (run_id, page, text)"
+                " VALUES (%s, 1, '')",
+                (run_id,),
             )
             cursor.execute(
                 "INSERT INTO api.llm_settings (user_id, step, credential_id, model)"
@@ -581,6 +588,11 @@ class ConstraintTest(DatabaseTestCase):
                 "chk_run_render_pages": "render_pages = '{1}'",
             },
         )
+        # Only translations have a result and can be rendered again.
+        for change in ("rendering = TRUE, cache_hit = FALSE", "result_cache_key = 'a'"):
+            self.assert_violates(
+                "runs", {"chk_run_kind": f"kind = 'text_extraction', {change}"}
+            )
         for pages in ("{}", "{0}", "{1501}", "{1,NULL}"):
             with self.subTest(pages=pages):
                 with self.assertRaises(CheckViolation) as caught, self.admin() as cursor:
@@ -605,6 +617,13 @@ class ConstraintTest(DatabaseTestCase):
         with self.admin() as cursor:
             cursor.execute("SELECT size_bytes FROM api.edited_results")
             self.assertEqual(cursor.fetchone(), (len(b"%PDF-edited"),))
+
+    def test_extracted_pages(self) -> None:
+        """Pages that a file can have."""
+        for page in (0, 1501):
+            self.assert_violates(
+                "extracted_pages", {"chk_extracted_page": f"page = {page}"}
+            )
 
     def test_events(self) -> None:
         """Steps and pages only where they belong."""
