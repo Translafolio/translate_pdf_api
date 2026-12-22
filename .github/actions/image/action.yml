@@ -39,4 +39,6 @@ runs:
         tags: ${{ steps.meta.outputs.tags }}
         labels: ${{ steps.meta.outputs.labels }}
         cache-from: type=gha
-        cache-to: type=gha,mode=max
+        # GitHub lets a pull request merged into main read the cache but not write it.
+        # That must not fail the release.
+        cache-to: type=gha,mode=max,ignore-error=true

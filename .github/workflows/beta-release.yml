@@ -57,7 +57,7 @@ jobs:
       - name: Set beta version
         id: beta
         env:
-          GIT_TOKEN: ${{ secrets.VERSION_BUMP_TOKEN || github.token }}
+          GIT_TOKEN: ${{ github.token }}
           # The branch type of the merged pull request picks the version bump.
           PR_HEAD_REF: ${{ github.event.pull_request.head.ref || inputs.branch }}
         run: bash .github/scripts/version.sh beta
@@ -68,7 +68,7 @@ jobs:
         with:
           tags: type=raw,value=beta
 
-      # The commit only gets pull request checks when VERSION_BUMP_TOKEN is set:
+      # The commit only gets pull request checks when VERSION_BUMP_TOKEN_API is set:
       # pushes made with the default token do not start new workflow runs.
       - name: Push beta version to develop
         if: steps.beta.outputs.changed == 'true'
