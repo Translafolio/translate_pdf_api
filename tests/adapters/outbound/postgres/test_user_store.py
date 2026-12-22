@@ -6,6 +6,12 @@ from uuid import uuid7
 
 from psycopg2.extensions import connection as Connection
 
+from translate_pdf_api.adapters.outbound.postgres.extraction_store import (
+    PostgresTextExtractionStore,
+)
+from translate_pdf_api.adapters.outbound.postgres.folder_store import (
+    PostgresFolderStore,
+)
 from translate_pdf_api.adapters.outbound.postgres.user_store import PostgresUserStore
 from translate_pdf_api.application.ports import UserStore
 from translate_pdf_api.domain.errors import ApplicationError, ProblemCode
@@ -181,10 +187,13 @@ class DeleteUserTest(UserStoreTestCase):
     def test_everything_goes(self) -> None:
         """Shared contents stay while someone else has them."""
         user, other = self.new_user("first"), self.new_user("second")
-        self.new_file(user.id, b"%PDF-own")
+        own = self.new_file(user.id, b"%PDF-own")
         self.new_file(user.id, b"%PDF-shared")
         self.new_file(other.id, b"%PDF-shared")
         self.new_credential(user.id)
+        folders = PostgresFolderStore(self.database)
+        folder = folders.create_folder(user.id, "folder", 10)
+        folders.move_file(user.id, own.id, folder.id)
         self.store.record_login_attempt(
             "first", failed=True, delay=login_delay, memory=_MEMORY
         )
@@ -194,6 +203,7 @@ class DeleteUserTest(UserStoreTestCase):
         for table, left in (
             ("users", 1),
             ("files", 1),
+            ("folders", 0),
             ("file_contents", 1),
             ("llm_credentials", 0),
             ("login_failures", 0),
@@ -215,6 +225,21 @@ class DeleteUserTest(UserStoreTestCase):
         self.assert_code(ProblemCode.RUN_ACTIVE, caught.exception)
         self.assertEqual(self.value("SELECT count(*) FROM api.files"), 1)
         self.delete_cache.assert_not_called()
+
+    def test_text_extractions(self) -> None:
+        """An active one keeps the account, and a finished one goes with its text."""
+        user = self.new_user()
+        file = self.new_file(user.id)
+        self.completed_extraction(user.id, file.id)
+        active = self.new_extraction(user.id, file.id)
+        with self.assertRaises(ApplicationError) as caught:
+            self.store.delete_user(user.id)
+        self.assert_code(ProblemCode.RUN_ACTIVE, caught.exception)
+        PostgresTextExtractionStore(self.database).request_cancel(user.id, active.id)
+
+        self.store.delete_user(user.id)
+
+        self.assertEqual((self.count("runs"), self.count("extracted_pages")), (0, 0))
 
     def test_active_run_of_someone_else(self) -> None:
         """Theirs doesn't keep you from leaving."""

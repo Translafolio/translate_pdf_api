@@ -23,9 +23,9 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true
     runs-on: ubuntu-latest
     steps:
-      # Set the VERSION_BUMP_TOKEN secret to a personal access token when main is
-      # protected, so the stable version commit can be pushed to it. Only the steps
-      # that fetch or push get it, as GIT_TOKEN, never the checks.
+      # Set the VERSION_BUMP_TOKEN_API secret to a personal access token when main is
+      # protected, so the stable version commit can be pushed to it. Only the step
+      # that pushes gets it, as GIT_TOKEN, never the checks.
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -46,7 +46,7 @@ jobs:
       - name: Set stable version
         id: stable
         env:
-          GIT_TOKEN: ${{ secrets.VERSION_BUMP_TOKEN || github.token }}
+          GIT_TOKEN: ${{ github.token }}
         run: bash .github/scripts/version.sh stable
 
       # Nothing is pushed until the image has been built.

@@ -1,0 +1,28 @@
+info:
+  name: "T0040 - Text extraction with full storage"
+  type: folder
+  seq: 41
+
+request:
+  auth: inherit
+  scripts:
+    - type: tests
+      code: |-
+        const status = res.getStatus();
+        test("never 500", () => expect(status, "a 500 is always a bug").to.not.equal(500));
+        if (!req.getHeader("X-QA-Raw")) {
+          test("private response headers", () => {
+            expect(res.getHeader("cache-control")).to.equal("no-store");
+            expect(res.getHeader("x-content-type-options")).to.equal("nosniff");
+            expect(res.getHeader("server")).to.be.undefined;
+          });
+          if (status >= 400) {
+            test("errors are problem+json with exactly the contract's fields", () => {
+              expect(res.getHeader("content-type")).to.contain("application/problem+json");
+              expect(Object.keys(res.getBody()).sort()).to.eql(["code", "errors", "status", "title"]);
+              expect(res.getBody().status).to.equal(status);
+            });
+          }
+        }
+
+docs: "Skipped unless the server runs with MAX_USER_STORAGE_MIB=1 and you pass `--env-var small_quota=true`. A small PDF with more than 1 MiB of text."

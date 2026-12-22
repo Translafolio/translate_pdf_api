@@ -1,0 +1,27 @@
+info:
+  name: "T0040-06 No page has more than 100000 characters (200)"
+  type: http
+  seq: 6
+
+http:
+  method: GET
+  url: "{{base_url}}/text-extractions/{{first}}/pages"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        if (bru.getEnvVar("small_quota") !== "true") { bru.runner.skipRequest(); return; }
+    - type: tests
+      code: "test(\"cut\", () => { const b = res.getBody(); expect(b.length).to.equal(16); expect(b.every((page) => page.text.length <= 100000)).to.equal(true); });"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

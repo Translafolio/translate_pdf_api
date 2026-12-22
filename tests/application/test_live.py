@@ -11,12 +11,12 @@ from uuid import UUID, uuid7
 from translate_pdf_api.application import live
 from translate_pdf_api.application.accounts import Accounts
 from translate_pdf_api.application.live import MAX_STREAMS_PER_USER, LiveRuns
-from translate_pdf_api.application.ports import RunStore
+from translate_pdf_api.application.ports import RunStore, TextExtractionStore
 from translate_pdf_api.domain.errors import ApplicationError, ProblemCode
 from translate_pdf_api.domain.run import RunEvent, RunEventType
 from translate_pdf_api.domain.user import Session
 
-from ..support.factories import NOW, event, run
+from ..support.factories import NOW, event
 
 _STARTED = event(1, RunEventType.RUN_STARTED)
 _DONE = event(2, RunEventType.RUN_COMPLETED)
@@ -45,11 +45,14 @@ class LiveRunsTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         """Replace the store, the accounts and the feed."""
         self.store = Mock(spec=RunStore)
-        self.store.get_run.return_value = run()
+        self.store.has_finished.return_value = False
+        self.extractions = Mock(spec=TextExtractionStore)
         self.accounts = Mock(spec=Accounts)
         self.accounts.is_active.return_value = True
         self.feed = FakeFeed()
-        self.live = LiveRuns(self.store, self.accounts, self.feed)
+        self.live = LiveRuns(
+            self.store, self.extractions, self.accounts, self.feed
+        )
         self.session = Session(uuid7(), b"hash", NOW)
         self.run_id = uuid7()
 
@@ -65,21 +68,30 @@ class LiveRunsTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_ends_with_the_run(self) -> None:
         """The last event closes the stream and frees the signal."""
-        self._events([_STARTED, _DONE, replace(_STARTED, sequence=3)])
+        self._events([_STARTED, _DONE])
 
         self.assertEqual(await self._all(), [_STARTED, _DONE])
 
         self.assertEqual(self.feed.news, [])
-        self.store.get_run.assert_called_with(self.session.user_id, self.run_id)
+        self.store.has_finished.assert_called_with(self.session.user_id, self.run_id)
+
+    async def test_goes_on_with_a_rendering_after_the_end(self) -> None:
+        """Pages rendered again add events after the end, up to their own end."""
+        queued = event(3, RunEventType.RUN_QUEUED)
+        rendered = replace(_DONE, sequence=4)
+        self._events([_STARTED, _DONE, queued], [rendered])
+
+        self.assertEqual(await self._all(), [_STARTED, _DONE, queued, rendered])
 
     async def test_reads_on_after_a_batch(self) -> None:
-        """Each read starts after the last event."""
+        """Each read starts after the last event, and one more read ends it."""
         self._events([_STARTED], [_DONE])
 
         await self._all()
 
         self.assertEqual(
-            [call.args[2] for call in self.store.list_events.call_args_list], [0, 1]
+            [call.args[2] for call in self.store.list_events.call_args_list],
+            [0, 1, 2],
         )
 
     async def test_waits_for_news_and_keeps_alive(self) -> None:
@@ -96,7 +108,7 @@ class LiveRunsTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_client_that_had_the_last_event(self) -> None:
         """A finished run without news ends the stream after one more read."""
-        self.store.get_run.return_value = run(finished=True)
+        self.store.has_finished.return_value = True
         self._events([])
 
         self.assertEqual(await self._all(), [])
@@ -146,3 +158,43 @@ class LiveRunsTest(unittest.IsolatedAsyncioTestCase):
         for stream in streams:
             await stream.aclose()
         self.assertEqual(self.feed.news, [])
+
+    async def test_text_extraction(self) -> None:
+        """The same stream, with the events of an extraction."""
+        self.extractions.list_events.side_effect = [[_STARTED, _DONE], []]
+
+        async with asyncio.timeout(5):
+            stream = await self.live.follow_extraction(self.session, self.run_id, 0)
+            events = [item async for item in stream]
+
+        self.assertEqual(events, [_STARTED, _DONE])
+        self.extractions.has_finished.assert_called_once_with(
+            self.session.user_id, self.run_id
+        )
+        self.assertEqual(self.store.mock_calls, [])
+
+    async def test_unknown(self) -> None:
+        """A run of another kind or user is refused before the stream starts."""
+        missing = ApplicationError(ProblemCode.NOT_FOUND, "Not found")
+        self.store.has_finished.side_effect = missing
+        self.extractions.has_finished.side_effect = missing
+
+        for follow in (self.live.follow, self.live.follow_extraction):
+            with self.subTest(follow=follow.__name__):
+                with self.assertRaises(ApplicationError) as caught:
+                    await follow(self.session, self.run_id, 0)
+                self.assertEqual(caught.exception.code, ProblemCode.NOT_FOUND)
+
+    async def test_limit_counts_both_kinds(self) -> None:
+        """Streams of runs leave less room for those of extractions."""
+        self.store.list_events.return_value = [_STARTED]
+        streams = [await self._follow() for _ in range(MAX_STREAMS_PER_USER)]
+        for stream in streams:
+            await anext(stream)
+
+        with self.assertRaises(ApplicationError) as caught:
+            await self.live.follow_extraction(self.session, self.run_id, 0)
+
+        self.assertEqual(caught.exception.code, ProblemCode.TOO_MANY_STREAMS)
+        for stream in streams:
+            await stream.aclose()

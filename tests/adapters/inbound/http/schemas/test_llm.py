@@ -5,11 +5,13 @@ from uuid import uuid7
 from translate_pdf_api.adapters.inbound.http.schemas.llm import (
     CredentialBody,
     CredentialInputBody,
+    KnownModelBody,
     SettingsBody,
     StepSettingsBody,
 )
 from translate_pdf_api.domain.llm import (
     CredentialInput,
+    KnownModel,
     LlmProvider,
     LlmSettings,
     LlmStep,
@@ -147,3 +149,24 @@ class SettingsBodyTest(SchemaTestCase):
             with self.subTest(settings=settings):
                 body = SettingsBody.from_domain(settings)
                 self.assertEqual(body.to_domain(), settings)
+
+
+class KnownModelBodyTest(SchemaTestCase):
+    """A suggestion from the catalogue."""
+
+    def test_from_domain(self) -> None:
+        """Every field, and sizes the catalogue does not say."""
+        for context, output in ((128_000, 16_384), (None, None)):
+            with self.subTest(context=context):
+                body = KnownModelBody.from_domain(
+                    KnownModel("gpt-4o-mini", True, context, output)
+                )
+                self.assertEqual(
+                    body.model_dump(),
+                    {
+                        "id": "gpt-4o-mini",
+                        "supports_vision": True,
+                        "context_window_tokens": context,
+                        "max_output_tokens": output,
+                    },
+                )

@@ -92,7 +92,9 @@ class PasswordBodiesTest(SchemaTestCase):
     def test_login(self) -> None:
         """A name and a password."""
         base = {"username": "a", "password": "b"}
-        self.assert_fields(LoginBody, ["username", "password"], {})
+        self.assert_fields(LoginBody, ["username", "password"], {"remember_me": False})
+        self.assert_accepts(LoginBody, base, "remember_me", True, False)
+        self.assert_refuses(LoginBody, base, "remember_me", "true", 1, None)
         for field, longest in (("username", 64), ("password", 128)):
             self.assert_accepts(LoginBody, base, field, "a" * longest)
             self.assert_refuses(

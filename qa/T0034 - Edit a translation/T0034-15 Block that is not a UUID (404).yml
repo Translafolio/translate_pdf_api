@@ -1,0 +1,30 @@
+info:
+  name: "T0034-15 Block that is not a UUID (404)"
+  type: http
+  seq: 15
+
+http:
+  method: PUT
+  url: "{{base_url}}/runs/{{run}}/pages/1/blocks/x/edit"
+  body:
+    type: json
+    data: |-
+      {
+        "translated_text": "hola"
+      }
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "404"
+    - expression: res.body.code
+      operator: eq
+      value: "not_found"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

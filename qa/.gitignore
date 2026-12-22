@@ -9,6 +9,8 @@ node_modules
 Thumbs.db
 # Built by fixtures/make_fixtures.py for each run, and deleted after it
 *.pdf
+*.png
+*.jpg
 
 # Reports of qa/run.sh
 results/

@@ -1,0 +1,26 @@
+info:
+  name: "T0034-35 B undoes A's edit (404)"
+  type: http
+  seq: 35
+
+http:
+  method: DELETE
+  url: "{{base_url}}/runs/{{run}}/pages/1/blocks/00000000-0000-0000-0000-000000000000/edit"
+  auth:
+    type: bearer
+    token: "{{b}}"
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "404"
+    - expression: res.body.code
+      operator: eq
+      value: "not_found"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

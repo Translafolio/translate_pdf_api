@@ -1,0 +1,21 @@
+info:
+  name: "T0034-24 It still has a result (200)"
+  type: http
+  seq: 24
+
+http:
+  method: GET
+  url: "{{base_url}}/runs/{{run}}/result"
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

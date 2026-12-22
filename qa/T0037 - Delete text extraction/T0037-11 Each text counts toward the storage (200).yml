@@ -1,0 +1,45 @@
+info:
+  name: "T0037-11 Each text counts toward the storage (200)"
+  type: http
+  seq: 11
+
+http:
+  method: GET
+  url: "{{base_url}}/users/me/usage"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        const base = bru.getEnvVar("base_url");
+        const call = async (method, path, o = {}) => {
+          const headers = { ...(o.headers || {}) };
+          if (o.token) headers.authorization = "Bearer " + o.token;
+          if (o.json !== undefined) headers["content-type"] = "application/json";
+          const data = o.json !== undefined ? JSON.stringify(o.json) : o.data;
+          try {
+            const r = await bru.sendRequest({ method, url: base + path, headers, data, timeout: o.timeout || 30000 });
+            return { status: r.status, body: r.data };
+          } catch (e) {
+            return { status: e.status || 0 };
+          }
+        };
+        const count = (list, status) => list.filter((r) => r.status === status).length;
+        const pages = await call("GET", "/text-extractions/" + bru.getVar("first") + "/pages", { token: bru.getVar("token") });
+        bru.setVar("text_bytes", pages.body.reduce((sum, page) => sum + Buffer.byteLength(page.text, "utf8"), 0));
+    - type: tests
+      code: |-
+        test("both texts, in bytes", () => { const b = res.getBody(); const one = bru.getVar("text_bytes"); expect(one).to.be.above(0);
+          expect(b.extracted_bytes).to.equal(2 * one);
+          expect(b.used_bytes).to.equal(bru.getVar("files_bytes") + 2 * one); });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

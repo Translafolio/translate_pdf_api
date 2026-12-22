@@ -1,0 +1,53 @@
+info:
+  name: "T0039-07 B gets a picture while A's page is drawn (200)"
+  type: http
+  seq: 7
+
+http:
+  method: GET
+  url: "{{base_url}}/health"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        const base = bru.getEnvVar("base_url");
+        const call = async (method, path, o = {}) => {
+          const headers = { ...(o.headers || {}) };
+          if (o.token) headers.authorization = "Bearer " + o.token;
+          if (o.json !== undefined) headers["content-type"] = "application/json";
+          const data = o.json !== undefined ? JSON.stringify(o.json) : o.data;
+          try {
+            const r = await bru.sendRequest({ method, url: base + path, headers, data, timeout: o.timeout || 30000 });
+            return { status: r.status, body: r.data };
+          } catch (e) {
+            return { status: e.status || 0 };
+          }
+        };
+        const count = (list, status) => list.filter((r) => r.status === status).length;
+        const ask = async (id, token) => {
+          const start = Date.now();
+          const r = await call("GET", "/files/" + id + "/thumbnail", { token, timeout: 120000 });
+          return { status: r.status, ms: Date.now() - start };
+        };
+        const slow = Promise.all([1, 2, 3].map(() => ask(bru.getVar("slow_page"), bru.getVar("token"))));
+        await bru.sleep(1500);
+        bru.setVar("b_answer", await ask(bru.getVar("fast"), bru.getVar("b")));
+        bru.setVar("a_answers", await slow);
+        bru.setVar("again", await ask(bru.getVar("slow_page"), bru.getVar("token")));
+    - type: tests
+      code: |-
+        test("B does not wait for A", () => { const b = bru.getVar("b_answer"); expect(b.status).to.equal(200); expect(b.ms).to.be.below(8000); });
+        test("A's page was slow and can't be drawn", () => { const a = bru.getVar("a_answers"); expect(a.map((x) => x.status)).to.eql([404, 404, 404]); expect(Math.max(...a.map((x) => x.ms))).to.be.above(10000); });
+        test("it is not tried again", () => { const r = bru.getVar("again"); expect(r.status).to.equal(404); expect(r.ms).to.be.below(2000); });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 180000
+  followRedirects: false
+  maxRedirects: 0

@@ -2,7 +2,7 @@
 
 from uuid import uuid7
 
-from translate_pdf_api.domain.llm import CredentialInput, LlmProvider
+from translate_pdf_api.domain.llm import CredentialInput, KnownModel, LlmProvider
 
 from .....support.api import AUTHORIZATION, ApiTestCase
 from .....support.factories import credential, llm_settings
@@ -119,4 +119,70 @@ class SettingsRoutesTest(ApiTestCase):
         self.assertEqual((response.status_code, response.json()), (200, self.body))
         self.llm.replace_settings.assert_called_once_with(
             self.session.user_id, self.settings
+        )
+
+
+class ModelRoutesTest(ApiTestCase):
+    """The models known for a provider."""
+
+    def test_list(self) -> None:
+        """In the order of the use case, for the provider that was asked for."""
+        self.llm.known_models.return_value = [
+            KnownModel("b", True, 128_000, 16_384),
+            KnownModel("a", False, None, None),
+        ]
+
+        response = self.client.get(
+            "/v1/llm-models?provider=openai", headers=AUTHORIZATION
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            [
+                {
+                    "id": "b",
+                    "supports_vision": True,
+                    "context_window_tokens": 128_000,
+                    "max_output_tokens": 16_384,
+                },
+                {
+                    "id": "a",
+                    "supports_vision": False,
+                    "context_window_tokens": None,
+                    "max_output_tokens": None,
+                },
+            ],
+        )
+        self.llm.known_models.assert_called_once_with(LlmProvider.OPENAI)
+
+    def test_nothing_known(self) -> None:
+        """An empty list, not an error."""
+        self.llm.known_models.return_value = []
+
+        response = self.client.get(
+            "/v1/llm-models?provider=ollama", headers=AUTHORIZATION
+        )
+
+        self.assertEqual((response.status_code, response.json()), (200, []))
+
+    def test_wrong_provider(self) -> None:
+        """One that is missing or that the API does not know."""
+        for query in ("", "?provider=", "?provider=unknown", "?provider=OpenAI"):
+            with self.subTest(query=query):
+                body = self.assert_problem(
+                    self.client.get(f"/v1/llm-models{query}", headers=AUTHORIZATION),
+                    422,
+                    "invalid_request",
+                )
+                errors = body["errors"]
+                if not isinstance(errors, list):
+                    self.fail("The errors are not a list")
+                self.assertEqual([error["field"] for error in errors], ["provider"])
+        self.llm.known_models.assert_not_called()
+
+    def test_signed_out(self) -> None:
+        """The token is checked before the provider."""
+        self.assert_problem(
+            self.client.get("/v1/llm-models?provider=unknown"), 401, "unauthenticated"
         )

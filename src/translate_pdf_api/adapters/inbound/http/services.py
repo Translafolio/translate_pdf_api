@@ -10,11 +10,16 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from ....application.accounts import Accounts, unauthenticated
+from ....application.editing import TextEditing
 from ....application.files import Files
+from ....application.folders import Folders
 from ....application.glossary import Glossary
 from ....application.live import LiveRuns
 from ....application.llm import LlmConfiguration
 from ....application.runs import Runs
+from ....application.text_extractions import TextExtractions
+from ....application.token_usage import TokenUsageReport
+from ....application.tools import Tools
 from ....domain.user import Session
 from .spool import Spool
 
@@ -26,9 +31,14 @@ class Services:
     accounts: Accounts
     llm: LlmConfiguration
     files: Files
+    folders: Folders
     runs: Runs
+    token_usage: TokenUsageReport
+    editing: TextEditing
+    text_extractions: TextExtractions
     live: LiveRuns
     glossary: Glossary
+    tools: Tools
     is_healthy: Callable[[], bool]
     max_upload_bytes: int
     # Uploads that are checked, and results that are in memory, at the same time.

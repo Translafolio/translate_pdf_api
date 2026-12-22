@@ -1,23 +1,26 @@
 """Rules that apply to every request and response."""
 
+from collections.abc import Collection
+
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-# The largest valid request is far smaller. Only the upload of a file has its own limit.
+# The largest valid request is far smaller. Only routes that take files have their own
+# limit.
 _MAX_BODY_BYTES = 256 * 1024
 
 
 class BodyLimitMiddleware:
     """Stop reading a request once it is too large."""
 
-    def __init__(self, app: ASGIApp, *, unlimited_path: str) -> None:
+    def __init__(self, app: ASGIApp, *, unlimited_paths: Collection[str]) -> None:
         self._app = app
-        self._unlimited_path = unlimited_path
+        self._unlimited_paths = frozenset(unlimited_paths)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Pass the request on with a counted body."""
-        if scope["type"] != "http" or scope["path"] == self._unlimited_path:
+        if scope["type"] != "http" or scope["path"] in self._unlimited_paths:
             await self._app(scope, receive, send)
             return
         received = 0

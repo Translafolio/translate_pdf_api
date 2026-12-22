@@ -1,0 +1,29 @@
+info:
+  name: "T0038-17 Edit a real block without a token (401)"
+  type: http
+  seq: 17
+
+http:
+  method: PUT
+  url: "{{base_url}}/runs/{{run}}/pages/1/blocks/{{block}}/edit"
+  body:
+    type: json
+    data: |-
+      {
+        "translated_text": "x"
+      }
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "401"
+    - expression: res.body.code
+      operator: eq
+      value: "unauthenticated"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

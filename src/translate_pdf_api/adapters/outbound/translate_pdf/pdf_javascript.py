@@ -1,10 +1,12 @@
-"""Look for JavaScript in a PDF. Only for the child process that checks uploads."""
+"""Look for JavaScript in a PDF. Only for the child processes that check PDFs."""
 
 import re
 from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 from typing import Protocol, cast
+
+JAVASCRIPT_PROBLEM = "PDFs with JavaScript are not accepted"
 
 # An action that runs a script, or one that carries a script for another purpose.
 _JAVASCRIPT = re.compile(r"/S/JavaScript\b|/JS[\s(<]")

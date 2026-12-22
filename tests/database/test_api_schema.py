@@ -15,18 +15,40 @@ from psycopg2.errors import (
 )
 from psycopg2.sql import SQL, Identifier
 
+from translate_pdf_api.domain.file import MAX_THUMBNAIL_BYTES
 from translate_pdf_api.domain.llm import LlmProvider, LlmStep
-from translate_pdf_api.domain.run import RunEventType, RunStatus, RunStepName
+from translate_pdf_api.domain.run import (
+    RunErrorCause,
+    RunEventType,
+    RunKind,
+    RunStatus,
+    RunStepName,
+)
+from translate_pdf_api.domain.text_extraction import MAX_PAGE_TEXT_LENGTH
 
 from ..support.database import DatabaseTestCase, connect
 
 # Each column as "type", with "?" when it may be null and "=" when it has a default.
 _COLUMNS = {
+    "edited_results": {
+        "run_id": "uuid",
+        "content": "bytea",
+        "size_bytes": "int4",
+        "used_at": "timestamptz=",
+    },
+    "extracted_pages": {
+        "run_id": "uuid",
+        "page": "int4",
+        "text": "text",
+        "size_bytes": "int4",
+    },
     "file_contents": {
         "sha256": "bytea",
         "content": "bytea",
         "size_bytes": "int4",
         "page_count": "int4",
+        "thumbnail": "bytea?",
+        "thumbnail_failed": "bool=",
         "created_at": "timestamptz=",
     },
     "files": {
@@ -34,6 +56,13 @@ _COLUMNS = {
         "owner_id": "uuid",
         "name": "varchar(255)",
         "content_sha256": "bytea",
+        "folder_id": "uuid?",
+        "created_at": "timestamptz=",
+    },
+    "folders": {
+        "id": "uuid=",
+        "user_id": "uuid",
+        "name": "citext",
         "created_at": "timestamptz=",
     },
     "llm_credentials": {
@@ -63,6 +92,11 @@ _COLUMNS = {
         "locked_until": "timestamptz?",
         "failed_at": "timestamptz=",
     },
+    "run_edits": {
+        "run_id": "uuid",
+        "block_id": "uuid",
+        "translated_text": "text",
+    },
     "run_events": {
         "run_id": "uuid",
         "sequence": "int4",
@@ -79,16 +113,21 @@ _COLUMNS = {
     "runs": {
         "id": "uuid=",
         "file_id": "uuid",
+        "kind": "run_kind=",
         "status": "run_status=",
         "options": "jsonb",
         "llm_settings": "jsonb",
-        "attempts": "int2=",
+        "attempts": "int4=",
+        "lost_workers": "int2=",
         "cancel_requested": "bool=",
         "heartbeat_at": "timestamptz?",
         "sdk_run_id": "int8?",
         "result_cache_key": "bytea?",
         "cache_hit": "bool?",
         "error_code": "varchar(50)?",
+        "error_cause": "varchar(30)?",
+        "rendering": "bool=",
+        "render_pages": "_int4?",
         "created_at": "timestamptz=",
         "started_at": "timestamptz?",
         "finished_at": "timestamptz?",
@@ -98,6 +137,20 @@ _COLUMNS = {
         "user_id": "uuid",
         "created_at": "timestamptz=",
         "expires_at": "timestamptz",
+    },
+    "token_usage": {
+        # The identity column has no default of its own.
+        "id": "int8",
+        "user_id": "uuid",
+        "run_id": "uuid?",
+        "step": "llm_step",
+        "provider": "llm_provider",
+        "model": "varchar(80)",
+        "used_on": "date=",
+        "prompt_tokens": "int8",
+        "completion_tokens": "int8",
+        "calls": "int4",
+        "unreported_calls": "int4",
     },
     "users": {
         "id": "uuid=",
@@ -110,11 +163,17 @@ _COLUMNS = {
 
 # Named constraints, apart from primary and foreign keys that keep their default name.
 _CONSTRAINTS = [
+    "chk_edited_result_header",
+    "chk_extracted_page",
+    "chk_extracted_text",
     "chk_file_content_header",
     "chk_file_content_pages",
     "chk_file_content_sha256_len",
+    "chk_file_content_thumbnail",
+    "chk_file_content_thumbnail_failed",
     "chk_file_name",
     "chk_file_name_direction",
+    "chk_folder_name",
     "chk_llm_credential_ciphertext_len",
     "chk_llm_credential_key",
     "chk_llm_credential_name",
@@ -129,28 +188,42 @@ _CONSTRAINTS = [
     "chk_login_failures",
     "chk_run_attempts",
     "chk_run_cache_hit",
+    "chk_run_edit_text",
     "chk_run_error",
+    "chk_run_error_cause",
     "chk_run_event_counts",
     "chk_run_event_page",
     "chk_run_event_sequence",
     "chk_run_event_step",
     "chk_run_finished",
     "chk_run_heartbeat",
+    "chk_run_kind",
     "chk_run_llm_settings",
+    "chk_run_lost_workers",
     "chk_run_options",
+    "chk_run_render_pages",
+    "chk_run_rendering",
     "chk_session_expiry",
     "chk_session_token_len",
+    "chk_token_usage_counts",
+    "chk_token_usage_step",
     "chk_user_email",
     "chk_user_username",
+    "fk_file_folder",
     "fk_llm_setting_credential",
     "uq_file_content_owner",
+    "uq_folder_name",
+    "uq_folder_owner",
     "uq_llm_credential_name",
     "uq_llm_credential_owner",
+    "uq_token_usage",
     "uq_user_email",
     "uq_user_username",
 ]
 
 _INDEXES = [
+    "idx_edited_result_use",
+    "idx_file_folder",
     "idx_file_owner",
     "idx_llm_setting_credential",
     "idx_login_failure_age",
@@ -161,17 +234,23 @@ _INDEXES = [
     "idx_run_unfinished",
     "idx_session_expiry",
     "idx_session_user",
+    "idx_token_usage_user",
 ]
 
 _PRIVILEGES = {
+    "edited_results": ["DELETE", "INSERT", "SELECT", "UPDATE"],
+    "extracted_pages": ["INSERT", "SELECT"],
     "file_contents": ["DELETE", "INSERT", "SELECT"],
     "files": ["DELETE", "INSERT", "SELECT"],
+    "folders": ["DELETE", "INSERT", "SELECT", "UPDATE"],
     "llm_credentials": ["DELETE", "INSERT", "SELECT", "UPDATE"],
     "llm_settings": ["DELETE", "INSERT", "SELECT", "UPDATE"],
     "login_failures": ["DELETE", "INSERT", "SELECT", "UPDATE"],
+    "run_edits": ["DELETE", "INSERT", "SELECT", "UPDATE"],
     "run_events": ["INSERT", "SELECT"],
-    "runs": ["INSERT", "SELECT", "UPDATE"],
+    "runs": ["DELETE", "INSERT", "SELECT", "UPDATE"],
     "sessions": ["DELETE", "INSERT", "SELECT"],
+    "token_usage": ["INSERT", "SELECT", "UPDATE"],
     "users": ["DELETE", "INSERT", "SELECT", "UPDATE"],
 }
 
@@ -228,6 +307,7 @@ class ShapeTest(DatabaseTestCase):
         cases = {
             "llm_provider": [value.value for value in LlmProvider],
             "llm_step": ["default", *(value.value for value in LlmStep)],
+            "run_kind": [value.value for value in RunKind],
             "run_status": [value.value for value in RunStatus],
             "run_event_type": [value.value for value in RunEventType],
             "run_step": [value.value for value in RunStepName],
@@ -264,6 +344,45 @@ class ShapeTest(DatabaseTestCase):
 
         self.assertEqual(columns, [("published_at",)])
 
+    def test_files_only_move(self) -> None:
+        """The app may write nothing else of a file."""
+        columns = self._rows(
+            """
+            SELECT column_name FROM information_schema.column_privileges
+            WHERE table_schema = 'api' AND table_name = 'files'
+                AND grantee = 'translator' AND privilege_type = 'UPDATE'
+            """
+        )
+
+        self.assertEqual(columns, [("folder_id",)])
+
+    def test_contents_only_get_a_thumbnail(self) -> None:
+        """Or that none can be drawn. The app may write nothing else of a stored PDF."""
+        columns = self._rows(
+            """
+            SELECT column_name FROM information_schema.column_privileges
+            WHERE table_schema = 'api' AND table_name = 'file_contents'
+                AND grantee = 'translator' AND privilege_type = 'UPDATE'
+            ORDER BY column_name
+            """
+        )
+
+        self.assertEqual(columns, [("thumbnail",), ("thumbnail_failed",)])
+        self.new_file(self.new_user().id)
+        for column in _COLUMNS["file_contents"]:
+            query = SQL("UPDATE api.file_contents SET {} = DEFAULT")
+            with self.subTest(column=column):
+                if column in {"thumbnail", "thumbnail_failed"}:
+                    with self.database.transaction() as cursor:
+                        cursor.execute(query.format(Identifier(column)))
+                        self.assertEqual(cursor.rowcount, 1)
+                    continue
+                with (
+                    self.assertRaises(InsufficientPrivilege),
+                    self.database.transaction() as cursor,
+                ):
+                    cursor.execute(query.format(Identifier(column)))
+
     def test_sdk_role_sees_nothing_of_the_api(self) -> None:
         """Its processes parse untrusted PDFs."""
         connection = connect("SDK")
@@ -288,8 +407,22 @@ class ConstraintTest(DatabaseTestCase):
         user = self.new_user("first")
         self.user_id = user.id
         self.credential_id = self.new_credential(user.id).id
-        self.new_run(user.id)
+        run_id = self.new_run(user.id).id
         with self.admin() as cursor:
+            cursor.execute(
+                "INSERT INTO api.run_edits (run_id, block_id, translated_text)"
+                " VALUES (%s, %s, 'text')",
+                (run_id, uuid7()),
+            )
+            cursor.execute(
+                "INSERT INTO api.edited_results (run_id, content) VALUES (%s, %s)",
+                (run_id, b"%PDF-edited"),
+            )
+            cursor.execute(
+                "INSERT INTO api.extracted_pages (run_id, page, text)"
+                " VALUES (%s, 1, '')",
+                (run_id,),
+            )
             cursor.execute(
                 "INSERT INTO api.llm_settings (user_id, step, credential_id, model)"
                 " VALUES (%s, 'default', %s, 'm')",
@@ -303,6 +436,17 @@ class ConstraintTest(DatabaseTestCase):
             cursor.execute(
                 "INSERT INTO api.login_failures (username_sha256) VALUES (%s)",
                 (b"a" * 32,),
+            )
+            cursor.execute(
+                "INSERT INTO api.folders (user_id, name) VALUES (%s, 'folder')",
+                (self.user_id,),
+            )
+            cursor.execute("UPDATE api.files SET folder_id = d.id FROM api.folders d")
+            cursor.execute(
+                "INSERT INTO api.token_usage (user_id, run_id, step, provider, model,"
+                " prompt_tokens, completion_tokens, calls, unreported_calls)"
+                " VALUES (%s, %s, 'ocr', 'openai', 'm', 1, 1, 1, 0)",
+                (self.user_id, run_id),
             )
 
     def assert_violates(self, table: str, changes: dict[str, str]) -> None:
@@ -380,6 +524,9 @@ class ConstraintTest(DatabaseTestCase):
                 "chk_file_content_sha256_len": "sha256 = 'short'",
                 "chk_file_content_header": "content = 'text'",
                 "chk_file_content_pages": "page_count = 1501",
+                "chk_file_content_thumbnail": "thumbnail = ''",
+                "chk_file_content_thumbnail_failed": "thumbnail_failed = TRUE,"
+                " thumbnail = 'image'",
             },
         )
         self.assert_violates(
@@ -390,6 +537,47 @@ class ConstraintTest(DatabaseTestCase):
             },
         )
 
+    def test_folders(self) -> None:
+        """Names as the contract wants them."""
+        for name in ("''", "' a'", "'a '", "repeat('a', 61)", "E'a\\nb'"):
+            with self.subTest(name=name):
+                self.assert_violates("folders", {"chk_folder_name": f"name = {name}"})
+
+    def test_token_usage(self) -> None:
+        """Counts of a real step."""
+        for changes in (
+            {"chk_token_usage_step": "step = 'default'"},
+            {"chk_token_usage_counts": "prompt_tokens = -1"},
+            {"chk_token_usage_counts": "completion_tokens = -1"},
+            {"chk_token_usage_counts": "unreported_calls = -1"},
+            {"chk_token_usage_counts": "unreported_calls = 2"},
+        ):
+            self.assert_violates("token_usage", changes)
+
+    def test_thumbnail_size(self) -> None:
+        """The same limit as the code's."""
+        image = "thumbnail = decode(repeat('00', {}), 'hex')"
+        self.assert_violates(
+            "file_contents",
+            {"chk_file_content_thumbnail": image.format(MAX_THUMBNAIL_BYTES + 1)},
+        )
+        for size in (1, MAX_THUMBNAIL_BYTES):
+            with self.subTest(size=size), self.admin() as cursor:
+                query = SQL("UPDATE api.file_contents SET {}")
+                cursor.execute(query.format(SQL(image.format(size))))
+                self.assertEqual(cursor.rowcount, 1)
+
+    def test_error_causes(self) -> None:
+        """Each fits, next to an error."""
+        for cause in RunErrorCause:
+            with self.subTest(cause=cause), self.admin() as cursor:
+                cursor.execute(
+                    "UPDATE api.runs SET status = 'failed', error_code = 'x',"
+                    " finished_at = now(), error_cause = %s",
+                    (cause.value,),
+                )
+                self.assertEqual(cursor.rowcount, 1)
+
     def test_runs(self) -> None:
         """Every status has its own columns."""
         self.assert_violates(
@@ -398,12 +586,64 @@ class ConstraintTest(DatabaseTestCase):
                 "chk_run_options": "options = '[]'",
                 "chk_run_llm_settings": "llm_settings = '1'",
                 "chk_run_attempts": "attempts = -1",
+                "chk_run_lost_workers": "lost_workers = -1",
                 "chk_run_heartbeat": "status = 'running'",
                 "chk_run_finished": "status = 'canceled'",
                 "chk_run_error": "error_code = 'x'",
+                "chk_run_error_cause": "error_cause = 'rate_limited'",
                 "chk_run_cache_hit": "cache_hit = TRUE",
+                "chk_run_rendering": (
+                    "status = 'failed', error_code = 'x', finished_at = now(),"
+                    " rendering = TRUE, cache_hit = TRUE"
+                ),
+                "chk_run_render_pages": "render_pages = '{1}'",
             },
         )
+        # Only translations have a result and can be rendered again.
+        for change in ("rendering = TRUE, cache_hit = FALSE", "result_cache_key = 'a'"):
+            self.assert_violates(
+                "runs", {"chk_run_kind": f"kind = 'text_extraction', {change}"}
+            )
+        for pages in ("{}", "{0}", "{1501}", "{1,NULL}"):
+            with self.subTest(pages=pages):
+                with self.assertRaises(CheckViolation) as caught, self.admin() as cursor:
+                    cursor.execute(
+                        "UPDATE api.runs SET rendering = TRUE, cache_hit = FALSE,"
+                        " render_pages = %s::integer[]",
+                        (pages,),
+                    )
+                self.assertEqual(
+                    caught.exception.diag.constraint_name, "chk_run_render_pages"
+                )
+
+    def test_edits(self) -> None:
+        """Edits hold some text, and edited results are PDFs."""
+        self.assert_violates("run_edits", {"chk_run_edit_text": "translated_text = ' '"})
+        self.assert_violates(
+            "run_edits", {"chk_run_edit_text": "translated_text = repeat('a', 10001)"}
+        )
+        self.assert_violates(
+            "edited_results", {"chk_edited_result_header": "content = 'text'"}
+        )
+        with self.admin() as cursor:
+            cursor.execute("SELECT size_bytes FROM api.edited_results")
+            self.assertEqual(cursor.fetchone(), (len(b"%PDF-edited"),))
+
+    def test_extracted_pages(self) -> None:
+        """Pages that a file can have, with as much text as the code keeps."""
+        for page in (0, 1501):
+            self.assert_violates(
+                "extracted_pages", {"chk_extracted_page": f"page = {page}"}
+            )
+        text = "text = repeat('é', {})"
+        self.assert_violates(
+            "extracted_pages",
+            {"chk_extracted_text": text.format(MAX_PAGE_TEXT_LENGTH + 1)},
+        )
+        with self.admin() as cursor:
+            query = SQL("UPDATE api.extracted_pages SET {} RETURNING size_bytes")
+            cursor.execute(query.format(SQL(text.format(MAX_PAGE_TEXT_LENGTH))))
+            self.assertEqual(cursor.fetchone(), (2 * MAX_PAGE_TEXT_LENGTH,))
 
     def test_events(self) -> None:
         """Steps and pages only where they belong."""
@@ -426,6 +666,17 @@ class ConstraintTest(DatabaseTestCase):
                 "UPDATE api.llm_settings SET credential_id = %s", (other.id,)
             )
 
+    def test_folder_ownership(self) -> None:
+        """A file can't be in someone else's folder."""
+        other = self.new_user("second")
+
+        with self.assertRaises(ForeignKeyViolation), self.admin() as cursor:
+            cursor.execute(
+                "INSERT INTO api.folders (user_id, name) VALUES (%s, 'x') RETURNING id",
+                (other.id,),
+            )
+            cursor.execute("UPDATE api.files SET folder_id = %s", cursor.fetchone())
+
     def test_unique(self) -> None:
         """One name per user, and one file per content."""
         for query in (
@@ -436,6 +687,10 @@ class ConstraintTest(DatabaseTestCase):
             (
                 "INSERT INTO api.files (id, owner_id, name, content_sha256)"
                 " SELECT %(id)s, owner_id, name, content_sha256 FROM api.files"
+            ),
+            (
+                "INSERT INTO api.folders (id, user_id, name)"
+                " SELECT %(id)s, user_id, upper(name::text) FROM api.folders"
             ),
         ):
             with (

@@ -1,4 +1,4 @@
-"""Translation runs, their progress and their events."""
+"""Runs, their progress and their events."""
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -6,6 +6,7 @@ from enum import StrEnum
 from uuid import UUID
 
 from .llm import LlmSettings
+from .token_usage import StepTokens, TokenUsage
 
 MAX_ACTIVE_RUNS = 3
 MAX_RUN_ATTEMPTS = 2
@@ -62,6 +63,13 @@ class RunOptions:
     no_cache: bool = False
 
 
+class RunKind(StrEnum):
+    """What a run does. Each kind is shown to users as a resource of its own."""
+
+    TRANSLATION = "translation"
+    TEXT_EXTRACTION = "text_extraction"
+
+
 class RunStatus(StrEnum):
     """State of a run."""
 
@@ -70,6 +78,11 @@ class RunStatus(StrEnum):
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELED = "canceled"
+
+    @property
+    def is_final(self) -> bool:
+        """Tell whether the run is over. Only rendering its pages again reopens it."""
+        return self not in {RunStatus.QUEUED, RunStatus.RUNNING}
 
 
 class RunStepName(StrEnum):
@@ -102,6 +115,19 @@ class RunError(StrEnum):
     TIMED_OUT = "timed_out"
     WORKER_LOST = "worker_lost"
     INTERNAL_ERROR = "internal_error"
+
+
+class RunErrorCause(StrEnum):
+    """What the model provider answered when it made a step fail."""
+
+    PROVIDER_AUTH_FAILED = "provider_auth_failed"
+    MODEL_NOT_FOUND = "model_not_found"
+    RATE_LIMITED = "rate_limited"
+    PROVIDER_UNAVAILABLE = "provider_unavailable"
+    CONTEXT_TOO_LONG = "context_too_long"
+    CONTENT_REFUSED = "content_refused"
+    REQUEST_REJECTED = "request_rejected"
+    PROVIDER_ERROR = "provider_error"
 
 
 class RunEventType(StrEnum):
@@ -140,6 +166,9 @@ class EventDetails:
     cached_pages: int | None = None
     total_pages: int | None = None
     error: RunError | None = None
+    # What the models of the step used so far in this process. Saved as token usage of
+    # the run, so a saved event has none.
+    tokens_so_far: tuple[StepTokens, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -165,19 +194,24 @@ class RunStep:
 
 @dataclass(frozen=True)
 class Run:
-    """A run and its progress."""
+    """A translation run and its progress."""
 
     id: UUID
     file_id: UUID
     status: RunStatus
+    # Whether a queued or running status is that of rendering pages again.
+    rendering: bool
     options: RunOptions
     llm: LlmSettings
     steps: tuple[RunStep, ...]
     cache_hit: bool | None
     error: RunError | None
+    error_cause: RunErrorCause | None
     created_at: datetime
     started_at: datetime | None
     finished_at: datetime | None
+    # Of every attempt and rendering, by step.
+    token_usage: tuple[TokenUsage, ...] = ()
 
 
 def step_progress(
@@ -188,20 +222,24 @@ def step_progress(
     """Work out each step's state from the last event it reported.
 
     With a full cache hit no step runs, because the work of all three was done before.
+    Only rendering the pages again reports a step after that, which then counts. Until
+    it starts, being queued is the last event of that step.
     """
-    if cache_hit is not None:
-        return tuple(
-            RunStep(
-                name,
-                StepStatus.COMPLETED,
-                cache_hit.completed_pages or 0,
-                cache_hit.cached_pages or 0,
-                cache_hit.total_pages,
-            )
-            for name in RunStepName
-        )
     return tuple(
-        _step_from_event(name, status, last_events.get(name)) for name in RunStepName
+        _step_from_cache_hit(name, cache_hit)
+        if cache_hit is not None and name not in last_events
+        else _step_from_event(name, status, last_events.get(name))
+        for name in RunStepName
+    )
+
+
+def _step_from_cache_hit(name: RunStepName, cache_hit: EventDetails) -> RunStep:
+    return RunStep(
+        name,
+        StepStatus.COMPLETED,
+        cache_hit.completed_pages or 0,
+        cache_hit.cached_pages or 0,
+        cache_hit.total_pages,
     )
 
 
@@ -210,6 +248,10 @@ def _step_from_event(
 ) -> RunStep:
     if event is None:
         return RunStep(name)
+    if event.type is RunEventType.RUN_QUEUED:
+        # A completed run that did not get to rendering its pages again.
+        is_over = run_status is RunStatus.COMPLETED
+        return RunStep(name, StepStatus.STOPPED if is_over else StepStatus.PENDING)
     if event.type is RunEventType.STEP_COMPLETED:
         status = StepStatus.COMPLETED
     elif event.type is RunEventType.STEP_FAILED:

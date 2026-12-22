@@ -1,0 +1,23 @@
+info:
+  name: "T0031-14 Token usage without a token (401)"
+  type: http
+  seq: 14
+
+http:
+  method: GET
+  url: "{{base_url}}/users/me/token-usage"
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "401"
+    - expression: res.body.code
+      operator: eq
+      value: "unauthenticated"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

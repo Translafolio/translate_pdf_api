@@ -10,6 +10,7 @@ import resource
 import sys
 from threading import Lock
 from typing import TextIO
+from uuid import UUID
 
 from translate_pdf.sdk.v1 import (
     DatabaseConfig,
@@ -26,19 +27,28 @@ from translate_pdf.sdk.v1 import (
     RunStep,
     SdkConfig,
     Text2PdfConfig,
+    TextEdit,
     TranslationProviderConfig,
     TranslationSDK,
 )
 
 from ....domain.llm import LlmStep
 from ....domain.run import OcrEngine, RunError, RunEventType, RunStepName
+from ....domain.text_block import edited_blocks
 from .connection_guard import ConnectionGuard
+from .library import machine_block
 from .log_forwarder import LogForwarder
-from .messages import DatabaseJson, JobJson, ModelJson, UpdateJson
+from .messages import (
+    DatabaseJson,
+    JobJson,
+    ModelJson,
+    RenderJson,
+    UpdateJson,
+)
 from .sandbox import isolate
 
 # The same for every file: the SDK stores it where all users' runs can meet.
-_FILE_NAME = "document.pdf"
+FILE_NAME = "document.pdf"
 
 _STEPS = {
     RunStep.OCR: RunStepName.OCR,
@@ -101,13 +111,24 @@ class Reporter:
                     "cached_pages": event.cached_pages,
                     "total_pages": event.total_pages,
                     "error": None if error is None else error.value,
+                    "tokens": [
+                        {
+                            # Both use the same names.
+                            "step": LlmStep(usage.purpose.value).value,
+                            "prompt_tokens": usage.prompt_tokens,
+                            "completion_tokens": usage.completion_tokens,
+                            "calls": usage.calls,
+                            "unreported_calls": usage.calls - usage.reported_calls,
+                        }
+                        for usage in event.token_usage
+                    ],
                 }
             }
         )
 
 
-def main() -> None:
-    """Translate the PDF and report its progress and result."""
+def start() -> Reporter:
+    """Isolate this process, and return what reports its progress."""
     # It needs the database and the LLM provider.
     isolate(network=True)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
@@ -115,38 +136,46 @@ def main() -> None:
     reporter = Reporter(os.fdopen(os.dup(1), "w", encoding="utf-8"))
     os.dup2(2, 1)
     LogForwarder(reporter.write).install()
-    job: JobJson = json.loads(sys.stdin.buffer.readline())
-    content = sys.stdin.buffer.read()
+    return reporter
+
+
+def guard_connections(*, allow_private_hosts: bool) -> ConnectionGuard:
+    """Refuse connections to private addresses, unless the server allows them."""
     guard = ConnectionGuard()
-    if not job["allow_private_hosts"]:
+    if not allow_private_hosts:
         guard.install()
+    return guard
+
+
+def main() -> None:
+    """Translate the PDF, or render a run's pages again, and report the progress."""
+    reporter = start()
+    job: JobJson = json.loads(sys.stdin.buffer.readline())
+    render = job["render"]
+    base_pdf = (
+        sys.stdin.buffer.read(render["base_size"])
+        if render is not None and render["base_size"]
+        else None
+    )
+    content = sys.stdin.buffer.read()
+    guard = guard_connections(allow_private_hosts=job["allow_private_hosts"])
     try:
-        sdk = TranslationSDK(_database(job["database"]), _config(job))
+        sdk = TranslationSDK(database_config(job["database"]), _config(job))
     except ValueError as error:
-        # Everything else was checked before, so it is a URL the SDK refuses.
-        reporter.write(
-            {
-                "failure": {
-                    "error": RunError.ENDPOINT_NOT_ALLOWED.value,
-                    "kind": type(error).__name__,
-                }
-            }
-        )
+        report_refused_url(reporter, error)
+        return
+    if render is not None:
+        _render(sdk, reporter, guard, render, content, base_pdf)
         return
     try:
         result = sdk.translate(
-            content, file_name=_FILE_NAME, on_event=reporter.on_event
+            content, file_name=FILE_NAME, on_event=reporter.on_event
         )
     except BrokenPipeError:
         # The worker is gone, so nobody waits for the result.
         sys.exit(1)
     except Exception as error:
-        # Provider errors can hold document text, so only their kind is passed on.
-        step_error = reporter.step_error or RunError.INTERNAL_ERROR
-        if guard.refused:
-            step_error = RunError.ENDPOINT_NOT_ALLOWED
-        kind = reporter.step_error_kind or type(error).__name__
-        reporter.write({"failure": {"error": step_error.value, "kind": kind}})
+        report_failure(reporter, guard, error, RunError.INTERNAL_ERROR)
         raise SystemExit(1) from error
     reporter.write(
         {
@@ -159,7 +188,81 @@ def main() -> None:
     )
 
 
-def _database(value: DatabaseJson) -> DatabaseConfig:
+def _render(
+    sdk: TranslationSDK,
+    reporter: Reporter,
+    guard: ConnectionGuard,
+    render: RenderJson,
+    content: bytes,
+    base_pdf: bytes | None,
+) -> None:
+    """Render pages of a completed run again with its edits, and hand over the PDF.
+
+    Edits are matched to the blocks as they are read now. Those of blocks that a rerun
+    read differently match none and are left out.
+    """
+    cache_key = render["cache_key"]
+    pages = render["pages"]
+    try:
+        blocks = sdk.load_text_blocks(cache_key)
+        if blocks is None:
+            raise LookupError("The stored PDF is gone")
+        edits = edited_blocks(
+            UUID(render["run_id"]),
+            [machine_block(block) for block in blocks],
+            {UUID(block_id): text for block_id, text in render["edits"].items()},
+        )
+        rendered = sdk.render_pdf(
+            content,
+            cache_key,
+            [
+                TextEdit(block.page, block.order - 1, block.source_text, block.translated_text)
+                for block in edits
+            ],
+            pages=None if pages is None else tuple(pages),
+            base_pdf=base_pdf,
+            file_name=FILE_NAME,
+            on_event=reporter.on_event,
+        )
+    except BrokenPipeError:
+        sys.exit(1)
+    except Exception as error:
+        report_failure(reporter, guard, error, RunError.RENDERING_FAILED)
+        raise SystemExit(1) from error
+    with os.fdopen(render["result"], "wb") as result:
+        result.write(rendered.content)
+    reporter.write({"rendered": {"page_count": rendered.page_count}})
+
+
+def report_refused_url(reporter: Reporter, error: ValueError) -> None:
+    """Report settings that the SDK does not take.
+
+    Everything else was checked before, so it is a URL the SDK refuses.
+    """
+    reporter.write(
+        {
+            "failure": {
+                "error": RunError.ENDPOINT_NOT_ALLOWED.value,
+                "kind": type(error).__name__,
+            }
+        }
+    )
+
+
+def report_failure(
+    reporter: Reporter, guard: ConnectionGuard, error: Exception, default: RunError
+) -> None:
+    """Report why the work stopped."""
+    # Provider errors can hold document text, so only their kind is passed on.
+    step_error = reporter.step_error or default
+    if guard.refused:
+        step_error = RunError.ENDPOINT_NOT_ALLOWED
+    kind = reporter.step_error_kind or type(error).__name__
+    reporter.write({"failure": {"error": step_error.value, "kind": kind}})
+
+
+def database_config(value: DatabaseJson) -> DatabaseConfig:
+    """Describe the connection to the SDK's cache."""
     return DatabaseConfig(
         host=value["host"],
         port=value["port"],
@@ -170,20 +273,30 @@ def _database(value: DatabaseJson) -> DatabaseConfig:
     )
 
 
+def ocr_config(
+    language: str, quality: str, document_type: str, model: ModelJson | None
+) -> OCRConfig:
+    """Describe the OCR step, in the same way for all runs, which share its cache."""
+    return OCRConfig(
+        ocr_language=Language(language),
+        ocr_dpi=OCRDpi[quality.upper()],
+        # An unused model stays at its default, or it would cause cache misses.
+        llm_ocr=LlmOcrConfig() if model is None else _model(LlmOcrConfig, model),
+        document_type=DocumentType(document_type),
+    )
+
+
 def _config(job: JobJson) -> SdkConfig:
     models = {LlmStep(step): value for step, value in job["models"].items()}
     engine = OcrEngine(job["ocr_engine"])
     pages = job["pages"]
     return SdkConfig(
         ocr_provider=OcrProviderType(engine.value),
-        ocr=OCRConfig(
-            ocr_language=Language(job["source_language"]),
-            ocr_dpi=OCRDpi[job["ocr_quality"].upper()],
-            # An unused model stays at its default, or it would cause cache misses.
-            llm_ocr=_model(LlmOcrConfig, models[LlmStep.OCR])
-            if engine is OcrEngine.LLM_OCR
-            else LlmOcrConfig(),
-            document_type=DocumentType(job["document_type"]),
+        ocr=ocr_config(
+            job["source_language"],
+            job["ocr_quality"],
+            job["document_type"],
+            models[LlmStep.OCR] if engine is OcrEngine.LLM_OCR else None,
         ),
         text2pdf=Text2PdfConfig(
             # Never left out: the SDK would fall back to a local Ollama model.

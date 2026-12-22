@@ -1,0 +1,30 @@
+info:
+  name: "T0038-28 The machine translation removes the edit (200)"
+  type: http
+  seq: 28
+
+http:
+  method: PUT
+  url: "{{base_url}}/runs/{{run}}/pages/1/blocks/{{block}}/edit"
+  body:
+    type: json
+    data: |-
+      {
+        "translated_text": "https://example.com/first"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: "test(\"not an edit\", () => { const b = res.getBody(); expect(b.edited).to.equal(false); });"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

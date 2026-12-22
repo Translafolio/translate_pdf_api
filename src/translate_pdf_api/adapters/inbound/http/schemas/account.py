@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Annotated, Self
 from uuid import UUID
 
-from pydantic import Field
+from pydantic import Field, StrictBool
 
 from .....domain.user import User
 from .base import NO_CONTROL_CHARACTERS, Schema
@@ -51,6 +51,7 @@ class LoginBody(Schema):
         ),
         NO_CONTROL_CHARACTERS,
     ]
+    remember_me: StrictBool = False
 
 
 class AccountDeletionBody(Schema):

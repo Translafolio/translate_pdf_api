@@ -1,0 +1,24 @@
+info:
+  name: "T0024-31 List series (200)"
+  type: http
+  seq: 31
+
+http:
+  method: GET
+  url: "{{base_url}}/series?limit=200"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: "test(\"every series with the contract's fields\", () => { const b = res.getBody(); expect(Object.keys(b).sort()).to.eql([\"items\", \"next_offset\"]); expect(b.items.length).to.be.above(0); b.items.forEach((s) => expect(Object.keys(s).sort()).to.eql([\"aliases\", \"term_count\", \"title\"])); });"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

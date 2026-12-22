@@ -2,13 +2,13 @@
 
 from collections.abc import Sequence
 
-from ..domain.errors import ApplicationError, FieldError, ProblemCode
-from ..domain.glossary import GlossaryTerm, Language
+from ..domain.errors import ApplicationError, FieldError, ProblemCode, not_found
+from ..domain.glossary import GlossaryTerm, Language, SavedSeries, SavedTerm
 from .ports import Catalog
 
 
 class Glossary:
-    """Read the languages and extend the shared glossaries."""
+    """Read the languages, and read and extend the shared glossaries."""
 
     def __init__(self, catalog: Catalog) -> None:
         self._catalog = catalog
@@ -26,6 +26,21 @@ class Glossary:
                 "The language is not supported",
                 errors=(FieldError(field, "Not a code from GET /languages"),),
             )
+
+    def list_series(
+        self, search: str | None, limit: int, offset: int
+    ) -> list[SavedSeries]:
+        """Return the series by title, or those with a text in any title."""
+        return self._catalog.list_series(search, limit, offset)
+
+    def list_terms(
+        self, series: str, search: str | None, limit: int, offset: int
+    ) -> list[SavedTerm]:
+        """Return the terms of a series, or those with a text in any language."""
+        found = self._catalog.list_terms(series, search, limit, offset)
+        if found is None:
+            raise not_found()
+        return found
 
     def save_series(self, title: str, aliases: Sequence[str]) -> None:
         """Register a series, or add titles to one."""

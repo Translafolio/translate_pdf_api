@@ -1,0 +1,36 @@
+info:
+  name: "T0035-35 PDF with zero pages (422)"
+  type: http
+  seq: 35
+
+http:
+  method: POST
+  url: "{{base_url}}/tools/compress"
+  body:
+    type: multipart-form
+    data:
+      - name: options
+        type: text
+        value: "{\"input\": {\"file_id\": null}}"
+        contentType: "application/json"
+      - name: files
+        type: file
+        value:
+          - "fixtures/zero_pages.pdf"
+        contentType: "application/pdf"
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "422"
+    - expression: res.body.code
+      operator: eq
+      value: "invalid_pdf"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

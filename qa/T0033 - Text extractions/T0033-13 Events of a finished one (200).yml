@@ -1,0 +1,24 @@
+info:
+  name: "T0033-13 Events of a finished one (200)"
+  type: http
+  seq: 13
+
+http:
+  method: GET
+  url: "{{base_url}}/text-extractions/{{done}}/events/stream"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: "test(\"ends by itself\", () => expect(String(res.getBody())).to.contain(\"run_completed\"));"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

@@ -1,0 +1,24 @@
+info:
+  name: "T0031-15 Models of OpenAI (200)"
+  type: http
+  seq: 15
+
+http:
+  method: GET
+  url: "{{base_url}}/llm-models?provider=openai"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: "test(\"only the contract's fields, by name\", () => { const b = res.getBody(); expect(b.length).to.be.above(0); b.forEach((m) => expect(Object.keys(m).sort()).to.eql([\"context_window_tokens\", \"id\", \"max_output_tokens\", \"supports_vision\"])); });"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

@@ -12,7 +12,7 @@ _LIMIT = 256 * 1024
 
 
 class BodyLimitTest(ApiTestCase):
-    """Only uploads may be large."""
+    """Only requests with files may be large."""
 
     def test_too_large(self) -> None:
         """Reading stops past the limit, also without a length header."""
@@ -38,7 +38,7 @@ class BodyLimitTest(ApiTestCase):
         self.assertEqual(response.status_code, 204, response.text)
 
     def test_uploads_have_their_own_limit(self) -> None:
-        """A file is measured by the upload route."""
+        """Files are measured by the routes that take them."""
         response = self.client.post(
             "/v1/files",
             content=b" " * (MAX_UPLOAD_BYTES + 1),
@@ -47,6 +47,15 @@ class BodyLimitTest(ApiTestCase):
         )
 
         self.assert_problem(response, 413, "file_too_large")
+
+        for tool in ("merge", "split", "compress", "rotate", "arrange", "images-to-pdf"):
+            with self.subTest(tool=tool):
+                response = self.client.post(
+                    f"/v1/tools/{tool}",
+                    files=[("files", b" " * (MAX_UPLOAD_BYTES + 1))],
+                    headers=AUTHORIZATION,
+                )
+                self.assert_problem(response, 413, "file_too_large")
 
 
 class SecurityHeadersTest(ApiTestCase):

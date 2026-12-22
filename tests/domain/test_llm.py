@@ -7,6 +7,7 @@ from translate_pdf_api.domain.errors import ApplicationError, ProblemCode
 from translate_pdf_api.domain.llm import (
     CredentialInput,
     EncryptedKey,
+    KnownModel,
     LlmCredential,
     LlmProvider,
     LlmSettings,
@@ -86,6 +87,18 @@ class LlmModelsTest(ModelTestCase):
         self.assert_dataclass(
             StoredCredential,
             {"credential": LlmCredential, "key": EncryptedKey | None},
+        )
+
+    def test_known_model(self) -> None:
+        """A suggestion, whose limits may be unknown."""
+        self.assert_dataclass(
+            KnownModel,
+            {
+                "id": str,
+                "supports_vision": bool,
+                "context_window_tokens": int | None,
+                "max_output_tokens": int | None,
+            },
         )
 
     def test_settings(self) -> None:

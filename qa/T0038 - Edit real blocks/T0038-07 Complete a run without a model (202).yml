@@ -1,0 +1,53 @@
+info:
+  name: "T0038-07 Complete a run without a model (202)"
+  type: http
+  seq: 7
+
+http:
+  method: POST
+  url: "{{base_url}}/files/{{file_id}}/runs"
+  body:
+    type: json
+    data: |-
+      {
+        "source_language": "eng",
+        "target_language": "es-MX",
+        "document_type": "document",
+        "ocr_engine": "pymupdf"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        bru.setVar("run", res.getBody().id);
+        const base = bru.getEnvVar("base_url");
+        const call = async (method, path, o = {}) => {
+          const headers = { ...(o.headers || {}) };
+          if (o.token) headers.authorization = "Bearer " + o.token;
+          if (o.json !== undefined) headers["content-type"] = "application/json";
+          const data = o.json !== undefined ? JSON.stringify(o.json) : o.data;
+          try {
+            const r = await bru.sendRequest({ method, url: base + path, headers, data, timeout: o.timeout || 30000 });
+            return { status: r.status, body: r.data };
+          } catch (e) {
+            return { status: e.status || 0 };
+          }
+        };
+        const count = (list, status) => list.filter((r) => r.status === status).length;
+        for (let i = 0; i < 90; i++) {
+          const r = await call("GET", "/runs/" + bru.getVar("run"), { token: bru.getVar("token") });
+          if (r.body && ["completed", "failed", "canceled"].includes(r.body.status)) break;
+          await bru.sleep(1000);
+        }
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "202"
+
+settings:
+  encodeUrl: false
+  timeout: 120000
+  followRedirects: false
+  maxRedirects: 0

@@ -1,0 +1,21 @@
+info:
+  name: "T0031-16 Models of Ollama (200)"
+  type: http
+  seq: 16
+
+http:
+  method: GET
+  url: "{{base_url}}/llm-models?provider=ollama"
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

@@ -40,6 +40,37 @@ class MessagesTest(ModelTestCase):
                 "pages": list[int] | None,
                 "series": str | None,
                 "no_cache": bool,
+                "render": messages.RenderJson | None,
+            },
+        )
+        self.assert_fields(
+            messages.RenderJson,
+            {
+                "run_id": str,
+                "cache_key": str,
+                "pages": list[int] | None,
+                "edits": dict[str, str],
+                "base_size": int,
+                "result": int,
+            },
+        )
+
+    def test_extraction_job(self) -> None:
+        """What an extraction process is told, without any setting it does not use."""
+        self.assert_fields(
+            messages.ExtractionJobJson,
+            {
+                "database": messages.DatabaseJson,
+                "cache_scope": str,
+                "allow_private_hosts": bool,
+                "ocr_model": messages.ModelJson | None,
+                "language": str,
+                "document_type": str,
+                "ocr_engine": str,
+                "ocr_quality": str,
+                "pages": list[int] | None,
+                "no_cache": bool,
+                "result": int,
             },
         )
 
@@ -55,11 +86,27 @@ class MessagesTest(ModelTestCase):
                 "cached_pages": int | None,
                 "total_pages": int | None,
                 "error": str | None,
+                "tokens": list[messages.TokensJson],
+            },
+        )
+        self.assert_fields(
+            messages.TokensJson,
+            {
+                "step": str,
+                "prompt_tokens": int,
+                "completion_tokens": int,
+                "calls": int,
+                "unreported_calls": int,
             },
         )
         self.assert_fields(
             messages.ResultJson,
             {"cache_key": str, "sdk_run_id": int | None, "cache_hit": bool},
+        )
+        self.assert_fields(messages.RenderedJson, {"page_count": int})
+        self.assert_fields(messages.PageJson, {"page": int, "text": str})
+        self.assert_fields(
+            messages.ExtractedJson, {"sdk_run_id": int, "cache_hit": bool}
         )
         self.assert_fields(messages.FailureJson, {"error": str, "kind": str})
         self.assert_fields(
@@ -70,6 +117,8 @@ class MessagesTest(ModelTestCase):
             {
                 "event": messages.EventJson,
                 "result": messages.ResultJson,
+                "rendered": messages.RenderedJson,
+                "extracted": messages.ExtractedJson,
                 "failure": messages.FailureJson,
                 "log": messages.LogJson,
             },

@@ -1,0 +1,30 @@
+info:
+  name: "T0030-12 Name as a number (422)"
+  type: http
+  seq: 12
+
+http:
+  method: POST
+  url: "{{base_url}}/folders"
+  body:
+    type: json
+    data: |-
+      {
+        "name": 1
+      }
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "422"
+    - expression: res.body.code
+      operator: eq
+      value: "invalid_request"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

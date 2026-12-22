@@ -175,34 +175,66 @@ CREATE TABLE api.file_contents (
     content BYTEA NOT NULL,
     size_bytes INTEGER NOT NULL GENERATED ALWAYS AS (octet_length(content)) STORED,
     page_count INTEGER NOT NULL,
+    -- A JPEG of the first page for lists, drawn on first request.
+    thumbnail BYTEA,
+    -- Drawing it failed. It is not tried again, as each try can take long.
+    thumbnail_failed BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT chk_file_content_sha256_len CHECK (octet_length(sha256) = 32),
     CONSTRAINT chk_file_content_header
         CHECK (substring(content FROM 1 FOR 5) = decode('255044462d', 'hex')),
-    CONSTRAINT chk_file_content_pages CHECK (page_count BETWEEN 1 AND 1500)
+    CONSTRAINT chk_file_content_pages CHECK (page_count BETWEEN 1 AND 1500),
+    CONSTRAINT chk_file_content_thumbnail
+        CHECK (thumbnail IS NULL OR octet_length(thumbnail) BETWEEN 1 AND 4194304),
+    CONSTRAINT chk_file_content_thumbnail_failed
+        CHECK (NOT thumbnail_failed OR thumbnail IS NULL)
 );
 
 -- PDFs are already compressed, so compressing them again only costs time.
 ALTER TABLE api.file_contents ALTER COLUMN content SET STORAGE EXTERNAL;
+
+-- A user's own folders. A file is in one of them or in none.
+CREATE TABLE api.folders (
+    id UUID PRIMARY KEY DEFAULT uuidv7(),
+    user_id UUID NOT NULL REFERENCES api.users (id) ON DELETE CASCADE,
+    name public.citext NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT uq_folder_name UNIQUE (user_id, name),
+    -- Lets files require a folder of the same user.
+    CONSTRAINT uq_folder_owner UNIQUE (id, user_id),
+    CONSTRAINT chk_folder_name CHECK (
+        char_length(name::text) BETWEEN 1 AND 60
+        AND name::text = btrim(name::text)
+        AND name::text !~ '[[:cntrl:]]'
+    )
+);
 
 CREATE TABLE api.files (
     id UUID PRIMARY KEY DEFAULT uuidv7(),
     owner_id UUID NOT NULL REFERENCES api.users (id) ON DELETE CASCADE,
     name VARCHAR(255) NOT NULL,
     content_sha256 BYTEA NOT NULL REFERENCES api.file_contents (sha256),
+    folder_id UUID,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT chk_file_name CHECK (btrim(name, ' .') <> ''),
     -- Characters that reorder the text can disguise an extension.
     CONSTRAINT chk_file_name_direction
         CHECK (name !~ '[\u202A-\u202E\u2066-\u2069]'),
+    CONSTRAINT fk_file_folder
+        FOREIGN KEY (folder_id, owner_id)
+        REFERENCES api.folders (id, user_id)
+        ON DELETE SET NULL (folder_id),
     -- A user has each PDF once. The index also finds contents without any file.
     CONSTRAINT uq_file_content_owner UNIQUE (content_sha256, owner_id)
 );
 
 -- Version 7 UUIDs sort by creation time, so they order and page the lists.
 CREATE INDEX idx_file_owner ON api.files (owner_id, id DESC);
+-- Lists and counts the files of a folder.
+CREATE INDEX idx_file_folder ON api.files (folder_id, id DESC) WHERE folder_id IS NOT NULL;
 
 
 -- =============================================
@@ -219,40 +251,74 @@ CREATE TYPE api.run_status AS ENUM (
     'canceled'
 );
 
+CREATE TYPE api.run_kind AS ENUM (
+    'translation',
+    'text_extraction' -- Only reads the pages. Its text is in api.extracted_pages.
+);
+
 CREATE TABLE api.runs (
     id UUID PRIMARY KEY DEFAULT uuidv7(),
     file_id UUID NOT NULL REFERENCES api.files (id) ON DELETE CASCADE,
+    kind api.run_kind NOT NULL DEFAULT 'translation',
     status api.run_status NOT NULL DEFAULT 'queued',
     -- Languages, OCR engine, pages and the like.
     options JSONB NOT NULL,
-    -- Model and credential ID of each step at the time of the request, no keys.
+    -- Model and credential ID of each step at the time of the request, no keys. Empty
+    -- for a text extraction that uses no model.
     llm_settings JSONB NOT NULL,
-    -- How often a worker started the run. A worker may only write while this is
-    -- still the attempt it started, so one that was replaced can do no harm.
-    attempts SMALLINT NOT NULL DEFAULT 0,
+    -- How often a worker started the run, renderings included. A worker may only write
+    -- while this is still the attempt it started, so one that was replaced can do no
+    -- harm. It never goes down, or an old worker could pass for a new one.
+    attempts INTEGER NOT NULL DEFAULT 0,
+    -- How many of those workers were lost since the run or its rendering was requested.
+    lost_workers SMALLINT NOT NULL DEFAULT 0,
     cancel_requested BOOLEAN NOT NULL DEFAULT FALSE,
     -- Last sign of life of the worker. A running run without a recent one is queued
-    -- again, or ended when it had its last attempt.
+    -- again, or ended when it lost too many.
     heartbeat_at TIMESTAMPTZ,
     -- What the SDK produced. The result is read from its shared PDF cache.
     sdk_run_id BIGINT REFERENCES public.processing_runs (id) ON DELETE SET NULL,
     result_cache_key BYTEA REFERENCES public.text2pdf_cache (cache_key) ON DELETE SET NULL,
     cache_hit BOOLEAN,
     error_code VARCHAR(50),
+    -- The model provider's part in a failure, such as a refused key. Never its message.
+    error_cause VARCHAR(30),
+    -- Set while pages of a completed run are rendered again with its edits. The run is
+    -- then queued or running, keeps its result, and is completed again at the end.
+    rendering BOOLEAN NOT NULL DEFAULT FALSE,
+    -- The pages to render again, by their number in the file. NULL renders all.
+    render_pages INTEGER[],
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     started_at TIMESTAMPTZ,
     finished_at TIMESTAMPTZ,
 
+    CONSTRAINT chk_run_kind CHECK (
+        kind = 'translation' OR (result_cache_key IS NULL AND NOT rendering)
+    ),
     CONSTRAINT chk_run_options CHECK (jsonb_typeof(options) = 'object'),
     CONSTRAINT chk_run_llm_settings CHECK (jsonb_typeof(llm_settings) = 'object'),
     CONSTRAINT chk_run_attempts CHECK (attempts >= 0),
+    CONSTRAINT chk_run_lost_workers CHECK (lost_workers >= 0),
     CONSTRAINT chk_run_heartbeat
         CHECK (status <> 'running' OR heartbeat_at IS NOT NULL),
     CONSTRAINT chk_run_finished CHECK (
         (status IN ('completed', 'failed', 'canceled')) = (finished_at IS NOT NULL)
     ),
     CONSTRAINT chk_run_error CHECK ((status = 'failed') = (error_code IS NOT NULL)),
-    CONSTRAINT chk_run_cache_hit CHECK ((status = 'completed') = (cache_hit IS NOT NULL))
+    CONSTRAINT chk_run_error_cause CHECK (error_cause IS NULL OR error_code IS NOT NULL),
+    CONSTRAINT chk_run_cache_hit
+        CHECK ((status = 'completed' OR rendering) = (cache_hit IS NOT NULL)),
+    CONSTRAINT chk_run_rendering CHECK (NOT rendering OR status IN ('queued', 'running')),
+    CONSTRAINT chk_run_render_pages CHECK (
+        render_pages IS NULL
+        OR (
+            rendering
+            AND cardinality(render_pages) BETWEEN 1 AND 1500
+            AND array_position(render_pages, NULL) IS NULL
+            AND 1 <= ALL (render_pages)
+            AND 1500 >= ALL (render_pages)
+        )
+    )
 );
 
 CREATE INDEX idx_run_file ON api.runs (file_id, id DESC);
@@ -314,6 +380,89 @@ CREATE INDEX idx_run_event_unpublished
     ON api.run_events (created_at) WHERE published_at IS NULL;
 
 
+-- The text that a completed text extraction read, by the page's number in the file. It
+-- counts toward its owner's storage.
+CREATE TABLE api.extracted_pages (
+    run_id UUID NOT NULL REFERENCES api.runs (id) ON DELETE CASCADE,
+    page INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL GENERATED ALWAYS AS (octet_length(text)) STORED,
+
+    PRIMARY KEY (run_id, page),
+    CONSTRAINT chk_extracted_page CHECK (page BETWEEN 1 AND 1500),
+    CONSTRAINT chk_extracted_text CHECK (char_length(text) <= 100000)
+);
+
+-- Tokens that LLM providers reported, one row per run, step and UTC day. It outlives
+-- the run, so that deleting a file does not change what was used.
+CREATE TABLE api.token_usage (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES api.users (id) ON DELETE CASCADE,
+    run_id UUID REFERENCES api.runs (id) ON DELETE SET NULL,
+    step api.llm_step NOT NULL,
+    provider api.llm_provider NOT NULL,
+    model VARCHAR(80) NOT NULL,
+    used_on DATE NOT NULL DEFAULT (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date,
+    prompt_tokens BIGINT NOT NULL,
+    completion_tokens BIGINT NOT NULL,
+    calls INTEGER NOT NULL,
+    -- Calls whose tokens the provider did not report.
+    unreported_calls INTEGER NOT NULL,
+
+    CONSTRAINT uq_token_usage UNIQUE (run_id, step, used_on),
+    CONSTRAINT chk_token_usage_step CHECK (step <> 'default'),
+    CONSTRAINT chk_token_usage_counts CHECK (
+        prompt_tokens >= 0
+        AND completion_tokens >= 0
+        AND unreported_calls >= 0
+        AND calls >= unreported_calls
+    )
+);
+
+-- Adds up a user's last days.
+CREATE INDEX idx_token_usage_user ON api.token_usage (user_id, used_on);
+
+
+-- =============================================
+-- EDITS
+-- What users wrote instead of the machine translation of their runs' blocks. They
+-- belong to the run, never to the SDK's cache, so other runs don't see them.
+-- =============================================
+
+-- A block ID is derived from the run and the block's page, position and source text,
+-- so an edit of a block that a later rerun reads differently matches no block.
+CREATE TABLE api.run_edits (
+    run_id UUID NOT NULL REFERENCES api.runs (id) ON DELETE CASCADE,
+    block_id UUID NOT NULL,
+    translated_text TEXT NOT NULL,
+
+    PRIMARY KEY (run_id, block_id),
+    CONSTRAINT chk_run_edit_text CHECK (
+        char_length(translated_text) BETWEEN 1 AND 10000
+        AND btrim(translated_text) <> ''
+    )
+);
+
+-- The PDF last rendered with a run's edits. It replaces the run's result, and counts
+-- toward its owner's storage.
+CREATE TABLE api.edited_results (
+    run_id UUID PRIMARY KEY REFERENCES api.runs (id) ON DELETE CASCADE,
+    content BYTEA NOT NULL,
+    size_bytes INTEGER NOT NULL GENERATED ALWAYS AS (octet_length(content)) STORED,
+    -- Rendering and downloading count as use. It is deleted after a while without.
+    used_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT chk_edited_result_header
+        CHECK (substring(content FROM 1 FOR 5) = decode('255044462d', 'hex'))
+);
+
+-- PDFs are already compressed, so compressing them again only costs time.
+ALTER TABLE api.edited_results ALTER COLUMN content SET STORAGE EXTERNAL;
+
+-- Finds the PDFs that are unused long enough to delete.
+CREATE INDEX idx_edited_result_use ON api.edited_results (used_at);
+
+
 -- =============================================
 -- APPLICATION PRIVILEGES
 -- =============================================
@@ -322,18 +471,29 @@ GRANT USAGE ON SCHEMA api TO :"app_user";
 
 GRANT SELECT, INSERT, UPDATE ON api.users, api.runs TO :"app_user";
 
--- Everything else that belongs to a user is deleted by foreign key cascades, which
--- run as the table owner. So no DELETE grant is needed on runs and events.
-GRANT DELETE ON api.users TO :"app_user";
+-- Everything else that belongs to a user or a run is deleted by foreign key cascades,
+-- which run as the table owner. So no DELETE grant is needed on events and texts.
+GRANT DELETE ON api.users, api.runs TO :"app_user";
 
 GRANT SELECT, INSERT, DELETE
     ON api.sessions, api.file_contents, api.files
     TO :"app_user";
 
 GRANT SELECT, INSERT, UPDATE, DELETE
-    ON api.llm_credentials, api.llm_settings, api.login_failures
+    ON api.llm_credentials, api.llm_settings, api.login_failures, api.run_edits
     TO :"app_user";
 
+GRANT SELECT, INSERT, UPDATE, DELETE ON api.edited_results, api.folders TO :"app_user";
+
+GRANT UPDATE (folder_id) ON api.files TO :"app_user";
+
+GRANT SELECT, INSERT ON api.extracted_pages TO :"app_user";
+
+GRANT SELECT, INSERT, UPDATE ON api.token_usage TO :"app_user";
+
 GRANT SELECT, INSERT, UPDATE (published_at) ON api.run_events TO :"app_user";
+
+-- Thumbnails are drawn after the content is stored; nothing else of it changes.
+GRANT UPDATE (thumbnail, thumbnail_failed) ON api.file_contents TO :"app_user";
 
 COMMIT;

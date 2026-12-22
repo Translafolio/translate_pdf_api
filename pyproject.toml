@@ -1,6 +1,6 @@
 [project]
 name = "translate-pdf-api"
-version = "0.2.0"
+version = "0.3.0b1"
 description = "HTTP API that translates PDFs with the Translate PDF SDK, with per-user files, encrypted LLM credentials and run progress."
 readme = "README.md"
 license = "AGPL-3.0-only"
@@ -16,6 +16,7 @@ dependencies = [
     "cryptography>=51.0.1",
     "fastapi>=0.168.3",
     "psycopg2>=2.9.13",
+    "python-multipart>=0.0.37",
     "translate-pdf",
     "uvicorn>=0.58.0",
 ]

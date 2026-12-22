@@ -4,9 +4,15 @@ from uuid import UUID
 
 from fastapi import APIRouter
 
+from .....domain.llm import LlmProvider
 from ..authenticated_route import AuthenticatedRoute
 from ..problems import problems
-from ..schemas.llm import CredentialBody, CredentialInputBody, SettingsBody
+from ..schemas.llm import (
+    CredentialBody,
+    CredentialInputBody,
+    KnownModelBody,
+    SettingsBody,
+)
 from ..services import ServicesDependency, SessionDependency
 
 router = APIRouter(tags=["LLM"], route_class=AuthenticatedRoute)
@@ -91,3 +97,14 @@ def replace_settings(
     """Choose the model of each step."""
     settings = services.llm.replace_settings(session.user_id, body.to_domain())
     return SettingsBody.from_domain(settings)
+
+
+@router.get("/llm-models", operation_id="listLlmModels", responses=problems(401, 422))
+def list_models(
+    provider: LlmProvider, _: SessionDependency, services: ServicesDependency
+) -> list[KnownModelBody]:
+    """List the chat models known for a provider."""
+    return [
+        KnownModelBody.from_domain(model)
+        for model in services.llm.known_models(provider)
+    ]

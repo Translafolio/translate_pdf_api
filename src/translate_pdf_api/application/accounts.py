@@ -9,6 +9,7 @@ from uuid import UUID
 from ..domain.errors import ApplicationError, ProblemCode
 from ..domain.user import (
     LOGIN_FAILURE_MEMORY,
+    REMEMBERED_SESSION_LIFETIME,
     SESSION_LIFETIME,
     LoginRecord,
     Session,
@@ -42,11 +43,14 @@ class Accounts:
             )
         return self._users.create_user(username, email, self._passwords.hash(password))
 
-    def sign_in(self, username: str, password: str) -> tuple[str, Session]:
-        """Return a new token and its session."""
+    def sign_in(
+        self, username: str, password: str, *, remember_me: bool = False
+    ) -> tuple[str, Session]:
+        """Return a new token and its session, which lasts longer when remembered."""
         login = self._check_login(username, password)
         token = secrets.token_urlsafe(32)
-        expires_at = self._clock() + SESSION_LIFETIME
+        lifetime = REMEMBERED_SESSION_LIFETIME if remember_me else SESSION_LIFETIME
+        expires_at = self._clock() + lifetime
         session = Session(login.user_id, _hash_token(token), expires_at)
         self._users.create_session(session)
         return token, session

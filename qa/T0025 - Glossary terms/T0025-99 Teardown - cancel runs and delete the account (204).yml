@@ -1,7 +1,7 @@
 info:
   name: "T0025-99 Teardown - cancel runs and delete the account (204)"
   type: http
-  seq: 51
+  seq: 64
 
 http:
   method: POST

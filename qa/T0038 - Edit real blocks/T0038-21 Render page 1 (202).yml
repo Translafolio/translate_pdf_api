@@ -1,0 +1,69 @@
+info:
+  name: "T0038-21 Render page 1 (202)"
+  type: http
+  seq: 21
+
+http:
+  method: POST
+  url: "{{base_url}}/runs/{{run}}/render"
+  body:
+    type: json
+    data: |-
+      {
+        "pages": [
+          1
+        ]
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        const base = bru.getEnvVar("base_url");
+        const call = async (method, path, o = {}) => {
+          const headers = { ...(o.headers || {}) };
+          if (o.token) headers.authorization = "Bearer " + o.token;
+          if (o.json !== undefined) headers["content-type"] = "application/json";
+          const data = o.json !== undefined ? JSON.stringify(o.json) : o.data;
+          try {
+            const r = await bru.sendRequest({ method, url: base + path, headers, data, timeout: o.timeout || 30000 });
+            return { status: r.status, body: r.data };
+          } catch (e) {
+            return { status: e.status || 0 };
+          }
+        };
+        const count = (list, status) => list.filter((r) => r.status === status).length;
+        const readResult = async () => {
+          const headers = { authorization: "Bearer " + bru.getVar("token") };
+          const pdf = await bru.sendRequest({ method: "GET", url: base + "/runs/" + bru.getVar("run") + "/result", headers, responseType: "arraybuffer" });
+          const file = await bru.sendRequest({ method: "POST", url: base + "/files", data: Buffer.from(pdf.data),
+            headers: { ...headers, "content-type": "application/pdf", "x-file-name": "result.pdf" } });
+          const token = bru.getVar("token");
+          const read = await call("POST", "/files/" + file.data.id + "/text-extractions", { token, json: { language: "eng", ocr_engine: "pymupdf" } });
+          for (let i = 0; i < 60; i++) {
+            const r = await call("GET", "/text-extractions/" + read.body.id, { token });
+            if (r.body && ["completed", "failed", "canceled"].includes(r.body.status)) break;
+            await bru.sleep(1000);
+          }
+          const pages = await call("GET", "/text-extractions/" + read.body.id + "/pages", { token });
+          return pages.body.map((page) => page.text);
+        };
+        for (let i = 0; i < 90; i++) {
+          const r = await call("GET", "/runs/" + bru.getVar("run"), { token: bru.getVar("token") });
+          if (r.body && r.body.status === "completed") break;
+          await bru.sleep(1000);
+        }
+        bru.setVar("texts", await readResult());
+    - type: tests
+      code: "test(\"the edit is drawn, and nothing else changed\", () => { const [one, two] = bru.getVar(\"texts\"); expect(one).to.contain(\"Hola mundo\"); expect(one).to.not.contain(\"https://example.com/first\"); expect(one).to.contain(\"https://example.com/second\"); expect(two).to.contain(\"1234 5678\"); });"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "202"
+
+settings:
+  encodeUrl: false
+  timeout: 180000
+  followRedirects: false
+  maxRedirects: 0

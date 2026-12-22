@@ -1,0 +1,31 @@
+info:
+  name: "T0035-20 No turn (422)"
+  type: http
+  seq: 20
+
+http:
+  method: POST
+  url: "{{base_url}}/tools/rotate"
+  body:
+    type: multipart-form
+    data:
+      - name: options
+        type: text
+        value: "{\"input\": {\"file_id\": \"{{file_id}}\"}, \"quarter_turns\": 0}"
+        contentType: "application/json"
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "422"
+    - expression: res.body.code
+      operator: eq
+      value: "invalid_request"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

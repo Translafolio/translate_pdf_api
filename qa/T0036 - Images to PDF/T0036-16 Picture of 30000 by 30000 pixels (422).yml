@@ -1,0 +1,36 @@
+info:
+  name: "T0036-16 Picture of 30000 by 30000 pixels (422)"
+  type: http
+  seq: 16
+
+http:
+  method: POST
+  url: "{{base_url}}/tools/images-to-pdf"
+  body:
+    type: multipart-form
+    data:
+      - name: options
+        type: text
+        value: "{\"images\": [{}]}"
+        contentType: "application/json"
+      - name: files
+        type: file
+        value:
+          - "fixtures/picture_bomb.png"
+        contentType: "image/png"
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "422"
+    - expression: res.body.code
+      operator: eq
+      value: "invalid_image"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

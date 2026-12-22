@@ -1,0 +1,31 @@
+info:
+  name: "T0035-39 Register B (201)"
+  type: http
+  seq: 39
+
+http:
+  method: POST
+  url: "{{base_url}}/users"
+  body:
+    type: json
+    data: |-
+      {
+        "username": "{{user_b}}",
+        "email": "{{user_b}}@example.com",
+        "password": "{{password}}"
+      }
+
+runtime:
+  scripts:
+    - type: before-request
+      code: "bru.setVar(\"user_b\", \"qa-intruder-\" + Date.now());"
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "201"
+
+settings:
+  encodeUrl: false
+  timeout: 60000
+  followRedirects: false
+  maxRedirects: 0

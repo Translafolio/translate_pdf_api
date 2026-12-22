@@ -106,6 +106,32 @@ class RunsTest(unittest.TestCase):
         self.store.get_run.assert_called_once_with(self.user_id, run_id)
         self.store.list_events.assert_called_once_with(self.user_id, run_id, 2, 5)
 
+    def test_latest_runs(self) -> None:
+        """All files are looked up at once."""
+        file_ids = [uuid7(), uuid7()]
+
+        self.assertIs(
+            self.runs.latest_runs(self.user_id, file_ids),
+            self.store.latest_runs.return_value,
+        )
+        self.store.latest_runs.assert_called_once_with(self.user_id, file_ids)
+
+    def test_latest_runs_of_no_files(self) -> None:
+        """An empty page needs no query."""
+        self.assertEqual(self.runs.latest_runs(self.user_id, []), {})
+        self.store.latest_runs.assert_not_called()
+
+    def test_translated_pages(self) -> None:
+        """All files are looked up at once, and an empty page needs no query."""
+        file_ids = [uuid7(), uuid7()]
+
+        self.assertEqual(self.runs.translated_pages(self.user_id, []), {})
+        self.assertIs(
+            self.runs.translated_pages(self.user_id, file_ids),
+            self.store.translated_pages.return_value,
+        )
+        self.store.translated_pages.assert_called_once_with(self.user_id, file_ids)
+
     def test_cancel(self) -> None:
         """A running one is told to stop; a queued one is already over."""
         running = run(RunStatus.RUNNING)
@@ -125,7 +151,7 @@ class RunsTest(unittest.TestCase):
     def test_result(self) -> None:
         """The PDF is named after the file and the language."""
         self.store.get_result.return_value = FinishedResult(
-            "vol.1.pdf", "es-MX", b"key"
+            "vol.1.pdf", "es-MX", b"key", None
         )
         self.results.load_pdf.return_value = b"%PDF"
 
@@ -139,7 +165,9 @@ class RunsTest(unittest.TestCase):
         self.results.load_pdf.return_value = None
         for key in (None, b"key"):
             with self.subTest(key=key):
-                self.store.get_result.return_value = FinishedResult("a", "es-MX", key)
+                self.store.get_result.return_value = FinishedResult(
+                    "a", "es-MX", key, None
+                )
                 with self.assertRaises(ApplicationError) as caught:
                     self.runs.result(self.user_id, uuid7())
                 self.assertEqual(
