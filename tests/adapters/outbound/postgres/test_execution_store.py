@@ -36,6 +36,7 @@ from translate_pdf_api.domain.run import (
     MAX_RUN_ATTEMPTS,
     EventDetails,
     RunError,
+    RunErrorCause,
     RunEventType,
     RunOptions,
     RunStepName,
@@ -273,6 +274,25 @@ class PostgresExecutionWriteTest(DatabaseTestCase):
             "canceled",
         )
 
+    def test_cause_of_a_failure(self) -> None:
+        """Saved and read back, with or without one."""
+        runs = PostgresRunStore(self.database)
+        for number, cause in enumerate((*RunErrorCause, None)):
+            with self.subTest(cause=cause):
+                run = self.new_run(self.user_id, b"%%PDF-cause-%d" % number)
+                self.assertIsNone(run.error_cause)
+                claim = self.store.claim(run.id)
+                if claim is None:
+                    self.fail("The run was not queued")
+
+                self.store.fail(claim, RunError.TRANSLATION_FAILED, cause)
+
+                failed = runs.get_run(self.user_id, run.id)
+                self.assertEqual(
+                    (failed.error, failed.error_cause),
+                    (RunError.TRANSLATION_FAILED, cause),
+                )
+
     def test_recovery_counts(self) -> None:
         """Lost runs and jobs that are sent again."""
         with self.admin() as cursor:
@@ -401,9 +421,12 @@ class PostgresRenderWriteTest(DatabaseTestCase):
         """The rendering step fails once, and the run is completed again."""
         claim = self._claim()
 
-        self.store.fail(claim, RunError.RENDERING_FAILED)
+        self.store.fail(
+            claim, RunError.RENDERING_FAILED, RunErrorCause.PROVIDER_AUTH_FAILED
+        )
 
         self.assertEqual(self._state(), self._completed_again())
+        self.assertIsNone(self.runs.get_run(self.user_id, self.run_id).error_cause)
         self.assertEqual(
             self._events()[-2:],
             [("step_failed", "rendering"), ("run_completed", None)],

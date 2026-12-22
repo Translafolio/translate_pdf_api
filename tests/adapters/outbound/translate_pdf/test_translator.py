@@ -36,6 +36,7 @@ from translate_pdf_api.domain.run import (
     OcrEngine,
     OcrQuality,
     RunError,
+    RunErrorCause,
     RunEventType,
     RunOptions,
     RunStepName,
@@ -278,6 +279,24 @@ print(json.dumps({"rendered": {"page_count": 1}}))
             await self._render(work)
 
         self.assertEqual(caught.exception.error, RunError.RENDERING_FAILED)
+        self.assertIsNone(caught.exception.cause)
+
+    async def test_render_failure_of_the_provider(self) -> None:
+        """With what its error means."""
+        failure: UpdateJson = {
+            "failure": {"error": "rendering_failed", "kind": "RateLimitError"}
+        }
+        work = RenderInput(uuid7(), b"\xff", None, {}, None)
+
+        with _child(_writing(failure)), self.assertLogs(
+            translator.logger, "WARNING"
+        ), self.assertRaises(TranslationFailed) as caught:
+            await self._render(work)
+
+        self.assertEqual(
+            (caught.exception.error, caught.exception.cause),
+            (RunError.RENDERING_FAILED, RunErrorCause.RATE_LIMITED),
+        )
 
     async def test_log_lines(self) -> None:
         """The SDK's lines appear in the worker's log."""
@@ -304,6 +323,28 @@ print(json.dumps({"rendered": {"page_count": 1}}))
             await self._translate()
 
         self.assertEqual(caught.exception.error, RunError.OCR_FAILED)
+        self.assertIsNone(caught.exception.cause)
+
+    async def test_failure_of_the_provider(self) -> None:
+        """What it means, but only where a step called a model."""
+        cases = (
+            ("translation_failed", RunErrorCause.PROVIDER_AUTH_FAILED),
+            ("endpoint_not_allowed", None),
+        )
+        for error, cause in cases:
+            failure: UpdateJson = {
+                "failure": {"error": error, "kind": "AuthenticationError"}
+            }
+            with self.subTest(error=error):
+                with _child(_writing(failure)), self.assertLogs(
+                    translator.logger, "WARNING"
+                ), self.assertRaises(TranslationFailed) as caught:
+                    await self._translate()
+
+                self.assertEqual(
+                    (caught.exception.error, caught.exception.cause),
+                    (RunError(error), cause),
+                )
 
     async def test_died(self) -> None:
         """Without a result, also before it read the job."""

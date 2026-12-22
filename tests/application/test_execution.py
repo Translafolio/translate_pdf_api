@@ -39,6 +39,7 @@ from translate_pdf_api.domain.llm import (
 from translate_pdf_api.domain.run import (
     EventDetails,
     RunError,
+    RunErrorCause,
     RunEventType,
     RunOptions,
     RunStepName,
@@ -246,8 +247,10 @@ class OutcomeTestCase(unittest.IsolatedAsyncioTestCase):
             self.messenger,
         )
 
-    def _assert_failed(self, error: RunError) -> None:
-        self.runs.fail.assert_called_once_with(self.claim, error)
+    def _assert_failed(
+        self, error: RunError, cause: RunErrorCause | None = None
+    ) -> None:
+        self.runs.fail.assert_called_once_with(self.claim, error, cause)
         self.runs.complete.assert_not_called()
 
 
@@ -306,6 +309,29 @@ class RunExecutorOutcomeTest(OutcomeTestCase):
         )
         self.cipher.decrypt.assert_not_called()
 
+    async def test_model_saved_with_its_prefix(self) -> None:
+        """The provider is named once, and other slashes belong to the model."""
+        cases = (
+            (LlmProvider.DEEPSEEK, "deepseek/deepseek-chat", "deepseek/deepseek-chat"),
+            (LlmProvider.OLLAMA, "ollama/llama3", "ollama_chat/llama3"),
+            (LlmProvider.OLLAMA, "ollama_chat/llama3", "ollama_chat/llama3"),
+            (LlmProvider.OPENROUTER, "openai/gpt-4o", "openrouter/openai/gpt-4o"),
+            (LlmProvider.OPENAI, "openai-model", "openai/openai-model"),
+            (LlmProvider.OPENAI, "openai/", "openai/openai/"),
+        )
+        for provider, model, expected in cases:
+            with self.subTest(provider=provider, model=model):
+                default = replace(self.claim.llm.default, model=model)
+                self.claim = replace(self.claim, llm=LlmSettings(default))
+                self._credential(provider=provider)
+
+                await self._executor().execute(self.claim)
+
+                self.assertEqual(
+                    {access.provider_model for access in self.translator.models.values()},
+                    {expected},
+                )
+
     async def test_cancel_noticed_with_an_event(self) -> None:
         """The translation stops and the run is canceled."""
         self.runs.add_event.return_value = True
@@ -335,6 +361,23 @@ class RunExecutorOutcomeTest(OutcomeTestCase):
         await self._executor().execute(self.claim)
 
         self._assert_failed(RunError.OCR_FAILED)
+
+    async def test_translation_failed_because_of_the_provider(self) -> None:
+        """What the provider answered is saved and logged with the error."""
+        self.translator = ScriptedTranslator(
+            failure=TranslationFailed(
+                RunError.TRANSLATION_FAILED, RunErrorCause.RATE_LIMITED
+            )
+        )
+
+        with self.assertLogs(execution.logger, "WARNING") as logs:
+            await self._executor().execute(self.claim)
+
+        self._assert_failed(RunError.TRANSLATION_FAILED, RunErrorCause.RATE_LIMITED)
+        self.assertIn(
+            "error: translation_failed cause: rate_limited", logs.records[0].getMessage()
+        )
+        self.messenger.events_saved.assert_called_once_with()
 
     async def test_crash(self) -> None:
         """Anything unexpected fails the run."""
@@ -460,4 +503,17 @@ class RenderOutcomeTest(OutcomeTestCase):
         await self._executor().execute(self.claim)
 
         self._assert_failed(RunError.RENDERING_FAILED)
+        self.runs.complete_render.assert_not_called()
+
+    async def test_render_failed_because_of_the_provider(self) -> None:
+        """A rendering keeps the provider's answer too."""
+        self.translator = ScriptedTranslator(
+            failure=TranslationFailed(
+                RunError.RENDERING_FAILED, RunErrorCause.MODEL_NOT_FOUND
+            )
+        )
+
+        await self._executor().execute(self.claim)
+
+        self._assert_failed(RunError.RENDERING_FAILED, RunErrorCause.MODEL_NOT_FOUND)
         self.runs.complete_render.assert_not_called()

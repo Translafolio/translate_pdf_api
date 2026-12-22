@@ -12,6 +12,8 @@ from translate_pdf_api.domain.llm import (
 from translate_pdf_api.domain.run import (
     EventDetails,
     Run,
+    RunError,
+    RunErrorCause,
     RunEvent,
     RunEventType,
     RunOptions,
@@ -46,6 +48,8 @@ def run(
     *,
     finished: bool = False,
     rendering: bool = False,
+    error: RunError | None = None,
+    error_cause: RunErrorCause | None = None,
 ) -> Run:
     """A run that has not reported any progress."""
     return Run(
@@ -57,7 +61,8 @@ def run(
         llm=llm_settings(),
         steps=step_progress(status, {}, None),
         cache_hit=None,
-        error=None,
+        error=error,
+        error_cause=error_cause,
         created_at=NOW,
         started_at=None,
         finished_at=NOW if finished else None,

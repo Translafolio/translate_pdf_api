@@ -15,6 +15,7 @@ from translate_pdf_api.domain.run import (
     OcrEngine,
     OcrQuality,
     RunError,
+    RunErrorCause,
     RunEvent,
     RunEventType,
     RunOptions,
@@ -120,6 +121,7 @@ class RunBodyTest(SchemaTestCase):
                 "steps",
                 "cache_hit",
                 "error",
+                "error_cause",
                 "created_at",
                 "started_at",
                 "finished_at",
@@ -143,6 +145,7 @@ class RunBodyTest(SchemaTestCase):
             steps=steps,
             cache_hit=False,
             error=RunError.OCR_FAILED,
+            error_cause=RunErrorCause.RATE_LIMITED,
             started_at=NOW,
         )
 
@@ -170,6 +173,7 @@ class RunBodyTest(SchemaTestCase):
                 ],
                 "cache_hit": False,
                 "error": RunError.OCR_FAILED,
+                "error_cause": RunErrorCause.RATE_LIMITED,
                 "created_at": NOW,
                 "started_at": NOW,
                 "finished_at": NOW,
