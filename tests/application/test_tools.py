@@ -142,7 +142,7 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
         self.adapter.run.assert_not_called()
 
     async def test_two_at_a_time(self) -> None:
-        """More requests wait, as each tool uses much memory."""
+        """More requests wait, as each tool uses much memory. A user has one of them."""
         working = 0
         most = 0
         two, go_on = asyncio.Event(), asyncio.Event()
@@ -159,8 +159,11 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
         self.adapter.run.side_effect = work
 
         async with asyncio.timeout(10), asyncio.TaskGroup() as group:
-            for _ in range(5):
-                group.create_task(self._run((None,), self.uploads[:1]))
+            for user_id in (self.user_id, self.user_id, self.user_id, uuid7(), uuid7()):
+                request = ToolRequest(MergePdfs(), (None,))
+                group.create_task(
+                    self.tools.run(user_id, request, self.uploads[:1], self.result)
+                )
             await two.wait()
             # Time for a third one to start, if it could.
             await asyncio.sleep(0.05)
