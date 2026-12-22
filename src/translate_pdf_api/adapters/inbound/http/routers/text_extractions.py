@@ -103,6 +103,19 @@ def cancel_text_extraction(
     )
 
 
+@router.delete(
+    "/text-extractions/{extraction_id}",
+    operation_id="deleteTextExtraction",
+    status_code=204,
+    responses=problems(401, 404, 409),
+)
+def delete_text_extraction(
+    extraction_id: UUID, session: SessionDependency, services: ServicesDependency
+) -> None:
+    """Delete a text extraction and its text. The file stays."""
+    services.text_extractions.delete(session.user_id, extraction_id)
+
+
 @router.get(
     "/text-extractions/{extraction_id}/events/stream",
     operation_id="streamTextExtractionEvents",

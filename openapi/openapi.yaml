@@ -619,6 +619,19 @@ paths:
               schema: { $ref: "#/components/schemas/TextExtraction" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [Text extraction]
+      operationId: deleteTextExtraction
+      summary: Delete a text extraction and its text
+      description: |
+        The file and its other extractions stay, and so does the token usage. What was read
+        also stays in your cache, which only your own runs use, until you delete your account.
+        Refused while the extraction is queued or running (`run_active`).
+      responses:
+        "204": { description: Text extraction deleted. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
 
   /text-extractions/{extraction_id}/cancel:
     parameters:
@@ -675,7 +688,7 @@ paths:
       summary: Get the text that was read, in page order
       description: |
         Answers 409 until the extraction completes (`result_not_ready`). The text is kept
-        until you delete the file.
+        until you delete the extraction or the file.
       parameters:
         - name: after
           in: query

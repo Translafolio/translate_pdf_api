@@ -150,6 +150,23 @@ def cancel_run(cursor: Cursor, user_id: UUID, run_id: UUID, kind: RunKind) -> No
         raise ApplicationError(ProblemCode.RUN_FINISHED, "The run has already finished")
 
 
+def delete_run(cursor: Cursor, user_id: UUID, run_id: UUID, kind: RunKind) -> None:
+    """Delete a finished run with its events and what it stored, but not its usage."""
+    cursor.execute(
+        """
+        SELECT r.status FROM api.runs r JOIN api.files f ON f.id = r.file_id
+        WHERE f.owner_id = %s AND r.id = %s AND r.kind = %s FOR UPDATE OF r
+        """,
+        (user_id, run_id, kind.value),
+    )
+    row = cursor.fetchone()
+    if row is None:
+        raise not_found()
+    if not RunStatus(row[0]).is_final:
+        raise ApplicationError(ProblemCode.RUN_ACTIVE, "Cancel the run first")
+    cursor.execute("DELETE FROM api.runs WHERE id = %s", (run_id,))
+
+
 def run_status(cursor: Cursor, user_id: UUID, run_id: UUID, kind: RunKind) -> RunStatus:
     """Return the state of one of the user's runs."""
     cursor.execute(

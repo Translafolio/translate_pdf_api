@@ -27,6 +27,7 @@ class AppTest(unittest.TestCase):
                     "DELETE /v1/llm-credentials/{credential_id}",
                     "DELETE /v1/runs/{run_id}/pages/{page}/blocks/{block_id}/edit",
                     "DELETE /v1/sessions/current",
+                    "DELETE /v1/text-extractions/{extraction_id}",
                     "GET /v1/files",
                     "GET /v1/files/{file_id}",
                     "GET /v1/files/{file_id}/content",

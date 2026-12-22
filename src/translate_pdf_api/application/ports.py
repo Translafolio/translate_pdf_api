@@ -423,6 +423,10 @@ class TextExtractionStore(EventSource, Protocol):
         """Cancel a queued extraction, or ask for a running one to be stopped."""
         ...
 
+    def delete_extraction(self, user_id: UUID, extraction_id: UUID) -> None:
+        """Delete an extraction and its text, or raise while it is unfinished."""
+        ...
+
     def list_pages(
         self, user_id: UUID, extraction_id: UUID, after: int, limit: int
     ) -> list[ExtractedPage]:

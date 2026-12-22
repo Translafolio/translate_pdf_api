@@ -22,13 +22,13 @@ class ContractTest(unittest.TestCase):
     """The real contract."""
 
     def test_api_matches(self) -> None:
-        """All 54 operations."""
+        """All 55 operations."""
         output = io.StringIO()
         with redirect_stdout(output):
             check_contract.main()
 
         self.assertEqual(
-            output.getvalue(), "The API matches the contract (54 operations)\n"
+            output.getvalue(), "The API matches the contract (55 operations)\n"
         )
 
     def test_as_a_script(self) -> None:

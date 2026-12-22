@@ -81,6 +81,7 @@ _METHODS = {
         "get_extraction",
         "list_extractions",
         "request_cancel",
+        "delete_extraction",
         "list_pages",
     ],
     "TokenUsageStore": ["recent_usage"],

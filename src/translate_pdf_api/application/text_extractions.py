@@ -15,7 +15,7 @@ from .ports import FileStore, Messenger, TextExtractionStore
 
 
 class TextExtractions:
-    """Start, follow and cancel text extractions, and fetch their texts."""
+    """Start, follow, cancel and delete text extractions, and fetch their texts."""
 
     def __init__(
         self,
@@ -67,6 +67,10 @@ class TextExtractions:
         else:
             self._messenger.events_saved()
         return extraction
+
+    def delete(self, user_id: UUID, extraction_id: UUID) -> None:
+        """Delete a finished extraction and its text."""
+        self._store.delete_extraction(user_id, extraction_id)
 
     def pages(
         self, user_id: UUID, extraction_id: UUID, after: int, limit: int

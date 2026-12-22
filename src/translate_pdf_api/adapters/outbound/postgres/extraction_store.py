@@ -29,6 +29,7 @@ from .extraction_rows import (
 )
 from .run_queue import (
     cancel_run,
+    delete_run,
     last_events,
     list_run_ids,
     queue_run,
@@ -84,6 +85,11 @@ class PostgresTextExtractionStore:
         with self._database.transaction() as cursor:
             cancel_run(cursor, user_id, extraction_id, _KIND)
             return _get_extraction(cursor, user_id, extraction_id)
+
+    def delete_extraction(self, user_id: UUID, extraction_id: UUID) -> None:
+        """Delete a finished extraction and its text."""
+        with self._database.transaction() as cursor:
+            delete_run(cursor, user_id, extraction_id, _KIND)
 
     def has_finished(self, user_id: UUID, run_id: UUID) -> bool:
         """Tell whether an extraction is over."""

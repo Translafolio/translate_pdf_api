@@ -243,7 +243,7 @@ _PRIVILEGES = {
     "login_failures": ["DELETE", "INSERT", "SELECT", "UPDATE"],
     "run_edits": ["DELETE", "INSERT", "SELECT", "UPDATE"],
     "run_events": ["INSERT", "SELECT"],
-    "runs": ["INSERT", "SELECT", "UPDATE"],
+    "runs": ["DELETE", "INSERT", "SELECT", "UPDATE"],
     "sessions": ["DELETE", "INSERT", "SELECT"],
     "token_usage": ["INSERT", "SELECT", "UPDATE"],
     "users": ["DELETE", "INSERT", "SELECT", "UPDATE"],
