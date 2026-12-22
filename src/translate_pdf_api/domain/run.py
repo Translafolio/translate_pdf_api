@@ -6,6 +6,7 @@ from enum import StrEnum
 from uuid import UUID
 
 from .llm import LlmSettings
+from .token_usage import StepTokens, TokenUsage
 
 MAX_ACTIVE_RUNS = 3
 MAX_RUN_ATTEMPTS = 2
@@ -153,6 +154,9 @@ class EventDetails:
     cached_pages: int | None = None
     total_pages: int | None = None
     error: RunError | None = None
+    # What the models of the step used so far in this process. Saved as token usage of
+    # the run, so a saved event has none.
+    tokens_so_far: tuple[StepTokens, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -194,6 +198,8 @@ class Run:
     created_at: datetime
     started_at: datetime | None
     finished_at: datetime | None
+    # Of every attempt and rendering, by step.
+    token_usage: tuple[TokenUsage, ...] = ()
 
 
 def step_progress(

@@ -14,6 +14,8 @@ from uuid import uuid7
 from translate_pdf.sdk import v1
 from translate_pdf.sdk.v1 import (
     LlmOcrConfig,
+    LlmPurpose,
+    LlmUsage,
     OcrEngineUnavailableError,
     RunEvent,
     RunEventKind,
@@ -129,6 +131,37 @@ class ReporterTest(unittest.TestCase):
                     (type_, None if step is None else "rendering", None),
                 )
         self.assertIsNone(self.reporter.step_error)
+
+    def test_tokens(self) -> None:
+        """What each purpose used so far, under the API's names."""
+        self.reporter.on_event(_event(RunEventKind.STEP_STARTED, RunStep.OCR))
+        self.reporter.on_event(
+            RunEvent(
+                RunEventKind.STEP_COMPLETED,
+                step=RunStep.RENDERING,
+                token_usage=tuple(
+                    LlmUsage(purpose, 40, 30, 20, 15) for purpose in LlmPurpose
+                ),
+            )
+        )
+
+        started, completed = (update.get("event") for update in self._written())
+        if started is None or completed is None:
+            self.fail("No event")
+        self.assertEqual(started["tokens"], [])
+        self.assertEqual(
+            completed["tokens"],
+            [
+                {
+                    "step": step.value,
+                    "prompt_tokens": 40,
+                    "completion_tokens": 30,
+                    "calls": 20,
+                    "unreported_calls": 5,
+                }
+                for step in LlmStep
+            ],
+        )
 
     def test_start_of_the_run(self) -> None:
         """The server reports that itself."""

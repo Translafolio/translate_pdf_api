@@ -15,6 +15,8 @@ from ..domain.run import (
     RunError,
     RunErrorCause,
 )
+from ..domain.token_meter import TokenMeter
+from ..domain.token_usage import StepTokens, TokenUsage
 from .ports import (
     Claim,
     EndpointPolicy,
@@ -155,7 +157,7 @@ class RunExecutor:
         updates = self._translator.translate(
             claim.user_id, source, claim.options, models
         )
-        await self._follow(claim, updates, self._complete_translation)
+        await self._follow(claim, models, updates, self._complete_translation)
 
     async def _render(self, claim: Claim, job: RenderJob) -> None:
         """Render pages of a completed run again, with its edits."""
@@ -173,15 +175,17 @@ class RunExecutor:
             models,
             RenderInput(claim.run_id, job.cache_key, job.pages, edits, base_pdf),
         )
-        await self._follow(claim, updates, self._complete_render)
+        await self._follow(claim, models, updates, self._complete_render)
 
     async def _follow[T](
         self,
         claim: Claim,
+        models: dict[LlmStep, ModelAccess],
         updates: AsyncGenerator[EventDetails | T],
         complete: Callable[[Claim, T], None],
     ) -> None:
         """Save each event until the work finishes, or stop it when canceled."""
+        meter = TokenMeter()
         async with aclosing(updates):
             async for update in updates:
                 if not isinstance(update, EventDetails):
@@ -189,7 +193,10 @@ class RunExecutor:
                     self._messenger.events_saved()
                     logger.info("Run completed run_id: %s", claim.run_id)
                     return
-                cancel = await asyncio.to_thread(self._runs.add_event, claim, update)
+                usage = _token_usage(meter.advance(update), models)
+                cancel = await asyncio.to_thread(
+                    self._runs.add_event, claim, update, usage
+                )
                 self._messenger.events_saved()
                 if cancel:
                     break
@@ -247,6 +254,8 @@ class RunExecutor:
                 api_key=keys[settings.credential_id],
                 context_window_tokens=settings.context_window_tokens,
                 max_output_tokens=settings.max_output_tokens,
+                provider=credential.provider,
+                model=settings.model,
             )
         return models
 
@@ -262,6 +271,18 @@ class RunExecutor:
 
 def _log_lost(claim: Claim) -> None:
     logger.warning("Run lost run_id: %s attempt: %s", claim.run_id, claim.attempt)
+
+
+def _token_usage(
+    used: tuple[StepTokens, ...], models: dict[LlmStep, ModelAccess]
+) -> tuple[TokenUsage, ...]:
+    """Name the models that used the tokens."""
+    return tuple(
+        TokenUsage(
+            item.step, models[item.step].provider, models[item.step].model, item.counts
+        )
+        for item in used
+    )
 
 
 def _provider_model(provider: LlmProvider, model: str) -> str:

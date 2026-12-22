@@ -17,6 +17,7 @@ from ....application.glossary import Glossary
 from ....application.live import LiveRuns
 from ....application.llm import LlmConfiguration
 from ....application.runs import Runs
+from ....application.token_usage import TokenUsageReport
 from ....domain.user import Session
 from .spool import Spool
 
@@ -30,6 +31,7 @@ class Services:
     files: Files
     folders: Folders
     runs: Runs
+    token_usage: TokenUsageReport
     editing: TextEditing
     live: LiveRuns
     glossary: Glossary

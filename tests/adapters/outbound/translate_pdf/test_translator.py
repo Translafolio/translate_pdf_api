@@ -29,7 +29,7 @@ from translate_pdf_api.application.ports import (
     TranslationFinished,
     Translator,
 )
-from translate_pdf_api.domain.llm import LlmStep
+from translate_pdf_api.domain.llm import LlmProvider, LlmStep
 from translate_pdf_api.domain.run import (
     DocumentType,
     EventDetails,
@@ -41,6 +41,7 @@ from translate_pdf_api.domain.run import (
     RunOptions,
     RunStepName,
 )
+from translate_pdf_api.domain.token_usage import StepTokens, TokenCounts
 
 from ....support.broker import until
 from ....support.database import DatabaseTestCase
@@ -54,7 +55,9 @@ _DATABASE: DatabaseJson = {
     "user": "user",
     "password": "password",
 }
-_MODEL = ModelAccess("openai/model", None, True, "secret-key", 10, 5)
+_MODEL = ModelAccess(
+    "openai/model", None, True, "secret-key", 10, 5, LlmProvider.OPENAI, "model"
+)
 _MODELS = {step: _MODEL for step in LlmStep}
 _RESULT: UpdateJson = {
     "result": {"cache_key": "ab", "sdk_run_id": None, "cache_hit": True}
@@ -135,8 +138,11 @@ import json, os, sys
 job = json.loads(sys.stdin.buffer.readline())
 content = sys.stdin.buffer.read()
 pages = len(content)
+tokens = {"step": "ocr", "prompt_tokens": 5, "completion_tokens": 4, "calls": 3,
+    "unreported_calls": 2}
 print(json.dumps({"event": {"type": "page_completed", "step": "ocr", "page": pages,
-    "completed_pages": 1, "cached_pages": 0, "total_pages": 1, "error": None}}))
+    "completed_pages": 1, "cached_pages": 0, "total_pages": 1, "error": None,
+    "tokens": [tokens]}}))
 safe = "secret-key" not in str(sys.argv) + str(dict(os.environ))
 scoped = os.environ["HOME"] == os.environ["TMPDIR"] == os.getcwd()
 local = os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] == "True"
@@ -151,7 +157,13 @@ print(json.dumps({"result": {"cache_key": job["models"]["ocr"]["api_key"].encode
             updates,
             [
                 EventDetails(
-                    RunEventType.PAGE_COMPLETED, RunStepName.OCR, 12, 1, 0, 1
+                    RunEventType.PAGE_COMPLETED,
+                    RunStepName.OCR,
+                    12,
+                    1,
+                    0,
+                    1,
+                    tokens_so_far=(StepTokens(LlmStep.OCR, TokenCounts(5, 4, 3, 2)),),
                 ),
                 TranslationFinished(b"secret-key", 3, True),
             ],
@@ -235,7 +247,8 @@ expected = {{"run_id": {str(work.run_id)!r}, "cache_key": "0102", "pages": [2, 3
     "edits": {{{str(block_id)!r}: "mine"}}, "base_size": 8}}
 right = render == expected and base == b"%PDF-old" and source == b"%PDF-source"
 print(json.dumps({{"event": {{"type": "step_started", "step": "rendering", "page": None,
-    "completed_pages": None, "cached_pages": None, "total_pages": 2, "error": None}}}}))
+    "completed_pages": None, "cached_pages": None, "total_pages": 2, "error": None,
+    "tokens": []}}}}))
 open("rendered.pdf", "wb").write(b"%PDF-new" if right else b"wrong")
 print(json.dumps({{"rendered": {{"page_count": 3}}}}))
 """
@@ -445,7 +458,16 @@ class RealChildTest(DatabaseTestCase):
         with tempfile.TemporaryDirectory() as directory:
             content = write_pdf(Path(directory) / "blank.pdf").read_bytes()
 
-        model = ModelAccess("openai/model", None, True, "unused", None, None)
+        model = ModelAccess(
+            "openai/model",
+            None,
+            True,
+            "unused",
+            None,
+            None,
+            LlmProvider.OPENAI,
+            "model",
+        )
         models = {step: model for step in LlmStep}
 
         async def translate() -> TranslationFinished | None:

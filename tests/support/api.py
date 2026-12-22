@@ -19,6 +19,7 @@ from translate_pdf_api.application.glossary import Glossary
 from translate_pdf_api.application.live import LiveRuns
 from translate_pdf_api.application.llm import LlmConfiguration
 from translate_pdf_api.application.runs import Runs
+from translate_pdf_api.application.token_usage import TokenUsageReport
 from translate_pdf_api.domain.user import Session
 
 from .factories import NOW
@@ -39,6 +40,7 @@ class ApiTestCase(unittest.TestCase):
         self.files: Mock = create_autospec(Files, instance=True)
         self.folders: Mock = create_autospec(Folders, instance=True)
         self.runs: Mock = create_autospec(Runs, instance=True)
+        self.token_usage: Mock = create_autospec(TokenUsageReport, instance=True)
         self.live: Mock = create_autospec(LiveRuns, instance=True)
         self.glossary: Mock = create_autospec(Glossary, instance=True)
         self.editing: Mock = create_autospec(TextEditing, instance=True)
@@ -50,6 +52,7 @@ class ApiTestCase(unittest.TestCase):
             files=self.files,
             folders=self.folders,
             runs=self.runs,
+            token_usage=self.token_usage,
             live=self.live,
             glossary=self.glossary,
             editing=self.editing,

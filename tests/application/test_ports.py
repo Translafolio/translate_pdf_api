@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from uuid import UUID
 
 from translate_pdf_api.application import ports
-from translate_pdf_api.domain.llm import LlmSettings
+from translate_pdf_api.domain.llm import LlmProvider, LlmSettings
 from translate_pdf_api.domain.run import (
     RunError,
     RunErrorCause,
@@ -71,6 +71,7 @@ _METHODS = {
         "get_editable",
         "request_render",
     ],
+    "TokenUsageStore": ["recent_usage"],
     "EditStore": ["load_edits", "save_edit", "delete_edit", "delete_unused"],
     "BlockSource": ["load_blocks"],
     "ResultStore": ["load_pdf"],
@@ -114,6 +115,7 @@ _PARAMETERS = {
         "llm",
         "max_active",
     ],
+    ("ExecutionStore", "add_event"): ["claim", "event", "usage"],
     ("ExecutionStore", "complete"): ["claim", "cache_key", "sdk_run_id", "cache_hit"],
     ("ExecutionStore", "fail"): ["claim", "error", "cause"],
     ("RunStore", "request_render"): [
@@ -163,6 +165,7 @@ class PortsTest(ModelTestCase):
             ports.FileStore,
             ports.FolderStore,
             ports.RunStore,
+            ports.TokenUsageStore,
         ):
             for name, signature in signatures_of(port).items():
                 with self.subTest(port=port.__name__, method=name):
@@ -242,6 +245,8 @@ class PortsTest(ModelTestCase):
                 "api_key": str | None,
                 "context_window_tokens": int | None,
                 "max_output_tokens": int | None,
+                "provider": LlmProvider,
+                "model": str,
             },
         )
         self.assert_dataclass(
@@ -251,7 +256,16 @@ class PortsTest(ModelTestCase):
 
     def test_model_access_hides_its_key(self) -> None:
         """Logs and tracebacks only name the model."""
-        access = ports.ModelAccess("openai/model", None, True, "secret", None, None)
+        access = ports.ModelAccess(
+            "openai/model",
+            None,
+            True,
+            "secret",
+            None,
+            None,
+            LlmProvider.OPENAI,
+            "model",
+        )
 
         self.assertEqual(repr(access), "ModelAccess('openai/model')")
 

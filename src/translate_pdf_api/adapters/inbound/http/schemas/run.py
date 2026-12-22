@@ -23,6 +23,7 @@ from .....domain.run import (
 )
 from .base import LanguageCode, Name, Schema
 from .llm import SettingsBody
+from .token_usage import TokenUsageBody
 
 _MAX_PAGES = 1500
 
@@ -115,6 +116,7 @@ class RunBody(Schema):
     rendering: bool
     options: RunOptionsBody
     steps: list[RunStepBody]
+    token_usage: list[TokenUsageBody]
     cache_hit: bool | None
     error: RunError | None
     error_cause: RunErrorCause | None
@@ -132,6 +134,7 @@ class RunBody(Schema):
             rendering=run.rendering,
             options=RunOptionsBody.from_domain(run),
             steps=[RunStepBody.from_domain(step) for step in run.steps],
+            token_usage=[TokenUsageBody.from_domain(item) for item in run.token_usage],
             cache_hit=run.cache_hit,
             error=run.error,
             error_cause=run.error_cause,

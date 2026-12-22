@@ -9,6 +9,8 @@ from translate_pdf_api.adapters.inbound.http.schemas.run import (
     RunPageBody,
     RunStepBody,
 )
+from translate_pdf_api.adapters.inbound.http.schemas.token_usage import TokenUsageBody
+from translate_pdf_api.domain.llm import LlmProvider, LlmStep
 from translate_pdf_api.domain.run import (
     DocumentType,
     EventDetails,
@@ -24,6 +26,7 @@ from translate_pdf_api.domain.run import (
     RunStepName,
     StepStatus,
 )
+from translate_pdf_api.domain.token_usage import TokenCounts, TokenUsage
 
 from .....support.factories import NOW, run
 from .....support.schemas import SchemaTestCase
@@ -119,6 +122,7 @@ class RunBodyTest(SchemaTestCase):
                 "rendering",
                 "options",
                 "steps",
+                "token_usage",
                 "cache_hit",
                 "error",
                 "error_cause",
@@ -138,6 +142,9 @@ class RunBodyTest(SchemaTestCase):
     def test_from_domain(self) -> None:
         """Every field, with the options and models."""
         options = RunOptions("eng", "es", pages=(1, 2), series="S", no_cache=True)
+        usage = TokenUsage(
+            LlmStep.OCR, LlmProvider.GEMINI, "model", TokenCounts(1, 2, 3, 0)
+        )
         steps = (RunStep(RunStepName.OCR, StepStatus.FAILED, 1, 2, 3),)
         value = replace(
             run(RunStatus.FAILED, finished=True, rendering=True),
@@ -147,6 +154,7 @@ class RunBodyTest(SchemaTestCase):
             error=RunError.OCR_FAILED,
             error_cause=RunErrorCause.RATE_LIMITED,
             started_at=NOW,
+            token_usage=(usage,),
         )
 
         body = RunBody.from_domain(value)
@@ -171,6 +179,7 @@ class RunBodyTest(SchemaTestCase):
                         "total_pages": 3,
                     }
                 ],
+                "token_usage": [TokenUsageBody.from_domain(usage).model_dump()],
                 "cache_hit": False,
                 "error": RunError.OCR_FAILED,
                 "error_cause": RunErrorCause.RATE_LIMITED,
@@ -205,7 +214,12 @@ class RunEventBodyTest(SchemaTestCase):
 
         self.assertEqual(
             body.model_dump(),
-            vars(details) | {"sequence": 5, "created_at": NOW},
+            {
+                name: value
+                for name, value in vars(details).items()
+                if name != "tokens_so_far"
+            }
+            | {"sequence": 5, "created_at": NOW},
         )
         self.assert_fields(
             RunEventBody,

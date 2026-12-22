@@ -7,7 +7,17 @@ from fastapi import FastAPI
 
 from .middleware import BodyLimitMiddleware, SecurityHeadersMiddleware
 from .problems import install_problem_handlers
-from .routers import account, editing, files, folders, glossary, llm, runs, service
+from .routers import (
+    account,
+    editing,
+    files,
+    folders,
+    glossary,
+    llm,
+    runs,
+    service,
+    token_usage,
+)
 
 API_PREFIX = "/v1"
 
@@ -27,6 +37,7 @@ def create_app(
     )
     for router in (
         account.router,
+        token_usage.router,
         llm.router,
         files.router,
         folders.router,

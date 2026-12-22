@@ -28,6 +28,7 @@ from .adapters.outbound.postgres.folder_store import PostgresFolderStore
 from .adapters.outbound.postgres.llm_store import PostgresLlmStore
 from .adapters.outbound.postgres.outbox import PostgresOutbox
 from .adapters.outbound.postgres.run_store import PostgresRunStore
+from .adapters.outbound.postgres.token_usage_store import PostgresTokenUsageStore
 from .adapters.outbound.postgres.user_store import PostgresUserStore
 from .adapters.outbound.rabbitmq.broker import Broker
 from .adapters.outbound.rabbitmq.event_feed import RabbitEventFeed
@@ -47,6 +48,7 @@ from .application.live import LiveRuns
 from .application.llm import LlmConfiguration
 from .application.recovery import RunRecovery
 from .application.runs import Runs
+from .application.token_usage import TokenUsageReport
 from .config import Config, ConfigurationError, load_config
 from .domain.file import StorageQuota
 from .logs import configure_logging
@@ -131,6 +133,7 @@ async def _serve(app: FastAPI, config: Config) -> AsyncIterator[None]:
         ),
         folders=Folders(PostgresFolderStore(database)),
         runs=Runs(runs, files, library, llm, glossary, messenger),
+        token_usage=TokenUsageReport(PostgresTokenUsageStore(database)),
         editing=TextEditing(
             runs,
             edits,

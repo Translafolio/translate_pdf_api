@@ -5,7 +5,7 @@ import unittest
 from collections.abc import AsyncGenerator
 from dataclasses import replace
 from datetime import timedelta
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 from uuid import UUID, uuid7
 
 from translate_pdf_api.application import execution
@@ -43,6 +43,11 @@ from translate_pdf_api.domain.run import (
     RunEventType,
     RunOptions,
     RunStepName,
+)
+from translate_pdf_api.domain.token_usage import (
+    StepTokens,
+    TokenCounts,
+    TokenUsage,
 )
 
 from ..support import factories
@@ -274,7 +279,7 @@ class RunExecutorOutcomeTest(OutcomeTestCase):
 
         await self._executor().execute(self.claim)
 
-        self.runs.add_event.assert_called_once_with(self.claim, progress)
+        self.runs.add_event.assert_called_once_with(self.claim, progress, ())
         self.runs.complete.assert_called_once_with(
             self.claim, b"key", 7, cache_hit=True
         )
@@ -283,13 +288,74 @@ class RunExecutorOutcomeTest(OutcomeTestCase):
             self.claim.user_id, self.claim.file_id
         )
 
+    async def test_token_usage(self) -> None:
+        """Only what each event adds, for the model as the user wrote it."""
+        default = replace(self.claim.llm.default, model="openai/main")
+        ocr = replace(default, model="eyes")
+        self.claim = replace(self.claim, llm=LlmSettings(default, ocr=ocr))
+        self._credential()
+
+        def event(
+            step: RunStepName, llm_step: LlmStep, *counts: int
+        ) -> EventDetails:
+            tokens = StepTokens(llm_step, TokenCounts(*counts))
+            return EventDetails(
+                RunEventType.STEP_COMPLETED, step, tokens_so_far=(tokens,)
+            )
+
+        events = (
+            event(RunStepName.OCR, LlmStep.OCR, 10, 5, 1, 0),
+            event(RunStepName.OCR, LlmStep.OCR, 30, 5, 2, 1),
+            event(RunStepName.OCR, LlmStep.OCR, 30, 5, 2, 1),
+            # Reading and rendering can both ask the layout model.
+            event(RunStepName.OCR, LlmStep.LAYOUT, 8, 8, 1, 0),
+            event(RunStepName.RENDERING, LlmStep.LAYOUT, 7, 6, 5, 4),
+        )
+        self.translator = ScriptedTranslator(*events, _FINISHED)
+
+        # A second attempt runs in a process of its own, which counts from zero.
+        for _ in range(2):
+            await self._executor().execute(self.claim)
+
+        openai = LlmProvider.OPENAI
+        usage = [
+            (TokenUsage(LlmStep.OCR, openai, "eyes", TokenCounts(10, 5, 1, 0)),),
+            (TokenUsage(LlmStep.OCR, openai, "eyes", TokenCounts(20, 0, 1, 1)),),
+            (),
+            (
+                TokenUsage(
+                    LlmStep.LAYOUT, openai, "openai/main", TokenCounts(8, 8, 1, 0)
+                ),
+            ),
+            (
+                TokenUsage(
+                    LlmStep.LAYOUT, openai, "openai/main", TokenCounts(7, 6, 5, 4)
+                ),
+            ),
+        ]
+        self.assertEqual(
+            self.runs.add_event.call_args_list,
+            [
+                call(self.claim, saved, used)
+                for saved, used in zip(events, usage, strict=True)
+            ]
+            * 2,
+        )
+
     async def test_models_of_every_step(self) -> None:
         """Keys are decrypted for this user and credential."""
         await self._executor().execute(self.claim)
 
         credential_id = self.claim.llm.default.credential_id
         access = ModelAccess(
-            "openai/model", "https://llm.example.com", True, "plain", None, None
+            "openai/model",
+            "https://llm.example.com",
+            True,
+            "plain",
+            None,
+            None,
+            LlmProvider.OPENAI,
+            "model",
         )
         self.assertEqual(self.translator.models, {step: access for step in LlmStep})
         self.cipher.decrypt.assert_called_once_with(
@@ -488,7 +554,7 @@ class RenderOutcomeTest(OutcomeTestCase):
                 self.claim.run_id, b"key", (2,), {self.block_id: "mine"}, b"%PDF-old"
             ),
         )
-        self.runs.add_event.assert_called_once_with(self.claim, progress)
+        self.runs.add_event.assert_called_once_with(self.claim, progress, ())
         self.runs.complete_render.assert_called_once_with(self.claim, b"%PDF-new")
         self.runs.complete.assert_not_called()
         self.runs.load_render_input.assert_called_once_with(self.claim)

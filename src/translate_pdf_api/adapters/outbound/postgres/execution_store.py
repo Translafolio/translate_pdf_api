@@ -1,5 +1,6 @@
 """Runs in PostgreSQL, for the workers that execute them."""
 
+from collections.abc import Sequence
 from datetime import timedelta
 from uuid import UUID
 
@@ -14,6 +15,7 @@ from ....domain.run import (
     RunEventType,
     RunStatus,
 )
+from ....domain.token_usage import TokenUsage
 from .database import Database
 from .run_rows import (
     end_rendering,
@@ -22,6 +24,7 @@ from .run_rows import (
     llm_from_json,
     options_from_json,
 )
+from .token_usage_rows import add_token_usage
 
 # Runs taken from lost workers in one transaction. The next sweep finds the others.
 _RECOVERY_BATCH = 100
@@ -150,11 +153,20 @@ class PostgresExecutionStore:
             )
             return Recovered(runs=len(lost), jobs=cursor.rowcount)
 
-    def add_event(self, claim: Claim, event: EventDetails) -> bool:
-        """Save an event and tell whether the user asked to cancel."""
+    def add_event(
+        self, claim: Claim, event: EventDetails, usage: Sequence[TokenUsage] = ()
+    ) -> bool:
+        """Save an event and what was used, and tell whether the user asked to cancel."""
         with self._database.transaction() as cursor:
+            if usage:
+                # Usage refers to the account, and accounts are locked before runs.
+                cursor.execute(
+                    "SELECT 1 FROM api.users WHERE id = %s FOR KEY SHARE",
+                    (claim.user_id,),
+                )
             cancel_requested = _lock(cursor, claim)
             insert_event(cursor, claim.run_id, event)
+            add_token_usage(cursor, claim.user_id, claim.run_id, usage)
             return cancel_requested
 
     def complete(

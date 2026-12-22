@@ -23,6 +23,7 @@ from translate_pdf_api.domain.run import (
     StepStatus,
     step_progress,
 )
+from translate_pdf_api.domain.token_usage import StepTokens, TokenUsage
 
 from ..support.models import ModelTestCase
 
@@ -124,6 +125,7 @@ class RunModelsTest(ModelTestCase):
                 "cached_pages": int | None,
                 "total_pages": int | None,
                 "error": RunError | None,
+                "tokens_so_far": tuple[StepTokens, ...],
             },
             {
                 "step": None,
@@ -132,6 +134,7 @@ class RunModelsTest(ModelTestCase):
                 "cached_pages": None,
                 "total_pages": None,
                 "error": None,
+                "tokens_so_far": (),
             },
         )
         self.assert_dataclass(
@@ -178,7 +181,9 @@ class RunModelsTest(ModelTestCase):
                 "created_at": datetime,
                 "started_at": datetime | None,
                 "finished_at": datetime | None,
+                "token_usage": tuple[TokenUsage, ...],
             },
+            {"token_usage": ()},
         )
 
     def test_which_events_end_a_run(self) -> None:

@@ -27,6 +27,7 @@ from ....domain.run import (
     RunOptions,
     RunStepName,
 )
+from ....domain.token_usage import StepTokens, TokenCounts
 from .messages import (
     RENDERED_FILE_NAME,
     DatabaseJson,
@@ -230,6 +231,18 @@ def _event(value: EventJson) -> EventDetails:
         cached_pages=value["cached_pages"],
         total_pages=value["total_pages"],
         error=None if value["error"] is None else RunError(value["error"]),
+        tokens_so_far=tuple(
+            StepTokens(
+                LlmStep(tokens["step"]),
+                TokenCounts(
+                    prompt_tokens=tokens["prompt_tokens"],
+                    completion_tokens=tokens["completion_tokens"],
+                    calls=tokens["calls"],
+                    unreported_calls=tokens["unreported_calls"],
+                ),
+            )
+            for tokens in value["tokens"]
+        ),
     )
 
 

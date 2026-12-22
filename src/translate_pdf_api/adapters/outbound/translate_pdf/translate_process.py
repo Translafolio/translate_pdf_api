@@ -113,6 +113,17 @@ class Reporter:
                     "cached_pages": event.cached_pages,
                     "total_pages": event.total_pages,
                     "error": None if error is None else error.value,
+                    "tokens": [
+                        {
+                            # Both use the same names.
+                            "step": LlmStep(usage.purpose.value).value,
+                            "prompt_tokens": usage.prompt_tokens,
+                            "completion_tokens": usage.completion_tokens,
+                            "calls": usage.calls,
+                            "unreported_calls": usage.calls - usage.reported_calls,
+                        }
+                        for usage in event.token_usage
+                    ],
                 }
             }
         )

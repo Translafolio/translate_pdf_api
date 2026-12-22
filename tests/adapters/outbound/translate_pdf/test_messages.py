@@ -67,6 +67,17 @@ class MessagesTest(ModelTestCase):
                 "cached_pages": int | None,
                 "total_pages": int | None,
                 "error": str | None,
+                "tokens": list[messages.TokensJson],
+            },
+        )
+        self.assert_fields(
+            messages.TokensJson,
+            {
+                "step": str,
+                "prompt_tokens": int,
+                "completion_tokens": int,
+                "calls": int,
+                "unreported_calls": int,
             },
         )
         self.assert_fields(

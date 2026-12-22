@@ -44,6 +44,7 @@ class AppTest(unittest.TestCase):
                     "GET /v1/runs/{run_id}/pages/{page}/blocks",
                     "GET /v1/runs/{run_id}/result",
                     "GET /v1/users/me",
+                    "GET /v1/users/me/token-usage",
                     "GET /v1/users/me/usage",
                     "POST /v1/files",
                     "POST /v1/files/{file_id}/runs",

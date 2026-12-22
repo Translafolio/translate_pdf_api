@@ -427,6 +427,12 @@ class ConstraintTest(DatabaseTestCase):
                 (self.user_id,),
             )
             cursor.execute("UPDATE api.files SET folder_id = d.id FROM api.folders d")
+            cursor.execute(
+                "INSERT INTO api.token_usage (user_id, run_id, step, provider, model,"
+                " prompt_tokens, completion_tokens, calls, unreported_calls)"
+                " VALUES (%s, %s, 'ocr', 'openai', 'm', 1, 1, 1, 0)",
+                (self.user_id, run_id),
+            )
 
     def assert_violates(self, table: str, changes: dict[str, str]) -> None:
         """Check that no row of a table takes any of these assignments."""
@@ -519,6 +525,17 @@ class ConstraintTest(DatabaseTestCase):
         for name in ("''", "' a'", "'a '", "repeat('a', 61)", "E'a\\nb'"):
             with self.subTest(name=name):
                 self.assert_violates("folders", {"chk_folder_name": f"name = {name}"})
+
+    def test_token_usage(self) -> None:
+        """Counts of a real step."""
+        for changes in (
+            {"chk_token_usage_step": "step = 'default'"},
+            {"chk_token_usage_counts": "prompt_tokens = -1"},
+            {"chk_token_usage_counts": "completion_tokens = -1"},
+            {"chk_token_usage_counts": "unreported_calls = -1"},
+            {"chk_token_usage_counts": "unreported_calls = 2"},
+        ):
+            self.assert_violates("token_usage", changes)
 
     def test_thumbnail_size(self) -> None:
         """The same limit as the code's."""

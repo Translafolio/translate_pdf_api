@@ -46,6 +46,7 @@ from ..domain.run import (
     RunOptions,
 )
 from ..domain.text_block import MachineBlock
+from ..domain.token_usage import TokenUsage
 from ..domain.user import LoginRecord, Session, User
 
 
@@ -357,6 +358,14 @@ class RunStore(Protocol):
         ...
 
 
+class TokenUsageStore(Protocol):
+    """What the runs of each user used, also those that were deleted."""
+
+    def recent_usage(self, user_id: UUID, days: int) -> list[TokenUsage]:
+        """Return the totals of the last days in UTC, most tokens first."""
+        ...
+
+
 class EditStore(Protocol):
     """The translations that users wrote for blocks of their runs."""
 
@@ -529,8 +538,14 @@ class ExecutionStore(Protocol):
         """Queue the run again, without counting this attempt."""
         ...
 
-    def add_event(self, claim: Claim, event: EventDetails) -> bool:
-        """Save an event and tell whether the user asked to cancel."""
+    def add_event(
+        self, claim: Claim, event: EventDetails, usage: Sequence[TokenUsage] = ()
+    ) -> bool:
+        """Save an event and tell whether the user asked to cancel.
+
+        ``usage`` is what the run's models used since the event before, and is added up
+        in the same step.
+        """
         ...
 
     def complete(
@@ -576,6 +591,9 @@ class ModelAccess:
     api_key: str | None
     context_window_tokens: int | None
     max_output_tokens: int | None
+    # As the user chose them, for the token usage.
+    provider: LlmProvider
+    model: str
 
     def __repr__(self) -> str:
         """Keep the key out of logs and tracebacks."""

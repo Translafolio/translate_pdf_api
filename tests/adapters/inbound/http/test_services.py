@@ -20,6 +20,7 @@ class ServicesModelTest(ModelTestCase):
                 "files",
                 "folders",
                 "runs",
+                "token_usage",
                 "editing",
                 "live",
                 "glossary",

@@ -34,6 +34,7 @@ from .run_rows import (
     options_to_json,
 )
 from .storage_usage import storage_full, storage_usage
+from .token_usage_rows import load_run_usage
 
 _USE_INTERVAL = timedelta(days=1)
 
@@ -396,6 +397,7 @@ def _load_runs(cursor: Cursor, user_id: UUID, run_ids: list[UUID]) -> list[Run]:
             cache_hits[row[0]] = event
         else:
             last_events[row[0]][event.step] = event
+    token_usage = load_run_usage(cursor, user_id, run_ids)
     cursor.execute(
         """
         SELECT r.id, r.file_id, r.status, r.options, r.llm_settings, r.cache_hit,
@@ -423,6 +425,7 @@ def _load_runs(cursor: Cursor, user_id: UUID, run_ids: list[UUID]) -> list[Run]:
             created_at=row[7],
             started_at=row[8],
             finished_at=row[9],
+            token_usage=token_usage.get(row[0], ()),
         )
         for row in cursor.fetchall()
     ]
