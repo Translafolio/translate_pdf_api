@@ -53,6 +53,7 @@ class ConfigModelTest(ModelTestCase):
                 "allow_private_llm_hosts": bool,
                 "max_upload_bytes": int,
                 "max_user_storage_bytes": int,
+                "secure_cookies": bool,
                 "tool_environment": Mapping[str, str],
             },
         )
@@ -91,6 +92,7 @@ class LoadConfigTest(ModelTestCase):
                 allow_private_llm_hosts=False,
                 max_upload_bytes=50 * _MIB,
                 max_user_storage_bytes=1024 * _MIB,
+                secure_cookies=True,
                 tool_environment={},
             ),
         )

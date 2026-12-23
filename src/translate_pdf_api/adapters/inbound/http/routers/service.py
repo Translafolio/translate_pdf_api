@@ -4,7 +4,7 @@ from fastapi import APIRouter
 
 from .....domain.errors import ApplicationError, ProblemCode
 from ..problems import problems
-from ..schemas.glossary import LanguageBody
+from ..schemas.language import LanguageBody
 from ..schemas.service import HealthBody
 from ..services import ServicesDependency
 
@@ -16,7 +16,7 @@ def list_languages(services: ServicesDependency) -> list[LanguageBody]:
     """List the supported languages."""
     return [
         LanguageBody(code=language.code, name=language.name)
-        for language in services.glossary.languages()
+        for language in services.languages.list()
     ]
 
 

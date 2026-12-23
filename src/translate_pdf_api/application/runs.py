@@ -7,7 +7,7 @@ from ..domain.errors import ApplicationError, ProblemCode
 from ..domain.file import Download
 from ..domain.llm import LlmSettings
 from ..domain.run import MAX_ACTIVE_RUNS, Run, RunEvent, RunOptions
-from .glossary import Glossary
+from .languages import Languages
 from .llm import LlmConfiguration
 from .ports import FileStore, Messenger, ResultStore, RunStore
 
@@ -21,14 +21,14 @@ class Runs:
         files: FileStore,
         results: ResultStore,
         llm: LlmConfiguration,
-        glossary: Glossary,
+        languages: Languages,
         messenger: Messenger,
     ) -> None:
         self._store = store
         self._files = files
         self._results = results
         self._llm = llm
-        self._glossary = glossary
+        self._languages = languages
         self._messenger = messenger
 
     def start(
@@ -40,8 +40,8 @@ class Runs:
     ) -> tuple[Run, bool]:
         """Return a queued run, or the unfinished one that does the same, and if it is new."""
         file = self._files.get_file(user_id, file_id)
-        self._glossary.check_language("source_language", options.source_language)
-        self._glossary.check_language("target_language", options.target_language)
+        self._languages.check("source_language", options.source_language)
+        self._languages.check("target_language", options.target_language)
         file.check_pages(options.pages)
         settings = self._llm.settings_for_run(user_id, llm)
         run, is_new = self._store.create_run(

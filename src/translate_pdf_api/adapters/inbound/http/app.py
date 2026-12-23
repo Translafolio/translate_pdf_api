@@ -12,7 +12,6 @@ from .routers import (
     editing,
     files,
     folders,
-    glossary,
     llm,
     runs,
     service,
@@ -48,7 +47,6 @@ def create_app(
         runs.router,
         editing.router,
         text_extractions.router,
-        glossary.router,
         tools.router,
         service.router,
     ):

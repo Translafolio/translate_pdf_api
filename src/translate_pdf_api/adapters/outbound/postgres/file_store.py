@@ -217,9 +217,8 @@ class PostgresFileStore:
         with self._database.transaction() as cursor:
             cursor.execute(
                 """
-                SELECT c.thumbnail, c.thumbnail_failed
-                FROM api.files f JOIN api.file_contents c ON c.sha256 = f.content_sha256
-                WHERE f.owner_id = %s AND f.id = %s
+                SELECT thumbnail, thumbnail_failed FROM api.files
+                WHERE owner_id = %s AND id = %s
                 """,
                 (user_id, file_id),
             )
@@ -231,18 +230,16 @@ class PostgresFileStore:
     def save_thumbnail(
         self, user_id: UUID, file_id: UUID, image: bytes | None
     ) -> None:
-        """Keep a first-page picture with the content, unless one is kept already.
+        """Keep a first-page picture with the file, unless one is kept already.
 
-        None means that it can't be drawn. Equal PDFs share either, as they share the
-        content.
+        None means that it can't be drawn. Other users with an equal PDF get their own,
+        so that nobody can tell from the time it takes that someone else has it.
         """
         with self._database.transaction() as cursor:
             cursor.execute(
                 """
-                UPDATE api.file_contents c SET thumbnail = %s, thumbnail_failed = %s
-                FROM api.files f
-                WHERE f.content_sha256 = c.sha256 AND f.owner_id = %s AND f.id = %s
-                  AND c.thumbnail IS NULL
+                UPDATE api.files SET thumbnail = %s, thumbnail_failed = %s
+                WHERE owner_id = %s AND id = %s AND thumbnail IS NULL
                 """,
                 (image, image is None, user_id, file_id),
             )

@@ -69,7 +69,7 @@ def _config(job: ExtractionJobJson) -> SdkConfig:
             job["language"], job["ocr_quality"], job["document_type"], job["ocr_model"]
         ),
         no_cache=job["no_cache"],
-        # Series are shared, so a guess could apply another user's glossary.
+        # The SDK's glossaries are shared, so a guess could apply another user's terms.
         guess_series=False,
         # Otherwise a result would tell that another user has the same PDF.
         cache_scope=job["cache_scope"],

@@ -9,13 +9,13 @@ from fastapi.testclient import TestClient
 from httpx2 import Response
 
 from translate_pdf_api.adapters.inbound.http.app import create_app
-from translate_pdf_api.adapters.inbound.http.services import Services
+from translate_pdf_api.adapters.inbound.http.services import Services, SessionCookie
 from translate_pdf_api.adapters.inbound.http.spool import Spool
 from translate_pdf_api.application.accounts import Accounts
 from translate_pdf_api.application.editing import TextEditing
 from translate_pdf_api.application.files import Files
 from translate_pdf_api.application.folders import Folders
-from translate_pdf_api.application.glossary import Glossary
+from translate_pdf_api.application.languages import Languages
 from translate_pdf_api.application.live import LiveRuns
 from translate_pdf_api.application.llm import LlmConfiguration
 from translate_pdf_api.application.runs import Runs
@@ -44,7 +44,7 @@ class ApiTestCase(unittest.TestCase):
         self.runs: Mock = create_autospec(Runs, instance=True)
         self.token_usage: Mock = create_autospec(TokenUsageReport, instance=True)
         self.live: Mock = create_autospec(LiveRuns, instance=True)
-        self.glossary: Mock = create_autospec(Glossary, instance=True)
+        self.languages: Mock = create_autospec(Languages, instance=True)
         self.editing: Mock = create_autospec(TextEditing, instance=True)
         self.text_extractions: Mock = create_autospec(TextExtractions, instance=True)
         self.tools: Mock = create_autospec(Tools, instance=True)
@@ -58,7 +58,7 @@ class ApiTestCase(unittest.TestCase):
             runs=self.runs,
             token_usage=self.token_usage,
             live=self.live,
-            glossary=self.glossary,
+            languages=self.languages,
             editing=self.editing,
             text_extractions=self.text_extractions,
             tools=self.tools,
@@ -67,6 +67,7 @@ class ApiTestCase(unittest.TestCase):
             upload_slots=asyncio.Semaphore(2),
             result_slots=asyncio.Semaphore(2),
             spool=Spool(2, 1),
+            session_cookie=SessionCookie(secure=True),
         )
         self.client = TestClient(self.app, raise_server_exceptions=False)
         self.addCleanup(self.client.close)

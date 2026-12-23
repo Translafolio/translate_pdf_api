@@ -10,7 +10,7 @@ from ..domain.text_extraction import (
     TextExtraction,
     TextExtractionOptions,
 )
-from .glossary import Glossary
+from .languages import Languages
 from .llm import LlmConfiguration
 from .ports import FileStore, Messenger, TextExtractionStore
 
@@ -23,14 +23,14 @@ class TextExtractions:
         store: TextExtractionStore,
         files: FileStore,
         llm: LlmConfiguration,
-        glossary: Glossary,
+        languages: Languages,
         messenger: Messenger,
         quota: StorageQuota,
     ) -> None:
         self._store = store
         self._files = files
         self._llm = llm
-        self._glossary = glossary
+        self._languages = languages
         self._messenger = messenger
         self._quota = quota
 
@@ -39,7 +39,7 @@ class TextExtractions:
     ) -> tuple[TextExtraction, bool]:
         """Return a queued extraction, or the unfinished same one, and if it is new."""
         file = self._files.get_file(user_id, file_id)
-        self._glossary.check_language("language", options.language)
+        self._languages.check("language", options.language)
         file.check_pages(options.pages)
         extraction, is_new = self._store.create_extraction(
             user_id,

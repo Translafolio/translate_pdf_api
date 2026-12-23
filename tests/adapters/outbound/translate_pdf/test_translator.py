@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from uuid import uuid7
 
-from translate_pdf_api.adapters.outbound.translate_pdf import translator
+from translate_pdf_api.adapters.outbound.translate_pdf import sandbox, translator
 from translate_pdf_api.adapters.outbound.translate_pdf.messages import (
     DatabaseJson,
     UpdateJson,
@@ -71,12 +71,12 @@ _RESULT: UpdateJson = {
 
 @contextmanager
 def _child(script: str) -> Iterator[list[asyncio.subprocess.Process]]:
-    """Start a script instead of the translation module."""
+    """Start a script instead of the translation module, which has to be isolated."""
     start = asyncio.create_subprocess_exec
     started: list[asyncio.subprocess.Process] = []
 
     async def replaced(
-        *_: str,
+        *command: str,
         stdin: int,
         stdout: int,
         stderr: int | None = None,
@@ -85,6 +85,8 @@ def _child(script: str) -> Iterator[list[asyncio.subprocess.Process]]:
         pass_fds: tuple[int, ...] = (),
         start_new_session: bool = False,
     ) -> asyncio.subprocess.Process:
+        if command[:4] != (sys.executable, "-I", "-m", sandbox.__name__):
+            raise AssertionError(f"Not started through the sandbox: {command}")
         process = await start(
             sys.executable,
             "-c",
@@ -153,6 +155,7 @@ print(json.dumps({"event": {"type": "page_completed", "step": "ocr", "page": pag
 safe = "secret-key" not in str(sys.argv) + str(dict(os.environ))
 scoped = os.environ["HOME"] == os.environ["TMPDIR"] == os.getcwd()
 local = os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] == "True"
+local = local and os.environ["LITELLM_MODE"] == "PRODUCTION"
 group = os.getpgrp() == os.getpid()
 print(json.dumps({"result": {"cache_key": job["models"]["ocr"]["api_key"].encode().hex(),
     "sdk_run_id": 3, "cache_hit": safe and scoped and local and group}}))
@@ -185,7 +188,6 @@ print(json.dumps({"result": {"cache_key": job["models"]["ocr"]["api_key"].encode
             OcrEngine.PYMUPDF,
             OcrQuality.HIGH,
             (2,),
-            "S",
             True,
         )
 
@@ -215,7 +217,6 @@ print(json.dumps({"result": {"cache_key": job["models"]["ocr"]["api_key"].encode
                 "ocr_engine": "pymupdf",
                 "ocr_quality": "high",
                 "pages": [2],
-                "series": "S",
                 "no_cache": True,
                 "render": None,
             },

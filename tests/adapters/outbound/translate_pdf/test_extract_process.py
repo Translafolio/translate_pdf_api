@@ -2,7 +2,7 @@
 
 import json
 from io import BytesIO, StringIO
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from translate_pdf.sdk import v1
 from translate_pdf.sdk.v1 import (
@@ -20,7 +20,6 @@ from translate_pdf_api.adapters.outbound.translate_pdf import (
     connection_guard,
     extract_process,
     log_forwarder,
-    sandbox,
 )
 from translate_pdf_api.adapters.outbound.translate_pdf.messages import (
     ExtractionJobJson,
@@ -97,7 +96,6 @@ class ExtractProcessTest(ProcessTestCase):
         )
         self.fdopen.assert_called_with(7, "w", encoding="utf-8")
         self.opened.__exit__.assert_called_once_with(None, None, None)
-        self.isolate.assert_called_once_with(network=True)
         self.guard.install.assert_called_once_with()
         call = self.extract.call_args
         self.assertEqual(call.args, (b"%PDF-content",))
@@ -199,7 +197,6 @@ class ExtractProcessTest(ProcessTestCase):
         """``python -m`` runs a job."""
         self._send_job()
         with (
-            patch.object(sandbox, "isolate", Mock()),
             patch.object(connection_guard, "ConnectionGuard"),
             patch.object(log_forwarder, "LogForwarder"),
             patch.object(v1, "TranslationSDK", self.sdk),

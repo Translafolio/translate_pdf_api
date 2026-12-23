@@ -5,7 +5,7 @@ info:
 
 http:
   method: POST
-  url: "{{base_url}}/series"
+  url: "{{base_url}}/folders"
   headers:
     - name: "Content-Type"
       value: "application/JSON"
@@ -16,7 +16,7 @@ http:
 runtime:
   scripts:
     - type: before-request
-      code: "req.setBody(JSON.stringify({ title: \"a\".repeat(400 * 1024) }));"
+      code: "req.setBody(JSON.stringify({ name: \"a\".repeat(400 * 1024) }));"
   assertions:
     - expression: res.status
       operator: in

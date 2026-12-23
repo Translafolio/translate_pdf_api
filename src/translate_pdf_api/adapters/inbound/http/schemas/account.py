@@ -9,6 +9,30 @@ from pydantic import Field, StrictBool
 from .....domain.user import User
 from .base import NO_CONTROL_CHARACTERS, Schema
 
+# Not `type` statements: pydantic would then show the values in a repr.
+NewPassword = Annotated[
+    str,
+    Field(
+        min_length=12,
+        max_length=128,
+        # Not only spaces.
+        pattern=r"\S",
+        repr=False,
+        json_schema_extra={"format": "password"},
+    ),
+    NO_CONTROL_CHARACTERS,
+]
+Password = Annotated[
+    str,
+    Field(
+        min_length=1,
+        max_length=128,
+        repr=False,
+        json_schema_extra={"format": "password"},
+    ),
+    NO_CONTROL_CHARACTERS,
+]
+
 
 class SignUpBody(Schema):
     """A new account."""
@@ -21,18 +45,7 @@ class SignUpBody(Schema):
         Field(min_length=5, max_length=254, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$"),
         NO_CONTROL_CHARACTERS,
     ]
-    password: Annotated[
-        str,
-        Field(
-            min_length=12,
-            max_length=128,
-            # Not only spaces.
-            pattern=r"\S",
-            repr=False,
-            json_schema_extra={"format": "password"},
-        ),
-        NO_CONTROL_CHARACTERS,
-    ]
+    password: NewPassword
 
 
 class LoginBody(Schema):
@@ -41,32 +54,21 @@ class LoginBody(Schema):
     username: Annotated[
         str, Field(min_length=1, max_length=64), NO_CONTROL_CHARACTERS
     ]
-    password: Annotated[
-        str,
-        Field(
-            min_length=1,
-            max_length=128,
-            repr=False,
-            json_schema_extra={"format": "password"},
-        ),
-        NO_CONTROL_CHARACTERS,
-    ]
+    password: Password
     remember_me: StrictBool = False
+
+
+class PasswordChangeBody(Schema):
+    """A new password, confirmed with the current one."""
+
+    current_password: Password
+    new_password: NewPassword
 
 
 class AccountDeletionBody(Schema):
     """The password that confirms the deletion of an account."""
 
-    password: Annotated[
-        str,
-        Field(
-            min_length=1,
-            max_length=128,
-            repr=False,
-            json_schema_extra={"format": "password"},
-        ),
-        NO_CONTROL_CHARACTERS,
-    ]
+    password: Password
 
 
 class UserBody(Schema):
@@ -91,5 +93,5 @@ class UserBody(Schema):
 class SessionBody(Schema):
     """A new session with its token."""
 
-    token: Annotated[str, Field(repr=False)]
+    token: Annotated[str | None, Field(repr=False)]
     expires_at: datetime

@@ -144,12 +144,24 @@ class PostgresUserStore:
                 )
         return None
 
-    def create_session(self, session: Session) -> None:
-        """Save a session and clear the account's failed sign-ins."""
+    def create_session(self, session: Session, password_hash: str) -> bool:
+        """Save a session, unless the password was changed since it was checked."""
         with self._database.transaction() as cursor:
             cursor.execute(
                 "DELETE FROM api.sessions WHERE expires_at <= CURRENT_TIMESTAMP"
             )
+            # Waits for a change of the password, and keeps one from starting. It then
+            # deletes this session with the others.
+            cursor.execute(
+                """
+                SELECT username FROM api.users WHERE id = %s AND password_hash = %s
+                FOR SHARE
+                """,
+                (session.user_id, password_hash),
+            )
+            row = cursor.fetchone()
+            if row is None:
+                return False
             cursor.execute(
                 """
                 INSERT INTO api.sessions (token_sha256, user_id, expires_at)
@@ -157,12 +169,8 @@ class PostgresUserStore:
                 """,
                 (session.token_sha256, session.user_id, session.expires_at),
             )
-            cursor.execute(
-                "SELECT username FROM api.users WHERE id = %s", (session.user_id,)
-            )
-            row = cursor.fetchone()
-            if row is not None:
-                _clear_failures(cursor, row[0])
+            _clear_failures(cursor, row[0])
+        return True
 
     def find_session(self, token_sha256: bytes) -> Session | None:
         """Return a session that has not expired."""
@@ -183,6 +191,29 @@ class PostgresUserStore:
             cursor.execute(
                 "DELETE FROM api.sessions WHERE token_sha256 = %s", (token_sha256,)
             )
+
+    def delete_sessions(self, user_id: UUID) -> None:
+        """Delete all sessions of an account."""
+        with self._database.transaction() as cursor:
+            cursor.execute("DELETE FROM api.sessions WHERE user_id = %s", (user_id,))
+
+    def change_password(self, session: Session, old_hash: str, new_hash: str) -> bool:
+        """Replace a password, and delete every session of its account but this one."""
+        with self._database.transaction() as cursor:
+            cursor.execute(
+                """
+                UPDATE api.users SET password_hash = %s
+                WHERE id = %s AND password_hash = %s
+                """,
+                (new_hash, session.user_id, old_hash),
+            )
+            if cursor.rowcount == 0:
+                return False
+            cursor.execute(
+                "DELETE FROM api.sessions WHERE user_id = %s AND token_sha256 <> %s",
+                (session.user_id, session.token_sha256),
+            )
+        return True
 
     def delete_user(self, user_id: UUID) -> None:
         """Delete an account and all it owns, or raise while a run is active."""

@@ -166,7 +166,7 @@ class ServeTest(unittest.IsolatedAsyncioTestCase):
             async with asyncio.timeout(60), main._serve(app, _config()):
                 services = app.state.services
                 self.assertTrue(services.is_healthy())
-                self.assertGreater(len(services.glossary.languages()), 0)
+                self.assertGreater(len(services.languages.list()), 0)
                 user = await asyncio.to_thread(
                     services.accounts.sign_up,
                     "name",
