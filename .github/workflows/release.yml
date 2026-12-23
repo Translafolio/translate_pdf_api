@@ -1,32 +1,37 @@
 name: Build and release
 
-# A run that failed partway can be re-run, or started again from the Actions tab:
-# it releases the latest main and reuses the version commit and tag already there.
-# Only a merged pull request into main releases; closing one unmerged does not.
+# Every merged pull request into main releases its stable version as a container image
+# and a GitHub release. Closing one unmerged does not release. There is no way to
+# start a release by hand: a run that failed partway is fixed with "Re-run failed
+# jobs", which releases the latest main and reuses the version commit, image, tag and
+# release branch already there.
+#
+# After the release, the released commit is kept on a release/vX.Y.Z branch, and main is
+# merged back into develop, so develop starts its next beta from the stable version.
 on:
   pull_request:
     types: [closed]
     branches:
       - main
-  workflow_dispatch:
 
 permissions:
   contents: write
   packages: write
 
-# Releases run one at a time, so two cannot change main together.
+# Releases run one at a time, so two cannot change main or develop together.
 concurrency:
   group: release
 
 jobs:
   release:
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true
-    runs-on: ubuntu-latest
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
-      # Set the VERSION_BUMP_TOKEN_API secret to a personal access token when main is
-      # protected, so the stable version commit can be pushed to it. Only the step
-      # that pushes gets it, as GIT_TOKEN, never the checks.
-      - name: Check out source
+      # Set the VERSION_BUMP_TOKEN secret to a personal access token when main is
+      # protected, so the stable version commit can be pushed to it. Only the steps
+      # that fetch or push get it, as GIT_TOKEN, never the checks.
+      - name: Check out main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The latest main, not the commit that started this run: a re-run then
@@ -40,20 +45,27 @@ jobs:
         with:
           python-version: "3.14"
 
-      - name: Run checks
-        uses: ./.github/actions/checks
-
+      # pre-release -> stable: uv version --bump stable. The commit is pushed to main
+      # only after every check passes and the image is built.
       - name: Set stable version
         id: stable
         env:
-          GIT_TOKEN: ${{ github.token }}
+          GIT_TOKEN: ${{ secrets.VERSION_BUMP_TOKEN || github.token }}
         run: bash .github/scripts/version.sh stable
 
-      # Nothing is pushed until the image has been built.
+      - name: Run checks
+        uses: ./.github/actions/checks
+
+      # Built from the version commit, but nothing is pushed yet: not the commit, not
+      # the image. A failed push of the commit then leaves no image behind.
       - name: Build image
-        uses: ./.github/actions/image
+        id: image
+        uses: ./.github/actions/image-build
         with:
-          tags: type=raw,value=latest
+          channel: stable
+          version: ${{ steps.stable.outputs.version }}
+          sha: ${{ steps.stable.outputs.sha }}
+          token: ${{ github.token }}
 
       - name: Push stable version to main
         if: steps.stable.outputs.changed == 'true'
@@ -62,12 +74,12 @@ jobs:
         run: bash .github/scripts/version.sh push HEAD:refs/heads/main
 
       - name: Publish image
-        uses: ./.github/actions/image
+        uses: ./.github/actions/image-publish
         with:
-          token: ${{ github.token }}
-          tags: |
-            type=raw,value=${{ steps.stable.outputs.version }}
-            type=raw,value=latest
+          channel: stable
+          version: ${{ steps.stable.outputs.version }}
+          sha: ${{ steps.stable.outputs.sha }}
+          mode: ${{ steps.image.outputs.mode }}
 
       - name: Create GitHub release
         uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
@@ -77,3 +89,16 @@ jobs:
           name: translate-pdf-api ${{ steps.stable.outputs.version }}
           generate_release_notes: true
           files: openapi/openapi.yaml
+
+      # Last, so a conflict here does not stop the release, which is already published.
+      # Fix it by hand and use "Re-run failed jobs": it only repeats the steps that
+      # still have something to do.
+      - name: Keep the released commit on a release branch
+        env:
+          GIT_TOKEN: ${{ secrets.VERSION_BUMP_TOKEN || github.token }}
+        run: bash .github/scripts/version.sh release-branch
+
+      - name: Merge main back into develop
+        env:
+          GIT_TOKEN: ${{ secrets.VERSION_BUMP_TOKEN || github.token }}
+        run: bash .github/scripts/version.sh sync-develop
