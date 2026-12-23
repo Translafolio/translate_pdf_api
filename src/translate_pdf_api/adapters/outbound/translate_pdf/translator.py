@@ -46,6 +46,8 @@ from .provider_errors import provider_cause
 logger = logging.getLogger(__name__)
 
 _PACKAGE = "translate_pdf_api.adapters.outbound.translate_pdf"
+# Isolates the process before it loads the module that follows.
+_SANDBOX_MODULE = f"{_PACKAGE}.sandbox"
 _TRANSLATE_MODULE = f"{_PACKAGE}.translate_process"
 _EXTRACT_MODULE = f"{_PACKAGE}.extract_process"
 
@@ -153,6 +155,7 @@ class ProcessTranslator:
                 sys.executable,
                 "-I",
                 "-m",
+                _SANDBOX_MODULE,
                 module,
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
@@ -165,6 +168,9 @@ class ProcessTranslator:
                     "TMPDIR": directory,
                     # Otherwise LiteLLM downloads its price list at every start.
                     "LITELLM_LOCAL_MODEL_COST_MAP": "True",
+                    # Otherwise it loads a .env file from any folder above its own, which
+                    # is the server's in development.
+                    "LITELLM_MODE": "PRODUCTION",
                 },
                 cwd=directory,
                 pass_fds=() if result is None else (result.fileno(),),
@@ -208,7 +214,6 @@ class ProcessTranslator:
             "ocr_engine": options.ocr_engine.value,
             "ocr_quality": options.ocr_quality.value,
             "pages": None if options.pages is None else list(options.pages),
-            "series": options.series,
             "no_cache": options.no_cache,
             "render": render,
         }

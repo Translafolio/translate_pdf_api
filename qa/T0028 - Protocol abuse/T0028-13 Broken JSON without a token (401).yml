@@ -5,7 +5,7 @@ info:
 
 http:
   method: POST
-  url: "{{base_url}}/series"
+  url: "{{base_url}}/folders"
   headers:
     - name: "Content-Type"
       value: "application/JSON"

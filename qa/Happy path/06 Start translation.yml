@@ -16,7 +16,6 @@ http:
         "ocr_engine": "llm_ocr",
         "ocr_quality": "medium",
         "pages": [5, 12],
-        "series": null,
         "no_cache": false,
         "llm": null
       }
@@ -52,7 +51,6 @@ docs: |-
   - `ocr_engine`: `rapidocr`, `llm_ocr`, `pymupdf`, `pymupdf4llm` or `rapidtess`.
   - `ocr_quality`: `low`, `medium_low`, `medium`, `medium_high` or `high`.
   - `pages`: `null` translates all pages, `[4, 10]` only those.
-  - `series`: `null`, or the title whose glossary to use, such as `"One Piece"`.
   - `no_cache`: `true` does all the work again, and the provider charges for it again.
   - `llm`: `null` uses the saved settings. For other models in this run only, put the whole body of
     `Choose model` here.

@@ -408,18 +408,17 @@ class ThumbnailTest(FileStoreTestCase):
         self.assertEqual(self.store.get_thumbnail(self.user_id, file.id), b"first")
 
     def test_failure(self) -> None:
-        """Not found from then on, for every equal PDF and also if drawn later."""
+        """Not found from then on. Someone else's equal PDF is still to be tried."""
         other = self.new_user().id
         mine, _ = self.add(self.user_id)
         theirs, _ = self.add(other)
 
         self.store.save_thumbnail(self.user_id, mine.id, None)
 
-        for user_id, file in ((self.user_id, mine), (other, theirs)):
-            with self.subTest(mine=file is mine):
-                self.assert_refused(
-                    ProblemCode.NOT_FOUND, self.store.get_thumbnail, user_id, file.id
-                )
+        self.assert_refused(
+            ProblemCode.NOT_FOUND, self.store.get_thumbnail, self.user_id, mine.id
+        )
+        self.assertIsNone(self.store.get_thumbnail(other, theirs.id))
         self.assertEqual(self.store.get_file(self.user_id, mine.id).id, mine.id)
 
     def test_failure_keeps_a_picture(self) -> None:
@@ -431,8 +430,8 @@ class ThumbnailTest(FileStoreTestCase):
 
         self.assertEqual(self.store.get_thumbnail(self.user_id, file.id), b"image")
 
-    def test_only_of_its_content(self) -> None:
-        """Equal PDFs share it, and others have none."""
+    def test_only_of_its_file(self) -> None:
+        """An equal PDF of someone else has none, as it would give away this one."""
         other = self.new_user().id
         mine, _ = self.add(self.user_id)
         different, _ = self.add(self.user_id, b"%PDF-different")
@@ -440,7 +439,7 @@ class ThumbnailTest(FileStoreTestCase):
 
         self.store.save_thumbnail(self.user_id, mine.id, b"image")
 
-        self.assertEqual(self.store.get_thumbnail(other, theirs.id), b"image")
+        self.assertIsNone(self.store.get_thumbnail(other, theirs.id))
         self.assertIsNone(self.store.get_thumbnail(self.user_id, different.id))
 
     def test_file_of_someone_else(self) -> None:

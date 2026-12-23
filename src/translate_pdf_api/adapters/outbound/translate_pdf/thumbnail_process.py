@@ -22,7 +22,7 @@ _LIMITS = (
 
 def main() -> None:
     """Write the JPEG to standard output, or exit with an error."""
-    isolate(network=False)
+    isolate(network=False, readable=[Path(sys.argv[1])])
     for limit, value in _LIMITS:
         resource.setrlimit(limit, (value, value))
     # The PDF library may print to standard output, so the picture gets a private copy.

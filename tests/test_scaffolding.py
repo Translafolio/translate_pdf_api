@@ -7,6 +7,12 @@ from pathlib import Path
 _TESTS = Path(__file__).parent
 _ROOT = _TESTS.parent
 _SOURCE = _ROOT / "src" / "translate_pdf_api"
+_WORKFLOW_SCRIPTS = _ROOT / ".github" / "scripts"
+
+
+def _github_test(script: Path) -> str:
+    """``branch-flow.sh`` is tested by ``test_branch_flow.py``."""
+    return f"test_{script.stem.replace('-', '_')}.py"
 
 
 class ScaffoldingTest(unittest.TestCase):
@@ -25,6 +31,9 @@ class ScaffoldingTest(unittest.TestCase):
         for script in (_ROOT / "database").glob("*.sql"):
             if not (_TESTS / "database" / f"test_{script.stem[3:]}.py").is_file():
                 missing.append(script.name)
+        for script in _WORKFLOW_SCRIPTS.glob("*.sh"):
+            if not (_TESTS / "github" / _github_test(script)).is_file():
+                missing.append(f".github/scripts/{script.name}")
 
         self.assertEqual(sorted(missing), [])
 
@@ -35,6 +44,14 @@ class ScaffoldingTest(unittest.TestCase):
             relative = test.relative_to(_TESTS)
             name = test.name.removeprefix("test_")
             if relative.parts[0] == "database" or name == "scaffolding.py":
+                continue
+            if relative.parts[0] == "github":
+                # The workflows have a test for their rules, and each script its own.
+                tests = {
+                    _github_test(script) for script in _WORKFLOW_SCRIPTS.glob("*.sh")
+                }
+                if test.name not in tests | {"test_workflows.py"}:
+                    stale.append(str(relative))
                 continue
             folder = _ROOT if relative.parts[0] == "scripts" else _SOURCE
             if not (folder / relative.parent / name).is_file():

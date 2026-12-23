@@ -1,6 +1,6 @@
 """Routes that need no account."""
 
-from translate_pdf_api.domain.glossary import Language
+from translate_pdf_api.domain.language import Language
 
 from .....support.api import ApiTestCase
 
@@ -10,7 +10,7 @@ class ServiceRoutesTest(ApiTestCase):
 
     def test_languages(self) -> None:
         """Code and name, without a token."""
-        self.glossary.languages.return_value = [Language("eng", "English")]
+        self.languages.list.return_value = [Language("eng", "English")]
 
         response = self.client.get("/v1/languages")
 

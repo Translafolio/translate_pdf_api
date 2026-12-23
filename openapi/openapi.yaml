@@ -7,8 +7,7 @@ info:
     Upload a PDF, start a run, follow its live events and download the translated PDF.
 
     Files, runs, results, credentials and settings are private to your account. Another
-    account's resource answers 404, exactly like one that does not exist. Series and
-    glossary terms are shared: everyone can add them, and they affect everyone's runs.
+    account's resource answers 404, exactly like one that does not exist.
 
     The text and page images of a PDF are sent to the LLM provider you configure.
 
@@ -25,6 +24,7 @@ servers:
   - url: /v1
 security:
   - bearerAuth: []
+  - cookieAuth: []
 tags:
   - name: Account
   - name: LLM
@@ -70,8 +70,6 @@ tags:
       **Rendering.** Edits show in the PDF after `POST /runs/{run_id}/render`. Until then
       the result stays as it was. The rendered PDF counts toward your storage, and is
       deleted after 90 days without use.
-  - name: Glossary
-    description: Series and their terms, shared by all users.
   - name: Service
 
 paths:
@@ -156,6 +154,27 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "422": { $ref: "#/components/responses/InvalidRequest" }
 
+  /users/me/password:
+    put:
+      tags: [Account]
+      operationId: changePassword
+      summary: Change your password
+      description: |
+        Ends all your other sessions. The one of this request goes on.
+
+        Send your current password as well. Wrong ones count as failed sign-ins.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PasswordChange" }
+      responses:
+        "204": { description: Password changed. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
   /users/me/delete:
     post:
       tags: [Account]
@@ -163,8 +182,7 @@ paths:
       summary: Delete the signed-in account
       description: |
         Deletes the account with its sessions, credentials, settings, files, runs and results,
-        and everything in your cache. **This can't be undone.** Series and glossary terms
-        stay, because they are shared and not linked to an account.
+        and everything in your cache. **This can't be undone.**
 
         Send your password again. Wrong ones count as failed sign-ins. Refused while a run is
         queued or running (`run_active`).
@@ -192,7 +210,15 @@ paths:
         answers the same way, so this does not tell which names exist.
 
         A session lasts 7 days, or 90 days with `remember_me`.
+
+        **Web pages** should send `Session-Transport: cookie`. The token then comes in an
+        `HttpOnly` cookie, which no script can read, and `token` is null. See `cookieAuth`.
       security: []
+      parameters:
+        - name: Session-Transport
+          in: header
+          description: Whether the answer holds the token for you to send, or a cookie does.
+          schema: { type: string, enum: [bearer, cookie], default: bearer }
       requestBody:
         required: true
         content:
@@ -201,6 +227,10 @@ paths:
       responses:
         "201":
           description: Signed in. The token is shown only here.
+          headers:
+            Set-Cookie:
+              description: "The token, only with `Session-Transport: cookie`."
+              schema: { type: string }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Session" }
@@ -208,6 +238,15 @@ paths:
         "413": { $ref: "#/components/responses/TooLarge" }
         "422": { $ref: "#/components/responses/InvalidRequest" }
         "429": { $ref: "#/components/responses/TooManyRequests" }
+
+    delete:
+      tags: [Account]
+      operationId: deleteAllSessions
+      summary: Sign out everywhere
+      description: Ends all your sessions, that of this request included.
+      responses:
+        "204": { description: None of your tokens works any more. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
 
   /sessions/current:
     delete:
@@ -1292,94 +1331,6 @@ paths:
         "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "422": { $ref: "#/components/responses/InvalidRequest" }
 
-  /series:
-    get:
-      tags: [Glossary]
-      operationId: listSeries
-      summary: List the registered series, by title
-      description: Shared by all users, so it includes what other users registered.
-      parameters:
-        - name: q
-          in: query
-          description: |
-            Only series with this text in the title or in another title, ignoring case.
-            Control characters are refused.
-          schema: { type: string, minLength: 1, maxLength: 255 }
-        - $ref: "#/components/parameters/Limit"
-        - $ref: "#/components/parameters/Offset"
-      responses:
-        "200":
-          description: One page of series.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/SeriesPage" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "422": { $ref: "#/components/responses/InvalidRequest" }
-    post:
-      tags: [Glossary]
-      operationId: saveSeries
-      summary: Register a series, or add titles to one
-      description: Shared by all users.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/Series" }
-      responses:
-        "204": { description: Series saved. }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "413": { $ref: "#/components/responses/TooLarge" }
-        "422": { $ref: "#/components/responses/InvalidRequest" }
-
-  /glossary-terms:
-    get:
-      tags: [Glossary]
-      operationId: listGlossaryTerms
-      summary: List the terms of a series, by term
-      description: |
-        Shared by all users, so it includes what other users saved. Answers 404 for a series
-        that is not registered.
-      parameters:
-        - name: series
-          in: query
-          required: true
-          description: The title of the series, or another title it is known by.
-          schema: { type: string, minLength: 1, maxLength: 255 }
-        - name: q
-          in: query
-          description: |
-            Only terms with this text in the term or in a translation, ignoring case. Control
-            characters are refused.
-          schema: { type: string, minLength: 1, maxLength: 255 }
-        - $ref: "#/components/parameters/Limit"
-        - $ref: "#/components/parameters/Offset"
-      responses:
-        "200":
-          description: One page of terms.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/GlossaryTermPage" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "422": { $ref: "#/components/responses/InvalidRequest" }
-    post:
-      tags: [Glossary]
-      operationId: saveGlossaryTerm
-      summary: Save a term and its translations
-      description: |
-        Shared by all users. An unknown series is registered. Later runs of that series no
-        longer match older cached results, so they need new LLM work.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/GlossaryTerm" }
-      responses:
-        "204": { description: Term saved. }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "413": { $ref: "#/components/responses/TooLarge" }
-        "422": { $ref: "#/components/responses/InvalidRequest" }
-
   /languages:
     get:
       tags: [Service]
@@ -1415,6 +1366,14 @@ components:
       type: http
       scheme: bearer
       description: The token returned by `POST /sessions`.
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: __Host-session
+      description: |
+        The cookie set by `POST /sessions` with `Session-Transport: cookie`. It only counts in
+        requests that have this header as well, which other sites can't send. A server that
+        is set up without HTTPS calls the cookie `session`.
 
   parameters:
     CredentialId:
@@ -1463,11 +1422,6 @@ components:
       in: query
       description: The `next_cursor` of the previous page.
       schema: { type: string, format: uuid }
-    Offset:
-      name: offset
-      in: query
-      description: The `next_offset` of the previous page.
-      schema: { type: integer, minimum: 0, maximum: 1000000, default: 0 }
 
   responses:
     Pdf:
@@ -1605,6 +1559,19 @@ components:
           type: boolean
           default: false
           description: Keep the session for 90 days instead of 7.
+    PasswordChange:
+      type: object
+      additionalProperties: false
+      required: [current_password, new_password]
+      properties:
+        current_password: { type: string, format: password, minLength: 1, maxLength: 128 }
+        new_password:
+          type: string
+          format: password
+          description: Not only spaces.
+          minLength: 12
+          maxLength: 128
+          pattern: "\\S"
     AccountDeletion:
       type: object
       additionalProperties: false
@@ -1625,7 +1592,7 @@ components:
       additionalProperties: false
       required: [token, expires_at]
       properties:
-        token: { type: string }
+        token: { type: [string, "null"], description: "Null with `Session-Transport: cookie`." }
         expires_at:
           type: string
           format: date-time
@@ -1824,12 +1791,6 @@ components:
           uniqueItems: true
           default: null
           description: Pages to translate; the result holds only those. Null translates all.
-        series:
-          type: [string, "null"]
-          minLength: 1
-          maxLength: 255
-          default: null
-          description: Series whose glossary to use. An unknown one is registered for everyone. Null uses no glossary.
         no_cache:
           type: boolean
           default: false
@@ -2231,75 +2192,6 @@ components:
           default: null
           description: Pages to render, by their number in the uploaded PDF. Null renders every page of the run.
 
-    Series:
-      type: object
-      additionalProperties: false
-      required: [title]
-      properties:
-        title: { type: string, minLength: 1, maxLength: 255, examples: [One Piece] }
-        aliases:
-          type: array
-          description: Other titles, added to the ones already known.
-          minItems: 0
-          maxItems: 50
-          items: { type: string, minLength: 1, maxLength: 255 }
-          default: []
-    SavedSeries:
-      type: object
-      additionalProperties: false
-      required: [title, aliases, term_count]
-      properties:
-        title: { type: string, examples: [One Piece] }
-        aliases: { type: array, description: "Its other titles, in alphabetical order.", items: { type: string } }
-        term_count: { type: integer, description: How many terms its glossary has. }
-    SeriesPage:
-      type: object
-      additionalProperties: false
-      required: [items, next_offset]
-      properties:
-        items: { type: array, items: { $ref: "#/components/schemas/SavedSeries" } }
-        next_offset: { type: [integer, "null"], description: Null on the last page. }
-    SavedGlossaryTerm:
-      type: object
-      additionalProperties: false
-      required: [source_language, source_term, kind, translations]
-      properties:
-        source_language: { type: string, description: A `code` from `GET /languages`., examples: [jpn] }
-        source_term: { type: string, examples: [エルバフ] }
-        kind:
-          type: string
-          enum: [character, place, organization, technique, item, other]
-        translations:
-          type: object
-          description: Translation for each target language code.
-          additionalProperties: { type: string }
-          examples: [{ eng: Elbaf }]
-    GlossaryTermPage:
-      type: object
-      additionalProperties: false
-      required: [items, next_offset]
-      properties:
-        items: { type: array, items: { $ref: "#/components/schemas/SavedGlossaryTerm" } }
-        next_offset: { type: [integer, "null"], description: Null on the last page. }
-    GlossaryTerm:
-      type: object
-      additionalProperties: false
-      required: [series, source_language, source_term, translations]
-      properties:
-        series: { type: string, minLength: 1, maxLength: 255 }
-        source_language: { type: string, minLength: 2, maxLength: 35 }
-        source_term: { type: string, minLength: 1, maxLength: 255, examples: [エルバフ] }
-        kind:
-          type: string
-          enum: [character, place, organization, technique, item, other]
-          default: other
-        translations:
-          type: object
-          description: Translation for each target language code.
-          minProperties: 1
-          maxProperties: 60
-          additionalProperties: { type: string, minLength: 1, maxLength: 255 }
-          examples: [{ eng: Elbaf }]
     Language:
       type: object
       additionalProperties: false

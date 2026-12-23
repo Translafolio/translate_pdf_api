@@ -12,8 +12,16 @@ updates:
     schedule:
       interval: "weekly"
 
+  # The base images and the uv image of the API's own Dockerfile.
   - package-ecosystem: "docker"
     directory: "/"
+    target-branch: "develop"
+    schedule:
+      interval: "weekly"
+
+  # The Gitleaks image of the secret scan.
+  - package-ecosystem: "docker"
+    directory: "/.github/actions/checks/gitleaks"
     target-branch: "develop"
     schedule:
       interval: "weekly"

@@ -47,8 +47,6 @@ _COLUMNS = {
         "content": "bytea",
         "size_bytes": "int4",
         "page_count": "int4",
-        "thumbnail": "bytea?",
-        "thumbnail_failed": "bool=",
         "created_at": "timestamptz=",
     },
     "files": {
@@ -57,6 +55,8 @@ _COLUMNS = {
         "name": "varchar(255)",
         "content_sha256": "bytea",
         "folder_id": "uuid?",
+        "thumbnail": "bytea?",
+        "thumbnail_failed": "bool=",
         "created_at": "timestamptz=",
     },
     "folders": {
@@ -169,10 +169,10 @@ _CONSTRAINTS = [
     "chk_file_content_header",
     "chk_file_content_pages",
     "chk_file_content_sha256_len",
-    "chk_file_content_thumbnail",
-    "chk_file_content_thumbnail_failed",
     "chk_file_name",
     "chk_file_name_direction",
+    "chk_file_thumbnail",
+    "chk_file_thumbnail_failed",
     "chk_folder_name",
     "chk_llm_credential_ciphertext_len",
     "chk_llm_credential_key",
@@ -351,37 +351,33 @@ class ShapeTest(DatabaseTestCase):
             SELECT column_name FROM information_schema.column_privileges
             WHERE table_schema = 'api' AND table_name = 'files'
                 AND grantee = 'translator' AND privilege_type = 'UPDATE'
+            ORDER BY column_name
             """
         )
 
-        self.assertEqual(columns, [("folder_id",)])
+        self.assertEqual(
+            columns, [("folder_id",), ("thumbnail",), ("thumbnail_failed",)]
+        )
 
-    def test_contents_only_get_a_thumbnail(self) -> None:
-        """Or that none can be drawn. The app may write nothing else of a stored PDF."""
+    def test_contents_never_change(self) -> None:
+        """The app may write nothing of a stored PDF."""
         columns = self._rows(
             """
             SELECT column_name FROM information_schema.column_privileges
             WHERE table_schema = 'api' AND table_name = 'file_contents'
                 AND grantee = 'translator' AND privilege_type = 'UPDATE'
-            ORDER BY column_name
             """
         )
 
-        self.assertEqual(columns, [("thumbnail",), ("thumbnail_failed",)])
+        self.assertEqual(columns, [])
         self.new_file(self.new_user().id)
         for column in _COLUMNS["file_contents"]:
             query = SQL("UPDATE api.file_contents SET {} = DEFAULT")
-            with self.subTest(column=column):
-                if column in {"thumbnail", "thumbnail_failed"}:
-                    with self.database.transaction() as cursor:
-                        cursor.execute(query.format(Identifier(column)))
-                        self.assertEqual(cursor.rowcount, 1)
-                    continue
-                with (
-                    self.assertRaises(InsufficientPrivilege),
-                    self.database.transaction() as cursor,
-                ):
-                    cursor.execute(query.format(Identifier(column)))
+            with (
+                self.subTest(column=column), self.assertRaises(InsufficientPrivilege),
+                self.database.transaction() as cursor,
+            ):
+                cursor.execute(query.format(Identifier(column)))
 
     def test_sdk_role_sees_nothing_of_the_api(self) -> None:
         """Its processes parse untrusted PDFs."""
@@ -524,9 +520,6 @@ class ConstraintTest(DatabaseTestCase):
                 "chk_file_content_sha256_len": "sha256 = 'short'",
                 "chk_file_content_header": "content = 'text'",
                 "chk_file_content_pages": "page_count = 1501",
-                "chk_file_content_thumbnail": "thumbnail = ''",
-                "chk_file_content_thumbnail_failed": "thumbnail_failed = TRUE,"
-                " thumbnail = 'image'",
             },
         )
         self.assert_violates(
@@ -534,6 +527,9 @@ class ConstraintTest(DatabaseTestCase):
             {
                 "chk_file_name": "name = ' ..'",
                 "chk_file_name_direction": "name = U&'a\\202Eb'",
+                "chk_file_thumbnail": "thumbnail = ''",
+                "chk_file_thumbnail_failed": "thumbnail_failed = TRUE,"
+                " thumbnail = 'image'",
             },
         )
 
@@ -558,12 +554,12 @@ class ConstraintTest(DatabaseTestCase):
         """The same limit as the code's."""
         image = "thumbnail = decode(repeat('00', {}), 'hex')"
         self.assert_violates(
-            "file_contents",
-            {"chk_file_content_thumbnail": image.format(MAX_THUMBNAIL_BYTES + 1)},
+            "files",
+            {"chk_file_thumbnail": image.format(MAX_THUMBNAIL_BYTES + 1)},
         )
         for size in (1, MAX_THUMBNAIL_BYTES):
             with self.subTest(size=size), self.admin() as cursor:
-                query = SQL("UPDATE api.file_contents SET {}")
+                query = SQL("UPDATE api.files SET {}")
                 cursor.execute(query.format(SQL(image.format(size))))
                 self.assertEqual(cursor.rowcount, 1)
 

@@ -45,7 +45,7 @@ class InspectProcessTest(unittest.TestCase):
             _process(self.path) as process,
         ):
             inspect_process.main()
-        isolate.assert_called_once_with(network=False)
+        isolate.assert_called_once_with(network=False, readable=[self.path])
         descriptor, answer = process["write"].call_args.args
         self.assertEqual(descriptor, 99)
         return json.loads(answer)

@@ -25,7 +25,7 @@ _LIMITS = (
 
 def main() -> None:
     """Check the PDF completely and write an InspectionJson."""
-    isolate(network=False)
+    isolate(network=False, readable=[Path(sys.argv[1])])
     for limit, value in _LIMITS:
         resource.setrlimit(limit, (value, value))
     # The PDF library may print to standard output, so the answer gets a private copy.

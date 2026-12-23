@@ -60,7 +60,7 @@ class ThumbnailProcessTest(unittest.TestCase):
         ):
             thumbnail_process.main()
 
-        isolate.assert_called_once_with(network=False)
+        isolate.assert_called_once_with(network=False, readable=[self.path])
         process["fdopen"].assert_called_once_with(99, "wb")
         process["write"].assert_called_once()
         image = process["write"].call_args.args[0]

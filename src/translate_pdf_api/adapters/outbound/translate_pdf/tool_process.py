@@ -49,7 +49,9 @@ class SizeLimit:
 
 def main() -> None:
     """Read a ToolJobJson, write the new file and answer with a ToolOutcomeJson."""
-    isolate(network=False)
+    # It comes from the server, and says which files this process may read.
+    job: ToolJobJson = json.loads(sys.stdin.buffer.read())
+    isolate(network=False, readable=map(Path, job["sources"]))
     size_limit = SizeLimit()
     signal.signal(signal.SIGXFSZ, size_limit.on_signal)
     for limit, value in _LIMITS:
@@ -57,7 +59,6 @@ def main() -> None:
     # The PDF library may print to standard output, so the answer gets a private copy.
     output = os.dup(1)
     os.dup2(2, 1)
-    job: ToolJobJson = json.loads(sys.stdin.buffer.read())
     os.write(output, json.dumps(_run(job, size_limit)).encode("utf-8"))
 
 

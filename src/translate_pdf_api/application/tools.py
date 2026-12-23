@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import IO
 from uuid import UUID
+from weakref import WeakValueDictionary
 
 from ..domain.errors import ApplicationError, FieldError, ProblemCode
 from ..domain.tools import ToolRequest
@@ -22,6 +23,8 @@ class Tools:
         self._files = files
         self._tools = tools
         self._slots = asyncio.Semaphore(_TOOL_SLOTS)
+        # Each lasts for as long as a request of its user holds or awaits it.
+        self._turns: WeakValueDictionary[UUID, asyncio.Lock] = WeakValueDictionary()
 
     async def run(
         self,
@@ -33,7 +36,8 @@ class Tools:
         """Run a tool and write the new file to `result`, or raise.
 
         `uploads` are the files that came with the request, in order. Canceling stops
-        the tool.
+        the tool. Users take turns with themselves before they wait for a slot, so that
+        none can take all slots.
         """
         expected = request.inputs.count(None)
         if len(uploads) != expected:
@@ -48,7 +52,8 @@ class Tools:
             )
         # Before waiting, as it tells whether all files exist.
         originals = await asyncio.to_thread(self._open, user_id, request.inputs)
-        async with self._slots:
+        turn = self._turns.setdefault(user_id, asyncio.Lock())
+        async with turn, self._slots:
             with TemporaryDirectory(prefix="translate-pdf-api-") as directory:
                 copies: dict[UUID, Path] = {}
                 for file_id, chunks in originals.items():

@@ -12,7 +12,7 @@ folder, its tests and the checks, not the other 29 folders.
 ## Rules
 
 - **The user's data is not test data.** Never point the suite at the user's running stack or
-  remove its volumes: it creates accounts, and glossary entries that can't be deleted. Use
+  remove its volumes: it creates and deletes accounts. Use
   `qa/run.sh` or `qa/tools/stack.sh`, and remove only what you started.
 - **Nothing is billed.** LLM credentials point at `https://example.com/v1` with a fake key.
 - **The contract decides what is right**, with `AGENTS.md`, not what the code does today. A
@@ -98,8 +98,7 @@ contract gap, or mistake in the request. Fix your own mistakes and run those fol
 ## 4. Report
 
 Lead with the bugs in a table (severity, what happens, where), reproduced, not guessed. Then
-behavior that is allowed but worth a decision, then what was not tested and why. The shared
-glossary is shared on purpose.
+behavior that is allowed but worth a decision, then what was not tested and why.
 
 ## 5. Hold it with tests
 

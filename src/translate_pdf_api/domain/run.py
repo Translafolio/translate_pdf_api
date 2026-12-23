@@ -59,7 +59,6 @@ class RunOptions:
     ocr_engine: OcrEngine = OcrEngine.RAPIDOCR
     ocr_quality: OcrQuality = OcrQuality.MEDIUM
     pages: tuple[int, ...] | None = None
-    series: str | None = None
     no_cache: bool = False
 
 

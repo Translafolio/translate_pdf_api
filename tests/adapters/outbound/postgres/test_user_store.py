@@ -1,5 +1,6 @@
 """Accounts, failed sign-ins and sessions."""
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, Mock
 from uuid import uuid7
@@ -146,7 +147,7 @@ class LoginAttemptTest(UserStoreTestCase):
 
         self._attempt()
         self.store.create_session(
-            Session(user.id, b"a" * 32, datetime.now(UTC) + timedelta(days=1))
+            Session(user.id, b"a" * 32, datetime.now(UTC) + timedelta(days=1)), "hash"
         )
 
         self.assertIsNone(self._failures())
@@ -158,7 +159,7 @@ class SessionTest(UserStoreTestCase):
     def test_find_and_delete(self) -> None:
         """By the hash of the token."""
         session = self.session()
-        self.store.create_session(session)
+        self.store.create_session(session, "unused")
 
         self.assertEqual(self.store.find_session(session.token_sha256), session)
         self.store.delete_session(session.token_sha256)
@@ -168,7 +169,7 @@ class SessionTest(UserStoreTestCase):
     def test_expired(self) -> None:
         """Not found, and deleted when the next one is created."""
         session = self.session()
-        self.store.create_session(session)
+        self.store.create_session(session, "unused")
         with self.admin() as cursor:
             cursor.execute(
                 "UPDATE api.sessions SET created_at = created_at - interval '2 days',"
@@ -176,9 +177,67 @@ class SessionTest(UserStoreTestCase):
             )
 
         self.assertIsNone(self.store.find_session(session.token_sha256))
-        self.store.create_session(self.session())
+        self.store.create_session(self.session(), "unused")
 
         self.assertEqual(self.value("SELECT count(*) FROM api.sessions"), 1)
+
+    def test_delete_all(self) -> None:
+        """Those of someone else stay."""
+        first, theirs = self.session(), self.session()
+        second = replace(first, token_sha256=b"b" * 32)
+        for session in (first, second, theirs):
+            self.store.create_session(session, "unused")
+
+        self.store.delete_sessions(first.user_id)
+
+        self.assertIsNone(self.store.find_session(first.token_sha256))
+        self.assertIsNone(self.store.find_session(second.token_sha256))
+        self.assertEqual(self.store.find_session(theirs.token_sha256), theirs)
+
+
+class ChangePasswordTest(UserStoreTestCase):
+    """A new hash, and the end of the other sessions."""
+
+    def setUp(self) -> None:
+        """An account that is signed in twice."""
+        super().setUp()
+        self.user = self.store.create_user("name", "a@example.com", "old")
+        expires_at = datetime.now(UTC) + timedelta(days=1)
+        self.current = Session(self.user.id, b"a" * 32, expires_at)
+        self.other = Session(self.user.id, b"b" * 32, expires_at)
+        self.theirs = self.session()
+        self.store.create_session(self.current, "old")
+        self.store.create_session(self.other, "old")
+        self.store.create_session(self.theirs, "unused")
+
+    def test_other_sessions_end(self) -> None:
+        """The current one goes on, and so do those of someone else."""
+        self.assertTrue(self.store.change_password(self.current, "old", "new"))
+
+        self.assertEqual(
+            self.store.find_login("name"), LoginRecord(self.user.id, "new")
+        )
+        self.assertIsNone(self.store.find_session(self.other.token_sha256))
+        for session in (self.current, self.theirs):
+            self.assertEqual(self.store.find_session(session.token_sha256), session)
+
+    def test_changed_meanwhile(self) -> None:
+        """Nothing changes when the checked hash is no longer the stored one."""
+        self.assertFalse(self.store.change_password(self.current, "older", "new"))
+
+        self.assertEqual(
+            self.store.find_login("name"), LoginRecord(self.user.id, "old")
+        )
+        self.assertIsNotNone(self.store.find_session(self.other.token_sha256))
+
+    def test_no_session_for_the_old_password(self) -> None:
+        """A sign-in that checked the old one before the change comes too late."""
+        self.store.change_password(self.current, "old", "new")
+        late = replace(self.other, token_sha256=b"c" * 32)
+
+        self.assertFalse(self.store.create_session(late, "old"))
+        self.assertIsNone(self.store.find_session(late.token_sha256))
+        self.assertTrue(self.store.create_session(late, "new"))
 
 
 class DeleteUserTest(UserStoreTestCase):
@@ -276,15 +335,14 @@ class ImpossibleAnswerTest(ModelTestCase):
             store.create_user("name", "a@example.com", "hash")
 
     def test_session_of_a_vanished_user(self) -> None:
-        """There are no failures to clear."""
-        database = fake_database(None)
+        """There is no account to save it for."""
+        store = PostgresUserStore(fake_database(None), MagicMock())
 
-        PostgresUserStore(database, MagicMock()).create_session(
-            Session(uuid7(), b"a" * 32, datetime.now(UTC))
+        saved = store.create_session(
+            Session(uuid7(), b"a" * 32, datetime.now(UTC)), "hash"
         )
 
-        cursor = database.transaction.return_value.__enter__.return_value
-        self.assertEqual(cursor.execute.call_count, 3)
+        self.assertFalse(saved)
 
     def test_port(self) -> None:
         """The adapter follows its port."""

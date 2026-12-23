@@ -1,0 +1,78 @@
+name: Pull request
+
+# Checks only, and the image is built but never pushed. A pull request into develop
+# gets the same checks as one into main. The version is raised and the beta published
+# after the merge into develop, by beta-release.yml; the stable release follows the
+# merge into main, by release.yml. Work branches go into develop, and only develop
+# goes into main.
+on:
+  pull_request:
+    branches:
+      - develop
+      - main
+
+permissions:
+  contents: read
+
+# A new push to a pull request replaces the run still going for it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  branch-flow:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Branch names are passed through the environment, never into the script text.
+      - name: Check work branch > develop > main
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REPO: ${{ github.repository }}
+        run: bash .github/scripts/branch-flow.sh
+
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      # No credentials are kept in .git/config: the checks below run the pull
+      # request's code.
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.14"
+
+      # The secret scan reads only what the pull request adds to its base branch. The
+      # releases scan the whole history.
+      - name: Run checks
+        uses: ./.github/actions/checks
+        with:
+          gitleaks-log-opts: origin/${{ github.base_ref }}..HEAD
+
+      - name: Check project version differs from main
+        if: ${{ !cancelled() && github.base_ref == 'main' }}
+        env:
+          GIT_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/version.sh differs-from-main
+
+      # Proves that the Dockerfile builds. Nothing is pushed, and there is no login.
+      - name: Build image
+        uses: ./.github/actions/image-build
+        with:
+          channel: pr
+          sha: ${{ github.event.pull_request.head.sha }}

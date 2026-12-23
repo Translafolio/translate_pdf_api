@@ -20,7 +20,7 @@ from .ports import Clock, PasswordHasher, UserStore
 
 
 class Accounts:
-    """Sign up, sign in, sign out and delete accounts."""
+    """Sign up, sign in, sign out, change passwords and delete accounts."""
 
     def __init__(
         self,
@@ -52,7 +52,9 @@ class Accounts:
         lifetime = REMEMBERED_SESSION_LIFETIME if remember_me else SESSION_LIFETIME
         expires_at = self._clock() + lifetime
         session = Session(login.user_id, _hash_token(token), expires_at)
-        self._users.create_session(session)
+        if not self._users.create_session(session, login.password_hash):
+            # The password was changed since it was checked.
+            raise _wrong_login()
         return token, session
 
     def authenticate(self, token: str) -> Session:
@@ -69,6 +71,23 @@ class Accounts:
     def sign_out(self, session: Session) -> None:
         """Make the session's token useless."""
         self._users.delete_session(session.token_sha256)
+
+    def sign_out_everywhere(self, user_id: UUID) -> None:
+        """Make all tokens of an account useless."""
+        self._users.delete_sessions(user_id)
+
+    def change_password(self, session: Session, current: str, new: str) -> None:
+        """Replace the password and end every other session.
+
+        The current one is needed, as a stolen token must not be enough for this.
+        """
+        user = self._users.get_user(session.user_id)
+        login = self._check_login(user.username, current)
+        if not self._users.change_password(
+            session, login.password_hash, self._passwords.hash(new)
+        ):
+            # Another request changed it since it was checked.
+            raise _wrong_login()
 
     def get_user(self, user_id: UUID) -> User:
         """Return the account."""
@@ -104,9 +123,7 @@ class Accounts:
             )
         )
         if login is None or not matches:
-            raise ApplicationError(
-                ProblemCode.INVALID_LOGIN, "The username or password is wrong"
-            )
+            raise _wrong_login()
         return login
 
     def _refuse_while_blocked(self, blocked_until: datetime | None) -> None:
@@ -123,6 +140,12 @@ class Accounts:
 def unauthenticated() -> ApplicationError:
     """Build the answer to a missing, wrong or expired token."""
     return ApplicationError(ProblemCode.UNAUTHENTICATED, "Sign in first")
+
+
+def _wrong_login() -> ApplicationError:
+    return ApplicationError(
+        ProblemCode.INVALID_LOGIN, "The username or password is wrong"
+    )
 
 
 def _hash_token(token: str) -> bytes:

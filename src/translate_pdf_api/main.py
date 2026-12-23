@@ -13,7 +13,7 @@ import uvicorn
 from fastapi import FastAPI
 
 from .adapters.inbound.http.app import create_app
-from .adapters.inbound.http.services import Services
+from .adapters.inbound.http.services import Services, SessionCookie
 from .adapters.inbound.http.spool import Spool
 from .adapters.inbound.worker.run_worker import RunWorker
 from .adapters.outbound.crypto.key_cipher import AesKeyCipher
@@ -45,7 +45,7 @@ from .application.editing import TextEditing
 from .application.execution import RunExecutor
 from .application.files import Files
 from .application.folders import Folders
-from .application.glossary import Glossary
+from .application.languages import Languages
 from .application.live import LiveRuns
 from .application.llm import LlmConfiguration
 from .application.recovery import RunRecovery
@@ -127,7 +127,7 @@ async def _serve(app: FastAPI, config: Config) -> AsyncIterator[None]:
         PublicEndpointPolicy(allow_private=config.allow_private_llm_hosts),
         SdkModelCatalog(),
     )
-    glossary = Glossary(library)
+    languages = Languages(library)
     quota = StorageQuota(config.max_user_storage_bytes)
     app.state.services = Services(
         accounts=accounts,
@@ -138,7 +138,7 @@ async def _serve(app: FastAPI, config: Config) -> AsyncIterator[None]:
             quota,
         ),
         folders=Folders(PostgresFolderStore(database)),
-        runs=Runs(runs, files, library, llm, glossary, messenger),
+        runs=Runs(runs, files, library, llm, languages, messenger),
         token_usage=TokenUsageReport(PostgresTokenUsageStore(database)),
         editing=TextEditing(
             runs,
@@ -148,16 +148,17 @@ async def _serve(app: FastAPI, config: Config) -> AsyncIterator[None]:
             quota,
         ),
         text_extractions=TextExtractions(
-            extractions, files, llm, glossary, messenger, quota
+            extractions, files, llm, languages, messenger, quota
         ),
         live=LiveRuns(runs, extractions, accounts, feed),
-        glossary=glossary,
+        languages=languages,
         tools=Tools(files, ProcessPdfTools(config.tool_environment)),
         is_healthy=database.is_available,
         max_upload_bytes=config.max_upload_bytes,
         upload_slots=asyncio.Semaphore(_MAX_UPLOAD_CHECKS),
         result_slots=asyncio.Semaphore(_MAX_RESULTS_IN_MEMORY),
         spool=Spool(_MAX_FILES_ON_DISK, _MAX_FILES_ON_DISK_PER_USER),
+        session_cookie=SessionCookie(secure=config.secure_cookies),
     )
     # The API does this, as it also runs when there is no worker.
     recovery = RunRecovery(PostgresExecutionStore(database), messenger)

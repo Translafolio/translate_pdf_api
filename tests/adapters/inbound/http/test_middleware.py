@@ -19,7 +19,7 @@ class BodyLimitTest(ApiTestCase):
         for content in (b" " * (_LIMIT + 1), iter([b" " * _LIMIT, b" "])):
             with self.subTest(content=type(content).__name__):
                 response = self.client.post(
-                    "/v1/series",
+                    "/v1/users/me/delete",
                     content=content,
                     headers=AUTHORIZATION | {"Content-Type": "application/json"},
                 )
@@ -27,10 +27,10 @@ class BodyLimitTest(ApiTestCase):
 
     def test_at_the_limit(self) -> None:
         """The last allowed byte still counts."""
-        body = b'{"title": "a"}'.ljust(_LIMIT)
+        body = b'{"password": "a"}'.ljust(_LIMIT)
 
         response = self.client.post(
-            "/v1/series",
+            "/v1/users/me/delete",
             content=body,
             headers=AUTHORIZATION | {"Content-Type": "application/json"},
         )

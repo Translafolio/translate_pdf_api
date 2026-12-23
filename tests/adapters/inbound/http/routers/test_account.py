@@ -85,6 +85,80 @@ class AccountRoutesTest(ApiTestCase):
         self.assertEqual(response.status_code, 201)
         self.accounts.sign_in.assert_called_once_with("name", "p", remember_me=True)
 
+    def test_create_cookie_session(self) -> None:
+        """The token is only in the cookie, out of reach of the page's scripts."""
+        self.accounts.sign_in.return_value = (
+            "secret",
+            Session(self.user.id, b"hash", NOW),
+        )
+
+        response = self.client.post(
+            "/v1/sessions",
+            json={"username": "name", "password": "p"},
+            headers={"Session-Transport": "cookie"},
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(
+            response.json(), {"token": None, "expires_at": "2026-01-02T03:04:05Z"}
+        )
+        self.assertTrue(
+            response.headers["set-cookie"].startswith("__Host-session=secret;")
+        )
+
+    def test_unknown_transport(self) -> None:
+        """Refused before the password is checked."""
+        response = self.client.post(
+            "/v1/sessions",
+            json={"username": "name", "password": "p"},
+            headers={"Session-Transport": "pigeon"},
+        )
+
+        self.assert_problem(response, 422, "invalid_request")
+        self.accounts.sign_in.assert_not_called()
+
+    def test_change_password(self) -> None:
+        """Both passwords are passed on with the session that stays."""
+        response = self.client.put(
+            "/v1/users/me/password",
+            json={"current_password": "p", "new_password": "twelve letters"},
+            headers=AUTHORIZATION,
+        )
+
+        self.assertEqual((response.status_code, response.content), (204, b""))
+        self.accounts.change_password.assert_called_once_with(
+            self.session, "p", "twelve letters"
+        )
+
+    def test_change_to_a_weak_password(self) -> None:
+        """The rules of a new account apply, and the answer doesn't repeat it."""
+        response = self.client.put(
+            "/v1/users/me/password",
+            json={"current_password": "p", "new_password": "too-short"},
+            headers=AUTHORIZATION,
+        )
+
+        self.assert_problem(response, 422, "invalid_request")
+        self.assertNotIn("too-short", response.text)
+        self.accounts.change_password.assert_not_called()
+
+    def test_ending_removes_the_cookie(self) -> None:
+        """Signing out, here or everywhere, and deleting the account."""
+        for method, path in (
+            ("DELETE", "/v1/sessions/current"),
+            ("DELETE", "/v1/sessions"),
+            ("POST", "/v1/users/me/delete"),
+        ):
+            with self.subTest(path=path):
+                response = self.client.request(
+                    method, path, json={"password": "p"}, headers=AUTHORIZATION
+                )
+                self.assertEqual(response.status_code, 204)
+                cookie = response.headers["set-cookie"]
+                self.assertTrue(cookie.startswith('__Host-session="";'), cookie)
+                self.assertIn("Max-Age=0", cookie)
+        self.accounts.sign_out_everywhere.assert_called_once_with(self.session.user_id)
+
     def test_delete_current_session(self) -> None:
         """The session of the token ends."""
         response = self.client.delete("/v1/sessions/current", headers=AUTHORIZATION)
@@ -106,7 +180,9 @@ class AccountRoutesTest(ApiTestCase):
         """All but signing up and in need a token."""
         for method, path in (
             ("GET", "/v1/users/me"),
+            ("PUT", "/v1/users/me/password"),
             ("POST", "/v1/users/me/delete"),
+            ("DELETE", "/v1/sessions"),
             ("DELETE", "/v1/sessions/current"),
         ):
             with self.subTest(path=path):

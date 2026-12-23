@@ -102,8 +102,8 @@ users, private files, encrypted LLM credentials, queued runs and their progress.
 
 ## Tests
 
-- Tests should only be created when asked, never write a test for a new file or existing file unless we specified that
-  we wanted to create a test
+- Every change comes with its tests, and `uv run pytest --cov` must report 100%. Don't lower `fail_under` or exclude
+  code to get there.
 - Tests should mimic the original code scaffolding
 
 ## Required Checks
