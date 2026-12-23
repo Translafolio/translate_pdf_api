@@ -1,0 +1,32 @@
+name: Publish image
+description: Push the image that image-build made, or move the tags of one already published
+
+# Runs after the version commit is on its branch, in the job that ran image-build,
+# which has logged in already. The tags come from .github/scripts/image.sh.
+
+inputs:
+  channel:
+    description: beta or stable.
+    required: true
+  version:
+    description: project.version.
+    required: true
+  sha:
+    description: Commit the image was built from.
+    required: true
+  mode:
+    description: The mode output of image-build, publish or reuse.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Publish the image tags
+      shell: bash
+      env:
+        REPOSITORY: ${{ github.repository }}
+        CHANNEL: ${{ inputs.channel }}
+        VERSION: ${{ inputs.version }}
+        SHA: ${{ inputs.sha }}
+        MODE: ${{ inputs.mode }}
+      run: bash .github/scripts/image.sh publish

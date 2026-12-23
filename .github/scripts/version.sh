@@ -2,16 +2,20 @@
 # Version rules of the release workflows: bash .github/scripts/version.sh COMMAND
 #   stable             release.yml: drop the pre-release suffix and check the tag
 #   beta               beta-release.yml: raise the version for the merged branch
-#   differs-from-main  pull-request-build.yml: the version must change
+#   differs-from-main  pull-request.yml: the version must change
+#   release-branch     release.yml: keep a release/vX.Y.Z branch at the released commit
+#   sync-develop       release.yml: merge main back into develop
 #   push REF           push HEAD to origin as REF, such as HEAD:refs/heads/main
 #
 # The workflows check out without keeping credentials in .git/config. Steps that
 # fetch or push set GIT_TOKEN, which is given to git here, for this script only.
+# The job conditions of release.yml and beta-release.yml match the messages of the
+# version commits made here.
 set -eo pipefail
 
 # Checkouts keep no credentials, so that code run by the checks cannot read them.
-# Only the git commands of this script authenticate, with GIT_TOKEN from the
-# calling step's environment.
+# Only the git commands of this script authenticate, through the environment, with
+# GIT_TOKEN from the calling step. No credential is written to disk.
 if [[ -n "${GIT_TOKEN:-}" ]]; then
   export GIT_CONFIG_COUNT=1
   export GIT_CONFIG_KEY_0="http.${GITHUB_SERVER_URL:-https://github.com}/.extraheader"
@@ -141,6 +145,80 @@ beta() {
   output sha "$(git rev-parse HEAD)"
 }
 
+# Every stable version keeps a branch, such as release/v1.5.0, at the commit that was
+# released, next to its tag. A re-run finds the branch already on this commit and keeps
+# it; one on another commit is never moved.
+release_branch() {
+  local branch sha existing
+  branch="release/v$(uv version --short --no-sync)"
+  sha="$(git rev-parse HEAD)"
+  existing="$(git ls-remote --heads origin "refs/heads/${branch}" | cut -f1)"
+  if [[ -z "$existing" ]]; then
+    git push origin "HEAD:refs/heads/${branch}"
+  elif [[ "$existing" != "$sha" ]]; then
+    echo "::error::${branch} already points to ${existing}; bump project.version before releasing another commit."
+    exit 1
+  else
+    echo "${branch} already points to ${sha}."
+  fi
+}
+
+# Merges origin/main into the checked out develop. Only the version files can
+# conflict, because main takes its code from develop: the stable version of main
+# wins when develop has no newer release, such as 1.5.0 over 1.5.0b4, and develop's
+# version stays when it already moved on to a newer one, such as 1.6.0b1.
+merge_main() {
+  local conflicts file main_version develop_version
+  main_version="$(git show origin/main:pyproject.toml | read_version)"
+  develop_version="$(read_version < pyproject.toml)"
+  if git merge origin/main -m "chore: merge main ${main_version} into develop"; then
+    return
+  fi
+
+  conflicts="$(git diff --name-only --diff-filter=U)"
+  for file in $conflicts; do
+    if [[ "$file" != "pyproject.toml" && "$file" != "uv.lock" ]]; then
+      git merge --abort
+      echo "::error::Merging main into develop conflicts in ${file}. Merge main into develop by hand."
+      exit 1
+    fi
+  done
+  for file in $conflicts; do
+    git checkout --ours -- "$file"
+  done
+  if [[ ! "$(release_key "$main_version")" < "$(release_key "$develop_version")" ]]; then
+    uv version "$main_version" --no-sync
+  fi
+  git add pyproject.toml uv.lock
+  git commit --no-edit
+}
+
+# main gets a stable version commit and the merges of develop that develop does not
+# have, so every release brings main back into develop. The next merge into develop then
+# starts the next beta from the stable version. A push that loses a race with another
+# push to develop starts again from the new develop.
+sync_develop() {
+  local attempt
+  set_identity
+  for attempt in 1 2 3; do
+    git fetch --no-tags origin \
+      "+refs/heads/main:refs/remotes/origin/main" \
+      "+refs/heads/develop:refs/remotes/origin/develop"
+    if git merge-base --is-ancestor origin/main origin/develop; then
+      echo "develop already has main."
+      return
+    fi
+    git checkout --force --detach origin/develop
+    merge_main
+    if git push origin HEAD:refs/heads/develop; then
+      return
+    fi
+    echo "::warning::develop changed while main was merged into it (attempt ${attempt} of 3)."
+  done
+  echo "::error::Could not push main into develop. Merge main into develop by hand."
+  exit 1
+}
+
 differs_from_main() {
   local main_version pr_version
   git fetch --no-tags origin main
@@ -165,6 +243,8 @@ main() {
     stable) stable ;;
     beta) beta ;;
     differs-from-main) differs_from_main ;;
+    release-branch) release_branch ;;
+    sync-develop) sync_develop ;;
     push) push "$2" ;;
     *)
       echo "Unknown command: $1" >&2
