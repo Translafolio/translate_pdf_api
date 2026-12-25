@@ -293,8 +293,19 @@ class ReleaseTest(unittest.TestCase):
                 "Push beta version to develop",
                 "Publish image",
                 "Create GitHub pre-release",
+                "Publish GitHub pre-release",
             ],
         )
+
+    def test_beta_files_are_added_before_publishing(self) -> None:
+        """GitHub refuses new files on a published release."""
+        path = _WORKFLOWS / "beta-release.yml"
+        created = _mapping(_step(path, "Create GitHub pre-release", "beta")["with"])
+        published = _step(path, "Publish GitHub pre-release", "beta")
+
+        self.assertIs(created["draft"], True)
+        self.assertIn("--draft=false", _text(published["run"]))
+        self.assertEqual(_mapping(published["env"])["TAG"], created["tag_name"])
 
     def test_release_order(self) -> None:
         """The two steps that can conflict come last."""

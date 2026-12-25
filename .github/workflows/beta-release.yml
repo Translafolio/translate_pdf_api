@@ -85,6 +85,7 @@ jobs:
           sha: ${{ steps.beta.outputs.sha }}
           mode: ${{ steps.image.outputs.mode }}
 
+      # A published release is immutable, so the files are added to a draft first.
       # The tag keeps version.sh from using this beta number again.
       - name: Create GitHub pre-release
         uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
@@ -95,6 +96,14 @@ jobs:
           body: >-
             Beta build of `develop` at ${{ steps.beta.outputs.sha }}.
             Image: `ghcr.io/${{ github.repository }}:${{ steps.beta.outputs.version }}`
+          draft: true
           prerelease: true
           make_latest: false
           files: openapi/openapi.yaml
+
+      # The tag is only created here.
+      - name: Publish GitHub pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ steps.beta.outputs.version }}
+        run: gh release edit "$TAG" --draft=false --repo "$GITHUB_REPOSITORY"
