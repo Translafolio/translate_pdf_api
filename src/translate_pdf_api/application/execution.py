@@ -291,7 +291,9 @@ class RunExecutor:
             raise TranslationFailed(RunError.CREDENTIAL_UNAVAILABLE)
         for value in stored.values():
             base_url = value.credential.base_url
-            if base_url is not None and not self._endpoints.allows(base_url):
+            if base_url is not None and not self._endpoints.allows(
+                base_url, verify_tls=value.credential.verify_tls, provider=value.credential.provider
+            ):
                 raise TranslationFailed(RunError.ENDPOINT_NOT_ALLOWED)
         return {
             credential_id: (value.credential, self._decrypt(user_id, value))

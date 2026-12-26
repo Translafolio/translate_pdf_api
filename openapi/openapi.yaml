@@ -292,6 +292,33 @@ paths:
         "413": { $ref: "#/components/responses/TooLarge" }
         "422": { $ref: "#/components/responses/InvalidRequest" }
 
+  /llm-credentials/test:
+    post:
+      tags: [LLM]
+      operationId: testLlmConnection
+      summary: Check the provider's model list without saving or running a model
+      parameters:
+        - name: credential_id
+          in: query
+          required: false
+          description: Reuse this credential's key only for its original endpoint and provider.
+          schema: { type: [string, "null"], format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LlmCredentialInput" }
+      responses:
+        "200":
+          description: Connection status and selectable model tags for Ollama.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LlmConnectionResult" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+
   /llm-credentials/{credential_id}:
     parameters:
       - $ref: "#/components/parameters/CredentialId"
@@ -1598,6 +1625,17 @@ components:
           format: date-time
           description: 7 days after sign-in, or 90 days with `remember_me`.
 
+    LlmConnectionResult:
+      type: object
+      additionalProperties: false
+      required: [connected, models]
+      properties:
+        connected: { type: boolean }
+        models:
+          type: array
+          description: Installed Ollama model tags. Empty for other providers and failed connections.
+          items: { type: string, minLength: 1, maxLength: 80, pattern: '^[\x21-\x7E]+$' }
+
     LlmProvider:
       type: string
       description: |
@@ -1628,13 +1666,13 @@ components:
           maxLength: 2048
           default: null
           description: |
-            Custom endpoint; null uses the provider's own. It must be a public HTTPS address
-            unless the server allows private ones (`endpoint_not_allowed`).
+            Custom endpoint. Null uses the provider's own. HTTP requires `verify_tls: false`.
+            Private addresses require server permission (`endpoint_not_allowed`).
         verify_tls:
           type: boolean
           default: true
           description: |
-            Set to false to accept an endpoint with an invalid or self-signed certificate.
+            Set to false to allow unencrypted HTTP or HTTPS with an unverified certificate.
             Only possible with a `base_url`. **Your key and the content of your pages can then
             be intercepted.** Results are cached apart from verified ones.
         api_key:

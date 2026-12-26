@@ -38,6 +38,34 @@ class CredentialRoutesTest(ApiTestCase):
         self.assertEqual(response.json(), [self.body])
         self.llm.list_credentials.assert_called_once_with(self.session.user_id)
 
+    def test_connection(self) -> None:
+        """Test the draft as the signed-in user without storing a credential."""
+        self.llm.test_connection.return_value = []
+        response = self.client.post(
+            "/v1/llm-credentials/test", json=_INPUT, headers=AUTHORIZATION
+        )
+        self.assertEqual(response.json(), {"connected": True, "models": []})
+        self.llm.test_connection.assert_called_once_with(
+            self.session.user_id, _VALUE, None
+        )
+        self.llm.create_credential.assert_not_called()
+
+    def test_ollama_tags(self) -> None:
+        body = {
+            "name": "local",
+            "provider": "ollama",
+            "base_url": "https://example.com",
+        }
+        for models in (["llama:latest"], [], None):
+            self.llm.test_connection.return_value = models
+            response = self.client.post(
+                "/v1/llm-credentials/test", json=body, headers=AUTHORIZATION
+            )
+            self.assertEqual(
+                response.json(),
+                {"connected": models is not None, "models": models or []},
+            )
+
     def test_create(self) -> None:
         """The key goes in, and only its hint comes back."""
         self.llm.create_credential.return_value = self.credential

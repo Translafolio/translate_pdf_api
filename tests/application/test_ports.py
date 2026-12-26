@@ -45,7 +45,7 @@ _METHODS = {
     ],
     "KeyCipher": ["encrypt", "decrypt"],
     "ModelCatalog": ["models"],
-    "EndpointPolicy": ["allows"],
+    "EndpointPolicy": ["allows", "test_connection"],
     "FileStore": [
         "add_file",
         "get_file",

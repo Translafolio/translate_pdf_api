@@ -8,6 +8,7 @@ from .....domain.llm import LlmProvider
 from ..authenticated_route import AuthenticatedRoute
 from ..problems import problems
 from ..schemas.llm import (
+    ConnectionResultBody,
     CredentialBody,
     CredentialInputBody,
     KnownModelBody,
@@ -43,6 +44,24 @@ def create_credential(
     """Store a credential."""
     credential = services.llm.create_credential(session.user_id, body.to_domain())
     return CredentialBody.from_domain(credential)
+
+
+@router.post(
+    "/llm-credentials/test",
+    operation_id="testLlmConnection",
+    responses=problems(401, 404, 413, 422),
+)
+def test_connection(
+    body: CredentialInputBody,
+    session: SessionDependency,
+    services: ServicesDependency,
+    credential_id: UUID | None = None,
+) -> ConnectionResultBody:
+    """Check a draft without saving it."""
+    models = services.llm.test_connection(
+        session.user_id, body.to_domain(), credential_id
+    )
+    return ConnectionResultBody(connected=models is not None, models=models or [])
 
 
 @router.put(

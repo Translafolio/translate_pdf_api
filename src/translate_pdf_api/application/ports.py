@@ -195,8 +195,18 @@ class ModelCatalog(Protocol):
 class EndpointPolicy(Protocol):
     """Which custom LLM endpoints the server may contact."""
 
-    def allows(self, base_url: str) -> bool:
+    def allows(
+        self,
+        base_url: str,
+        *,
+        verify_tls: bool = True,
+        provider: LlmProvider | None = None,
+    ) -> bool:
         """Check a URL and the addresses it currently leads to."""
+        ...
+
+    def test_connection(self, value: CredentialInput) -> list[str] | None:
+        """Return Ollama tags, an empty list for other providers, or None on failure."""
         ...
 
 

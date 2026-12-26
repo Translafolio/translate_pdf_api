@@ -30,6 +30,7 @@ from ....domain.run import (
 )
 from ....domain.text_extraction import ExtractedPage, TextExtractionOptions
 from ....domain.token_usage import StepTokens, TokenCounts
+from ..network.ollama import routed_url
 from .messages import (
     DatabaseJson,
     EventJson,
@@ -234,7 +235,7 @@ async def _send(process: asyncio.subprocess.Process, *parts: bytes) -> None:
 def _model(access: ModelAccess) -> ModelJson:
     return {
         "model": access.provider_model,
-        "base_url": access.base_url,
+        "base_url": routed_url(access.provider, access.base_url),
         "verify_tls": access.verify_tls,
         "api_key": access.api_key,
         "context_window_tokens": access.context_window_tokens,

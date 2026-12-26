@@ -21,6 +21,15 @@ _PRINTABLE_ASCII = r"^[\x21-\x7E]+$"
 type Tokens = Annotated[StrictInt, Field(ge=1, le=100_000_000)]
 
 
+class ConnectionResultBody(Schema):
+    """Connection status and selectable Ollama tags."""
+
+    connected: bool
+    models: list[
+        Annotated[str, Field(min_length=1, max_length=80, pattern=_PRINTABLE_ASCII)]
+    ]
+
+
 class CredentialInputBody(Schema):
     """A credential to store."""
 
@@ -101,7 +110,9 @@ class StepSettingsBody(Schema):
             and self.max_output_tokens is not None
             and self.context_window_tokens <= self.max_output_tokens
         ):
-            raise ValueError("max_output_tokens must be less than context_window_tokens")
+            raise ValueError(
+                "max_output_tokens must be less than context_window_tokens"
+            )
         return self
 
     def to_domain(self) -> LlmStepSettings:
