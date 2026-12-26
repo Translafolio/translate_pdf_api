@@ -3,6 +3,9 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+
+from translate_pdf.shared.pdf.model.pdf_validation_error import PdfValidationError
 
 from translate_pdf_api.adapters.outbound.translate_pdf.pdf_javascript import (
     has_javascript,
@@ -50,3 +53,32 @@ class JavaScriptTest(unittest.TestCase):
             document.save(self.path)
 
         self.assertFalse(has_javascript(self.path))
+
+    def test_missing_bookmark_structure(self) -> None:
+        """Only tolerate a missing object referenced solely by outline SE."""
+        missing = RuntimeError("code=7: cannot find object in xref (2 0 R)")
+        with patch("pymupdf.open") as opened:
+            document = opened.return_value
+            document.xref_length.return_value = 4
+            document.get_outline_xrefs.return_value = [1, 3]
+            document.xref_get_key.side_effect = lambda n, key: (
+                ("xref", "2 0 R") if n == 1 else ("null", "null")
+            )
+            document.pdf_trailer.return_value = "<</Root 3 0 R>>"
+            for other in ("<<>>", "<</OpenAction 2 0 R>>"):
+                with self.subTest(other=other):
+                    bookmark = "<</SE 2 0 R>>"
+                    document.xref_object.side_effect = [
+                        bookmark, missing, other, bookmark, other
+                    ]
+                    if other == "<<>>":
+                        self.assertFalse(has_javascript(self.path))
+                    else:
+                        with self.assertRaises(PdfValidationError):
+                            has_javascript(self.path)
+
+            document.xref_object.side_effect = ["<<>>", missing, "<</JS(x)>>"]
+            self.assertTrue(has_javascript(self.path))
+            document.xref_object.side_effect = RuntimeError("unreadable object")
+            with self.assertRaises(RuntimeError):
+                has_javascript(self.path)
