@@ -47,8 +47,21 @@ jobs:
         with:
           python-version: "3.14"
 
+      - name: Check out beta SDK
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Translafolio/translate_pdf
+          ref: develop
+          path: dist/sdk-source
+          persist-credentials: false
+
+      - name: Build beta SDK wheel
+        run: uv build --wheel dist/sdk-source --out-dir "$GITHUB_WORKSPACE/dist/sdk"
+
       - name: Run checks
         uses: ./.github/actions/checks
+        with:
+          beta-sdk: "true"
 
       - name: Set beta version
         id: beta

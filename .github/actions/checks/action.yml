@@ -5,6 +5,9 @@ description: Secret scan, database scripts, tests, Ruff, mypy and the API contra
 # fetch-depth 0, for the secret scan, and sets up uv first.
 
 inputs:
+  beta-sdk:
+    description: Run the suite with the beta SDK wheel used by the image.
+    default: "false"
   gitleaks-log-opts:
     description: >-
       Git log range the secret scan reads, such as origin/develop..HEAD. Empty scans
@@ -48,7 +51,16 @@ runs:
 
     - name: Check coverage
       shell: bash
-      run: uv run --locked pytest --cov
+      env:
+        BETA_SDK: ${{ inputs.beta-sdk }}
+      run: |
+        if [[ "$BETA_SDK" == true ]]; then
+          uv pip install --no-deps --reinstall dist/sdk/translate_pdf-*.whl
+          uv pip check
+          uv run --no-sync pytest --cov
+        else
+          uv run --locked pytest --cov
+        fi
 
     - name: Check Ruff
       if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
