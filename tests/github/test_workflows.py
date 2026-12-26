@@ -287,6 +287,8 @@ class ReleaseTest(unittest.TestCase):
             [
                 "Check out develop",
                 "Set up uv",
+                "Check out beta SDK",
+                "Build beta SDK wheel",
                 "Run checks",
                 "Set beta version",
                 "Build image",
@@ -296,6 +298,22 @@ class ReleaseTest(unittest.TestCase):
                 "Publish GitHub pre-release",
             ],
         )
+
+    def test_only_beta_checks_and_packages_the_sdk_wheel(self) -> None:
+        beta = _WORKFLOWS / "beta-release.yml"
+        checkout = _mapping(_step(beta, "Check out beta SDK", "beta")["with"])
+        self.assertEqual(checkout["repository"], "Translafolio/translate_pdf")
+        self.assertEqual(checkout["ref"], "develop")
+        self.assertIs(checkout["persist-credentials"], False)
+        self.assertEqual(_at(_step(beta, "Run checks", "beta"), "with", "beta-sdk"), "true")
+        checks = _ACTIONS / "checks/action.yml"
+        self.assertEqual(_at(_load(checks), "inputs", "beta-sdk", "default"), "false")
+        build = _step(_ACTIONS / "image-build/action.yml", "Build image")
+        self.assertEqual(
+            _at(build, "with", "build-args"), "BETA_SDK=${{ inputs.channel == 'beta' }}"
+        )
+        for path in (checks, _ROOT / "Dockerfile"):
+            self.assertIn("dist/sdk/translate_pdf-*.whl", path.read_text("utf-8"))
 
     def test_beta_files_are_added_before_publishing(self) -> None:
         """GitHub refuses new files on a published release."""
