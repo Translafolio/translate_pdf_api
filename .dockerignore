@@ -5,4 +5,5 @@
 !README.md
 !LICENSE
 !src
+!dist/sdk/translate_pdf-*.whl
 **/__pycache__

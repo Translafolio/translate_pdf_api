@@ -22,6 +22,13 @@ RUN uv sync --locked --no-dev --no-install-project
 COPY src src
 RUN uv sync --locked --no-dev --no-editable
 
+# Stable builds use the locked SDK. Beta builds install the same wheel tested by CI.
+ARG BETA_SDK=false
+RUN --mount=type=bind,target=/context \
+    if [ "$BETA_SDK" = true ]; then \
+      uv pip install --no-deps --reinstall /context/dist/sdk/translate_pdf-*.whl && uv pip check; \
+    fi
+
 
 FROM python:3.14-slim@sha256:f184ac0582d6fbb935f7398493e0e2dc0a378afb0ee0ce9fe9cf42529e419f76
 
