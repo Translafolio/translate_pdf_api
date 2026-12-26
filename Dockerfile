@@ -2,7 +2,7 @@
 
 # One image for the API (the default command) and the worker (translate-pdf-worker).
 
-FROM python:3.14-slim@sha256:f184ac0582d6fbb935f7398493e0e2dc0a378afb0ee0ce9fe9cf42529e419f76 AS build
+FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a AS build
 
 # psycopg2 is compiled against the system's PostgreSQL client library. uv gets the SDK
 # with git.
@@ -30,7 +30,7 @@ RUN --mount=type=bind,target=/context \
     fi
 
 
-FROM python:3.14-slim@sha256:f184ac0582d6fbb935f7398493e0e2dc0a378afb0ee0ce9fe9cf42529e419f76
+FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
 
 RUN apt-get update \
   && apt-get install --yes --no-install-recommends libpq5 \
