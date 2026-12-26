@@ -1959,7 +1959,7 @@ dependencies = [
 
 [[package]]
 name = "translate-pdf-api"
-version = "0.3.3b1"
+version = "0.3.3"
 source = { editable = "." }
 dependencies = [
     { name = "aio-pika" },
