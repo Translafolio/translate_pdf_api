@@ -70,18 +70,24 @@ def probe(value: CredentialInput, base: str, address: str) -> list[str] | None:
                 entries = body.get(field) if isinstance(body, dict) else None
                 if not isinstance(entries, list):
                     return None
-                if value.provider is not LlmProvider.OLLAMA:
-                    return []
-                return sorted(
-                    {
-                        name
-                        for entry in entries
-                        if isinstance(entry, dict)
-                        if isinstance(
-                            name := entry.get("name") or entry.get("model"), str
-                        )
-                        and re.fullmatch(r"[\x21-\x7E]{1,80}", name)
-                    }
-                )
+                return _model_ids(value, entries)
     except OSError, HTTPException, ValueError, RecursionError:
         return None
+
+
+def _model_ids(value: CredentialInput, entries: list[object]) -> list[str]:
+    ollama = value.provider is LlmProvider.OLLAMA
+    if not ollama and not (value.provider is LlmProvider.OPENAI and value.base_url):
+        return []
+    names: set[str] = set()
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        name = (entry.get("name") or entry.get("model")) if ollama else entry.get("id")
+        if (
+            isinstance(name, str)
+            and re.fullmatch(r"[\x21-\x7E]{1,80}", name)
+            and not (value.api_key and value.api_key in name)
+        ):
+            names.add(name)
+    return sorted(names)

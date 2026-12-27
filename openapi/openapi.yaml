@@ -310,7 +310,7 @@ paths:
             schema: { $ref: "#/components/schemas/LlmCredentialInput" }
       responses:
         "200":
-          description: Connection status and selectable model tags for Ollama.
+          description: Connection status and selectable models for Ollama and custom OpenAI-compatible endpoints.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/LlmConnectionResult" }
@@ -1633,7 +1633,7 @@ components:
         connected: { type: boolean }
         models:
           type: array
-          description: Installed Ollama model tags. Empty for other providers and failed connections.
+          description: Installed Ollama tags or model IDs from a custom OpenAI-compatible endpoint. Empty for other providers and failed connections.
           items: { type: string, minLength: 1, maxLength: 80, pattern: '^[\x21-\x7E]+$' }
 
     LlmProvider:

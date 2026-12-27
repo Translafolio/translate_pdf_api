@@ -47,6 +47,16 @@ class ModelProbeTest(unittest.TestCase):
             "GET", "/api/tags", headers={"Host": "example.org:11434"}
         )
 
+    def test_custom_model_ids(self) -> None:
+        self.response.read.return_value = (
+            b'{"data":[{"id":"z"},{"id":"vendor/a:free"},{"id":"z"},null,'
+            b'{"name":"skip"},{"id":123},{"id":"bad name"},{"id":"token"}]}'
+        )
+        self.assertEqual(self._probe(), ["vendor/a:free", "z"])
+        self.assertEqual(self._probe(LlmProvider.ANTHROPIC), [])
+        default = CredentialInput("name", LlmProvider.OPENAI, None, True, "token")
+        self.assertEqual(model_probe.probe(default, "https://api.openai.com/v1", "8.8.8.8"), [])
+
     def test_ollama_names(self) -> None:
         self.response.read.return_value = b'{"models":[{"name":"z:latest"},{"name":"z:latest"},{"model":"a/b:7b"},null,{},{"name":"bad name"},{"name":123}]}'
         self.assertEqual(self._probe(LlmProvider.OLLAMA, False), ["a/b:7b", "z:latest"])

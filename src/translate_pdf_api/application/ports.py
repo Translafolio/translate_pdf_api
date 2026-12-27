@@ -206,7 +206,7 @@ class EndpointPolicy(Protocol):
         ...
 
     def test_connection(self, value: CredentialInput) -> list[str] | None:
-        """Return Ollama tags, an empty list for other providers, or None on failure."""
+        """Return discovered model IDs, an empty list when none, or None on failure."""
         ...
 
 

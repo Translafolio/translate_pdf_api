@@ -22,7 +22,7 @@ type Tokens = Annotated[StrictInt, Field(ge=1, le=100_000_000)]
 
 
 class ConnectionResultBody(Schema):
-    """Connection status and selectable Ollama tags."""
+    """Connection status and selectable model IDs."""
 
     connected: bool
     models: list[
