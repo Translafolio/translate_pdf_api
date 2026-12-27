@@ -1901,10 +1901,26 @@ components:
         - content_refused
         - request_rejected
         - provider_error
+    ProviderDiagnostic:
+      type: object
+      additionalProperties: false
+      description: Safe metadata from the failed model call. No response text or request payload.
+      required: [kind, status, reason, retry_after, code, parameter]
+      properties:
+        kind: { type: string, minLength: 1, maxLength: 64 }
+        code: { type: [string, "null"], minLength: 1, maxLength: 64, description: Recognized error code returned by the provider. }
+        parameter: { type: [string, "null"], minLength: 1, maxLength: 64, description: Recognized request parameter identified by the provider. }
+        status: { type: [integer, "null"], minimum: 400, maximum: 599, description: HTTP status reported by the provider client. }
+        reason:
+          anyOf:
+            - type: string
+              enum: [billing_mode, insufficient_credit, image_unsupported, invalid_image, schema_unsupported, invalid_key, model_unavailable, rate_limit, context_limit, payload_too_large, access_denied, invalid_response, upstream_failure]
+            - type: "null"
+        retry_after: { type: [integer, "null"], minimum: 0, maximum: 86400, description: Retry delay in seconds. }
     Run:
       type: object
       additionalProperties: false
-      required: [id, file_id, status, rendering, options, steps, token_usage, cache_hit, error, error_cause, created_at, started_at, finished_at]
+      required: [id, file_id, status, rendering, options, steps, token_usage, cache_hit, error, error_cause, provider_diagnostic, created_at, started_at, finished_at]
       properties:
         id: { type: string, format: uuid }
         file_id: { type: string, format: uuid }
@@ -1937,6 +1953,8 @@ components:
         error_cause:
           description: Set with some `error` values, when the model provider caused the failure.
           anyOf: [{ $ref: "#/components/schemas/RunErrorCause" }, { type: "null" }]
+        provider_diagnostic:
+          anyOf: [{ $ref: "#/components/schemas/ProviderDiagnostic" }, { type: "null" }]
         created_at: { type: string, format: date-time }
         started_at: { type: [string, "null"], format: date-time }
         finished_at:
@@ -2065,7 +2083,7 @@ components:
     TextExtraction:
       type: object
       additionalProperties: false
-      required: [id, file_id, status, options, model, completed_pages, cached_pages, total_pages, error, error_cause, created_at, started_at, finished_at]
+      required: [id, file_id, status, options, model, completed_pages, cached_pages, total_pages, error, error_cause, provider_diagnostic, created_at, started_at, finished_at]
       properties:
         id: { type: string, format: uuid }
         file_id: { type: string, format: uuid }
@@ -2080,6 +2098,8 @@ components:
         error_cause:
           description: Set with some `error` values, when the model provider caused the failure.
           anyOf: [{ $ref: "#/components/schemas/RunErrorCause" }, { type: "null" }]
+        provider_diagnostic:
+          anyOf: [{ $ref: "#/components/schemas/ProviderDiagnostic" }, { type: "null" }]
         created_at: { type: string, format: date-time }
         started_at: { type: [string, "null"], format: date-time }
         finished_at: { type: [string, "null"], format: date-time }

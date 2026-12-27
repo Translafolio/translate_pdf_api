@@ -123,6 +123,7 @@ class RunBodyTest(SchemaTestCase):
                 "cache_hit",
                 "error",
                 "error_cause",
+                "provider_diagnostic",
                 "created_at",
                 "started_at",
                 "finished_at",
@@ -150,6 +151,10 @@ class RunBodyTest(SchemaTestCase):
             cache_hit=False,
             error=RunError.OCR_FAILED,
             error_cause=RunErrorCause.RATE_LIMITED,
+            provider_diagnostic={
+                "kind": "RateLimitError", "status": 429, "reason": "rate_limit",
+                "retry_after": 15, "parameter": None, "code": "rate_limit_exceeded",
+            },
             started_at=NOW,
             token_usage=(usage,),
         )
@@ -180,6 +185,7 @@ class RunBodyTest(SchemaTestCase):
                 "cache_hit": False,
                 "error": RunError.OCR_FAILED,
                 "error_cause": RunErrorCause.RATE_LIMITED,
+                "provider_diagnostic": value.provider_diagnostic,
                 "created_at": NOW,
                 "started_at": NOW,
                 "finished_at": NOW,

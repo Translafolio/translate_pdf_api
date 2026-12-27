@@ -10,6 +10,7 @@ from .....domain.run import (
     DocumentType,
     OcrEngine,
     OcrQuality,
+    ProviderReason,
     Run,
     RunError,
     RunErrorCause,
@@ -104,6 +105,17 @@ class RunStepBody(Schema):
         )
 
 
+class ProviderDiagnosticBody(Schema):
+    """Bounded details of a failed model call."""
+
+    kind: Annotated[str, Field(min_length=1, max_length=64)]
+    code: Annotated[str, Field(min_length=1, max_length=64)] | None
+    parameter: Annotated[str, Field(min_length=1, max_length=64)] | None
+    status: Annotated[int, Field(ge=400, le=599)] | None
+    reason: ProviderReason | None
+    retry_after: Annotated[int, Field(ge=0, le=86400)] | None
+
+
 class RunBody(Schema):
     """A run and its progress."""
 
@@ -117,6 +129,7 @@ class RunBody(Schema):
     cache_hit: bool | None
     error: RunError | None
     error_cause: RunErrorCause | None
+    provider_diagnostic: ProviderDiagnosticBody | None
     created_at: datetime
     started_at: datetime | None
     finished_at: datetime | None
@@ -135,6 +148,10 @@ class RunBody(Schema):
             cache_hit=run.cache_hit,
             error=run.error,
             error_cause=run.error_cause,
+            provider_diagnostic=(
+                ProviderDiagnosticBody(**run.provider_diagnostic)
+                if run.provider_diagnostic else None
+            ),
             created_at=run.created_at,
             started_at=run.started_at,
             finished_at=run.finished_at,

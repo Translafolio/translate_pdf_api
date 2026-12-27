@@ -290,7 +290,9 @@ def _raise_failure(update: UpdateJson) -> None:
         failure = update["failure"]
         logger.warning("Translation failed kind: %s", failure["kind"])
         error = RunError(failure["error"])
-        raise TranslationFailed(error, provider_cause(error, failure["kind"]))
+        raise TranslationFailed(
+            error, provider_cause(error, failure["kind"]), failure.get("diagnostic")
+        )
 
 
 def _event(value: EventJson) -> EventDetails:

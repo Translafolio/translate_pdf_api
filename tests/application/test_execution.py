@@ -293,7 +293,7 @@ class OutcomeTestCase(unittest.IsolatedAsyncioTestCase):
     def _assert_failed(
         self, error: RunError, cause: RunErrorCause | None = None
     ) -> None:
-        self.runs.fail.assert_called_once_with(self.claim, error, cause)
+        self.runs.fail.assert_called_once_with(self.claim, error, cause, None)
         self.runs.complete.assert_not_called()
 
 

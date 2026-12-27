@@ -298,9 +298,14 @@ class PostgresExecutionWriteTest(DatabaseTestCase):
                 if claim is None:
                     self.fail("The run was not queued")
 
-                self.store.fail(claim, RunError.TRANSLATION_FAILED, cause)
+                diagnostic = (
+                    {"kind": "APIError", "code": None, "parameter": None, "status": 402, "reason": "billing_mode", "retry_after": None}
+                    if cause else None
+                )
+                self.store.fail(claim, RunError.TRANSLATION_FAILED, cause, diagnostic)
 
                 failed = runs.get_run(self.user_id, run.id)
+                self.assertEqual(failed.provider_diagnostic, diagnostic)
                 self.assertEqual(
                     (failed.error, failed.error_cause),
                     (RunError.TRANSLATION_FAILED, cause),

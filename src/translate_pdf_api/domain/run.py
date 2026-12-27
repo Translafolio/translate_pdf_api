@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
+from typing import Literal, TypedDict
 from uuid import UUID
 
 from .llm import LlmSettings
@@ -116,6 +117,25 @@ class RunError(StrEnum):
     INTERNAL_ERROR = "internal_error"
 
 
+type ProviderReason = Literal[
+    "billing_mode", "insufficient_credit", "image_unsupported", "invalid_image",
+    "schema_unsupported", "invalid_key", "model_unavailable", "rate_limit",
+    "context_limit", "payload_too_large", "access_denied", "invalid_response",
+    "upstream_failure",
+]
+
+
+class ProviderDiagnostic(TypedDict):
+    """Only classified metadata may leave the model process."""
+
+    kind: str
+    code: str | None
+    parameter: str | None
+    status: int | None
+    reason: ProviderReason | None
+    retry_after: int | None
+
+
 class RunErrorCause(StrEnum):
     """What the model provider answered when it made a step fail."""
 
@@ -211,6 +231,7 @@ class Run:
     finished_at: datetime | None
     # Of every attempt and rendering, by step.
     token_usage: tuple[TokenUsage, ...] = ()
+    provider_diagnostic: ProviderDiagnostic | None = None
 
 
 def step_progress(

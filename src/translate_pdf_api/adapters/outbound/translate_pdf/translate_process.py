@@ -40,11 +40,13 @@ from .library import machine_block
 from .log_forwarder import LogForwarder
 from .messages import (
     DatabaseJson,
+    FailureJson,
     JobJson,
     ModelJson,
     RenderJson,
     UpdateJson,
 )
+from .provider_errors import provider_diagnostic
 
 # The same for every file: the SDK stores it where all users' runs can meet.
 FILE_NAME = "document.pdf"
@@ -250,12 +252,16 @@ def report_failure(
     reporter: Reporter, guard: ConnectionGuard, error: Exception, default: RunError
 ) -> None:
     """Report why the work stopped."""
-    # Provider errors can hold document text, so only their kind is passed on.
     step_error = reporter.step_error or default
     if guard.refused:
         step_error = RunError.ENDPOINT_NOT_ALLOWED
     kind = reporter.step_error_kind or type(error).__name__
-    reporter.write({"failure": {"error": step_error.value, "kind": kind}})
+    failure: FailureJson = {"error": step_error.value, "kind": kind}
+    diagnostic = provider_diagnostic(step_error, kind, error)
+    if diagnostic:
+        failure["kind"] = diagnostic["kind"]
+        failure["diagnostic"] = diagnostic
+    reporter.write({"failure": failure})
 
 
 def database_config(value: DatabaseJson) -> DatabaseConfig:

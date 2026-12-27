@@ -18,6 +18,7 @@ from ..domain.run import (
     HEARTBEAT_INTERVAL,
     RUN_TIME_LIMIT,
     EventDetails,
+    ProviderDiagnostic,
     RunError,
     RunErrorCause,
 )
@@ -95,7 +96,7 @@ class RunExecutor:
             async with asyncio.timeout(RUN_TIME_LIMIT.total_seconds()):
                 await self._work_alive(claim)
         except TranslationFailed as failure:
-            await self._fail(claim, failure.error, failure.cause)
+            await self._fail(claim, failure.error, failure.cause, failure.diagnostic)
         except TimeoutError:
             await self._fail(claim, RunError.TIMED_OUT)
         except RunLost:
@@ -251,10 +252,14 @@ class RunExecutor:
         )
 
     async def _fail(
-        self, claim: RunClaim, error: RunError, cause: RunErrorCause | None = None
+        self,
+        claim: RunClaim,
+        error: RunError,
+        cause: RunErrorCause | None = None,
+        diagnostic: ProviderDiagnostic | None = None,
     ) -> None:
         try:
-            await asyncio.to_thread(self._runs.fail, claim, error, cause)
+            await asyncio.to_thread(self._runs.fail, claim, error, cause, diagnostic)
         except RunLost:
             _log_lost(claim)
         else:

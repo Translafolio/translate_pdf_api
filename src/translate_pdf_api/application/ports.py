@@ -39,6 +39,7 @@ from ..domain.llm import (
 )
 from ..domain.run import (
     EventDetails,
+    ProviderDiagnostic,
     Run,
     RunError,
     RunErrorCause,
@@ -691,7 +692,11 @@ class ExecutionStore(Protocol):
         ...
 
     def fail(
-        self, claim: RunClaim, error: RunError, cause: RunErrorCause | None = None
+        self,
+        claim: RunClaim,
+        error: RunError,
+        cause: RunErrorCause | None = None,
+        diagnostic: ProviderDiagnostic | None = None,
     ) -> None:
         """End a run that can't be completed, or a rendering, which keeps the result."""
         ...
@@ -770,10 +775,14 @@ class ExtractionFinished:
 class TranslationFailed(Exception):
     """The work of a run stopped with an error that is safe to show."""
 
-    def __init__(self, error: RunError, cause: RunErrorCause | None = None) -> None:
+    def __init__(
+        self, error: RunError, cause: RunErrorCause | None = None,
+        diagnostic: ProviderDiagnostic | None = None,
+    ) -> None:
         super().__init__(error.value)
         self.error = error
         self.cause = cause
+        self.diagnostic = diagnostic
 
 
 class Translator(Protocol):

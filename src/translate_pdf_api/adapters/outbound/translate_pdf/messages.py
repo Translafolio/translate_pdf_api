@@ -1,6 +1,8 @@
 """What the server and its SDK processes tell each other, as lines of JSON."""
 
-from typing import TypedDict
+from typing import NotRequired, TypedDict
+
+from ....domain.run import ProviderDiagnostic
 
 
 class DatabaseJson(TypedDict):
@@ -136,6 +138,7 @@ class FailureJson(TypedDict):
 
     error: str
     kind: str
+    diagnostic: NotRequired[ProviderDiagnostic]
 
 
 class LogJson(TypedDict):
