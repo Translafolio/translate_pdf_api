@@ -265,6 +265,7 @@ class OutcomeTestCase(unittest.IsolatedAsyncioTestCase):
         *,
         provider: LlmProvider = LlmProvider.OPENAI,
         base_url: str | None = None,
+        verify_tls: bool = True,
         key: EncryptedKey | None = _KEY,
     ) -> None:
         credential_id = self.claim.llm.default.credential_id
@@ -272,6 +273,7 @@ class OutcomeTestCase(unittest.IsolatedAsyncioTestCase):
             replace(
                 factories.credential(provider=provider, base_url=base_url),
                 id=credential_id,
+                verify_tls=verify_tls,
             ),
             key,
         )
@@ -291,7 +293,7 @@ class OutcomeTestCase(unittest.IsolatedAsyncioTestCase):
     def _assert_failed(
         self, error: RunError, cause: RunErrorCause | None = None
     ) -> None:
-        self.runs.fail.assert_called_once_with(self.claim, error, cause)
+        self.runs.fail.assert_called_once_with(self.claim, error, cause, None)
         self.runs.complete.assert_not_called()
 
 
@@ -397,14 +399,20 @@ class RunExecutorOutcomeTest(OutcomeTestCase):
         self.cipher.decrypt.assert_called_once_with(
             _KEY, self.claim.user_id, credential_id
         )
-        self.endpoints.allows.assert_called_once_with("https://llm.example.com")
+        self.endpoints.allows.assert_called_once_with(
+            "https://llm.example.com", verify_tls=True, provider=LlmProvider.OPENAI
+        )
 
     async def test_ollama_without_a_key(self) -> None:
         """Its chat endpoint has a prefix of its own."""
-        self._credential(provider=LlmProvider.OLLAMA, key=None)
+        url = "http://ollama.example.com:11434"
+        self._credential(
+            provider=LlmProvider.OLLAMA, base_url=url, verify_tls=False, key=None
+        )
 
         await self._executor().execute(self.claim)
 
+        self.endpoints.allows.assert_called_once_with(url, verify_tls=False, provider=LlmProvider.OLLAMA)
         model = self.translator.models[LlmStep.OCR]
         self.assertEqual(
             (model.provider_model, model.api_key), ("ollama_chat/model", None)

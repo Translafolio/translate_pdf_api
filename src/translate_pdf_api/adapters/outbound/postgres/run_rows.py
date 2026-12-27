@@ -4,6 +4,7 @@ from typing import TypedDict
 from uuid import UUID
 
 from psycopg2.extensions import cursor as Cursor
+from psycopg2.extras import Json
 
 from ....domain.llm import LlmSettings, LlmStepSettings
 from ....domain.run import (
@@ -11,6 +12,7 @@ from ....domain.run import (
     EventDetails,
     OcrEngine,
     OcrQuality,
+    ProviderDiagnostic,
     RunError,
     RunErrorCause,
     RunEventType,
@@ -148,6 +150,7 @@ def finish_run(
     status: RunStatus,
     error: RunError | None = None,
     cause: RunErrorCause | None = None,
+    diagnostic: ProviderDiagnostic | None = None,
 ) -> None:
     """End a run that failed or was canceled. The caller holds the lock on its row.
 
@@ -162,7 +165,7 @@ def finish_run(
     cursor.execute(
         """
         UPDATE api.runs
-        SET status = %s, error_code = %s, error_cause = %s,
+        SET status = %s, error_code = %s, error_cause = %s, provider_diagnostic = %s,
             finished_at = CURRENT_TIMESTAMP
         WHERE id = %s
         """,
@@ -170,6 +173,7 @@ def finish_run(
             status.value,
             None if error is None else error.value,
             None if cause is None else cause.value,
+            None if diagnostic is None else Json(diagnostic),
             run_id,
         ),
     )

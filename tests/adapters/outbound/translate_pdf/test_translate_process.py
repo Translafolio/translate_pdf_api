@@ -326,6 +326,16 @@ class MainTest(ProcessTestCase):
             [{"failure": {"error": "endpoint_not_allowed", "kind": "ValueError"}}],
         )
 
+    def test_provider_failure(self) -> None:
+        reporter = translate_process.Reporter(self.output)
+        reporter.on_event(_event(RunEventKind.STEP_FAILED, RunStep.OCR, "APIError"))
+        self.guard.refused = False
+        translate_process.report_failure(
+            reporter, self.guard, RuntimeError("secret"), RunError.INTERNAL_ERROR
+        )
+        self.assertIn("diagnostic", self._written()[-1]["failure"])
+        self.assertNotIn("secret", self.output.getvalue())
+
     def test_failures(self) -> None:
         """Only the kind of an error is passed on."""
         translate = self.sdk.return_value.translate

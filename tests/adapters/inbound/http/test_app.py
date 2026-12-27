@@ -57,6 +57,7 @@ class AppTest(unittest.TestCase):
                     "POST /v1/files/{file_id}/text-extractions",
                     "POST /v1/folders",
                     "POST /v1/llm-credentials",
+                    "POST /v1/llm-credentials/test",
                     "POST /v1/runs/{run_id}/cancel",
                     "POST /v1/runs/{run_id}/render",
                     "POST /v1/sessions",

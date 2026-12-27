@@ -4,7 +4,9 @@ import errno
 import socket
 import sys
 
+from ....config import docker_local_ollama
 from ....domain.network import is_public_address
+from ..network.ollama import DOCKER_HOST, OLLAMA_PORT
 
 _INTERNET = {socket.AF_INET, socket.AF_INET6}
 
@@ -42,7 +44,11 @@ def _is_allowed(address: object) -> bool:
     if not isinstance(address, tuple) or not address:
         return False
     try:
+        if docker_local_ollama() and address[1:2] == (OLLAMA_PORT,):
+            return address[0] == socket.gethostbyname(DOCKER_HOST) or is_public_address(
+                str(address[0])
+            )
         return is_public_address(str(address[0]))
-    except ValueError:
+    except ValueError, OSError:
         # A host name, which would be looked up only after this check.
         return False

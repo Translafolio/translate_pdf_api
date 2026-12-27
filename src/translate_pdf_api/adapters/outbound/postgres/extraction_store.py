@@ -143,7 +143,7 @@ def _load_extractions(
     cursor.execute(
         """
         SELECT r.id, r.file_id, r.status, r.options, r.llm_settings, r.error_code,
-               r.error_cause, r.created_at, r.started_at, r.finished_at
+               r.error_cause, r.created_at, r.started_at, r.finished_at, r.provider_diagnostic
         FROM api.runs r JOIN api.files f ON f.id = r.file_id
         WHERE f.owner_id = %s AND r.id = ANY(%s) AND r.kind = %s ORDER BY r.id DESC
         """,
@@ -166,6 +166,7 @@ def _load_extractions(
                 created_at=row[7],
                 started_at=row[8],
                 finished_at=row[9],
+                provider_diagnostic=row[10],
             )
         )
     return found

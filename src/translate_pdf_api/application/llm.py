@@ -1,5 +1,6 @@
 """LLM credentials and settings."""
 
+from dataclasses import replace
 from uuid import UUID, uuid7
 
 from ..domain.errors import ApplicationError, FieldError, ProblemCode, not_found
@@ -11,7 +12,7 @@ from ..domain.llm import (
     LlmProvider,
     LlmSettings,
 )
-from .ports import EndpointPolicy, KeyCipher, LlmStore, ModelCatalog
+from .ports import EndpointPolicy, KeyCipher, KeyUnreadable, LlmStore, ModelCatalog
 
 
 class LlmConfiguration:
@@ -36,6 +37,29 @@ class LlmConfiguration:
     def list_credentials(self, user_id: UUID) -> list[LlmCredential]:
         """Return the user's credentials, by name."""
         return self._store.list_credentials(user_id)
+
+    def test_connection(
+        self, user_id: UUID, value: CredentialInput, credential_id: UUID | None
+    ) -> list[str] | None:
+        """Test without persisting the draft or sending stored keys to new endpoints."""
+        self._check(value)
+        if credential_id is not None and value.api_key is None:
+            saved = self._store.load_credentials(user_id, {credential_id}).get(
+                credential_id
+            )
+            if saved is None:
+                raise not_found()
+            if saved.credential.requires_new_key(value):
+                raise _key_required("This change needs the API key again")
+            if saved.key is not None:
+                try:
+                    key = self._cipher.decrypt(saved.key, user_id, credential_id)
+                except KeyUnreadable:
+                    raise _key_required("Enter the API key again") from None
+                value = replace(value, api_key=key)
+        if value.api_key is None and value.provider is not LlmProvider.OLLAMA:
+            raise _key_required("This provider needs an API key")
+        return self._endpoints.test_connection(value)
 
     def create_credential(self, user_id: UUID, value: CredentialInput) -> LlmCredential:
         """Store a credential with its key encrypted."""
@@ -100,10 +124,12 @@ class LlmConfiguration:
 
     def _check(self, value: CredentialInput) -> None:
         value.check()
-        if value.base_url is not None and not self._endpoints.allows(value.base_url):
+        if value.base_url is not None and not self._endpoints.allows(
+            value.base_url, verify_tls=value.verify_tls, provider=value.provider
+        ):
             raise ApplicationError(
                 ProblemCode.ENDPOINT_NOT_ALLOWED,
-                "The base URL must be a public HTTPS address",
+                "The base URL is not allowed with these endpoint and TLS settings",
                 errors=(FieldError("base_url", "Not an allowed address"),),
             )
 

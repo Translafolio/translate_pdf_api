@@ -8,11 +8,17 @@ from translate_pdf_api.application.llm import LlmConfiguration
 from translate_pdf_api.application.ports import (
     EndpointPolicy,
     KeyCipher,
+    KeyUnreadable,
     LlmStore,
     ModelCatalog,
 )
 from translate_pdf_api.domain.errors import ApplicationError, ProblemCode
-from translate_pdf_api.domain.llm import CredentialInput, KnownModel, LlmProvider
+from translate_pdf_api.domain.llm import (
+    CredentialInput,
+    KnownModel,
+    LlmProvider,
+    StoredCredential,
+)
 
 from ..support.factories import credential, llm_settings
 
@@ -91,13 +97,14 @@ class CredentialTest(LlmTestCase):
 
     def test_ollama_needs_no_key(self) -> None:
         """Nothing is encrypted."""
-        value = _input(LlmProvider.OLLAMA, _URL, None)
+        url = "http://ollama.example.com:11434"
+        value = CredentialInput("main", LlmProvider.OLLAMA, url, False, None)
 
         self.llm.create_credential(self.user_id, value)
 
         self.cipher.encrypt.assert_not_called()
         self.assertIsNone(self.store.create_credential.call_args.args[3])
-        self.endpoints.allows.assert_called_once_with(_URL)
+        self.endpoints.allows.assert_called_once_with(url, verify_tls=False, provider=LlmProvider.OLLAMA)
 
     def test_key_required(self) -> None:
         """Every other provider needs one."""
@@ -123,6 +130,45 @@ class CredentialTest(LlmTestCase):
             self.llm.create_credential(self.user_id, _input(LlmProvider.OLLAMA))
 
         self.assert_refused(caught.exception, ProblemCode.INVALID_REQUEST)
+
+
+class ConnectionTest(LlmTestCase):
+    """Testing the draft does not store it or disclose another credential's key."""
+
+    def test_new(self) -> None:
+        self.endpoints.test_connection.return_value = []
+        self.assertEqual(self.llm.test_connection(self.user_id, _input(), None), [])
+        self.store.create_credential.assert_not_called()
+        with self.assertRaises(ApplicationError):
+            self.llm.test_connection(self.user_id, _input(api_key=None), None)
+        self.endpoints.allows.return_value = False
+        with self.assertRaises(ApplicationError):
+            self.llm.test_connection(self.user_id, _input(base_url=_URL), None)
+        self.endpoints.test_connection.assert_called_once_with(_input())
+
+    def test_saved(self) -> None:
+        saved = credential()
+        draft = _input(api_key=None)
+        self.store.load_credentials.return_value = {}
+        with self.assertRaises(ApplicationError):
+            self.llm.test_connection(self.user_id, draft, saved.id)
+        self.store.load_credentials.return_value = {saved.id: StoredCredential(saved, Mock())}
+        with self.assertRaises(ApplicationError):
+            self.llm.test_connection(self.user_id, _input(base_url=_URL, api_key=None), saved.id)
+        self.cipher.decrypt.assert_not_called()
+        self.cipher.decrypt.return_value = "key"
+        self.llm.test_connection(self.user_id, draft, saved.id)
+        self.endpoints.test_connection.assert_called_once_with(_input())
+        self.cipher.decrypt.side_effect = KeyUnreadable
+        with self.assertRaises(ApplicationError):
+            self.llm.test_connection(self.user_id, draft, saved.id)
+
+    def test_keyless(self) -> None:
+        saved = credential(provider=LlmProvider.OLLAMA, base_url=_URL, last_four=None)
+        self.store.load_credentials.return_value = {saved.id: StoredCredential(saved, None)}
+        draft = _input(LlmProvider.OLLAMA, _URL, None)
+        self.llm.test_connection(self.user_id, draft, saved.id)
+        self.endpoints.test_connection.assert_called_once_with(draft)
 
 
 class ReplaceTest(LlmTestCase):

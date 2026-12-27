@@ -45,7 +45,7 @@ _METHODS = {
     ],
     "KeyCipher": ["encrypt", "decrypt"],
     "ModelCatalog": ["models"],
-    "EndpointPolicy": ["allows"],
+    "EndpointPolicy": ["allows", "test_connection"],
     "FileStore": [
         "add_file",
         "get_file",
@@ -139,7 +139,7 @@ _PARAMETERS = {
         "sdk_run_id",
         "cache_hit",
     ],
-    ("ExecutionStore", "fail"): ["claim", "error", "cause"],
+    ("ExecutionStore", "fail"): ["claim", "error", "cause", "diagnostic"],
     ("RunStore", "request_render"): [
         "user_id",
         "run_id",

@@ -292,6 +292,33 @@ paths:
         "413": { $ref: "#/components/responses/TooLarge" }
         "422": { $ref: "#/components/responses/InvalidRequest" }
 
+  /llm-credentials/test:
+    post:
+      tags: [LLM]
+      operationId: testLlmConnection
+      summary: Check the provider's model list without saving or running a model
+      parameters:
+        - name: credential_id
+          in: query
+          required: false
+          description: Reuse this credential's key only for its original endpoint and provider.
+          schema: { type: [string, "null"], format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LlmCredentialInput" }
+      responses:
+        "200":
+          description: Connection status and selectable models for Ollama and custom OpenAI-compatible endpoints.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LlmConnectionResult" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+
   /llm-credentials/{credential_id}:
     parameters:
       - $ref: "#/components/parameters/CredentialId"
@@ -1598,6 +1625,17 @@ components:
           format: date-time
           description: 7 days after sign-in, or 90 days with `remember_me`.
 
+    LlmConnectionResult:
+      type: object
+      additionalProperties: false
+      required: [connected, models]
+      properties:
+        connected: { type: boolean }
+        models:
+          type: array
+          description: Installed Ollama tags or model IDs from a custom OpenAI-compatible endpoint. Empty for other providers and failed connections.
+          items: { type: string, minLength: 1, maxLength: 80, pattern: '^[\x21-\x7E]+$' }
+
     LlmProvider:
       type: string
       description: |
@@ -1628,13 +1666,13 @@ components:
           maxLength: 2048
           default: null
           description: |
-            Custom endpoint; null uses the provider's own. It must be a public HTTPS address
-            unless the server allows private ones (`endpoint_not_allowed`).
+            Custom endpoint. Null uses the provider's own. HTTP requires `verify_tls: false`.
+            Private addresses require server permission (`endpoint_not_allowed`).
         verify_tls:
           type: boolean
           default: true
           description: |
-            Set to false to accept an endpoint with an invalid or self-signed certificate.
+            Set to false to allow unencrypted HTTP or HTTPS with an unverified certificate.
             Only possible with a `base_url`. **Your key and the content of your pages can then
             be intercepted.** Results are cached apart from verified ones.
         api_key:
@@ -1863,10 +1901,26 @@ components:
         - content_refused
         - request_rejected
         - provider_error
+    ProviderDiagnostic:
+      type: object
+      additionalProperties: false
+      description: Safe metadata from the failed model call. No response text or request payload.
+      required: [kind, status, reason, retry_after, code, parameter]
+      properties:
+        kind: { type: string, minLength: 1, maxLength: 64 }
+        code: { type: [string, "null"], minLength: 1, maxLength: 64, description: Recognized error code returned by the provider. }
+        parameter: { type: [string, "null"], minLength: 1, maxLength: 64, description: Recognized request parameter identified by the provider. }
+        status: { type: [integer, "null"], minimum: 400, maximum: 599, description: HTTP status reported by the provider client. }
+        reason:
+          anyOf:
+            - type: string
+              enum: [billing_mode, insufficient_credit, image_unsupported, invalid_image, schema_unsupported, invalid_key, model_unavailable, rate_limit, context_limit, payload_too_large, access_denied, invalid_response, upstream_failure]
+            - type: "null"
+        retry_after: { type: [integer, "null"], minimum: 0, maximum: 86400, description: Retry delay in seconds. }
     Run:
       type: object
       additionalProperties: false
-      required: [id, file_id, status, rendering, options, steps, token_usage, cache_hit, error, error_cause, created_at, started_at, finished_at]
+      required: [id, file_id, status, rendering, options, steps, token_usage, cache_hit, error, error_cause, provider_diagnostic, created_at, started_at, finished_at]
       properties:
         id: { type: string, format: uuid }
         file_id: { type: string, format: uuid }
@@ -1899,6 +1953,8 @@ components:
         error_cause:
           description: Set with some `error` values, when the model provider caused the failure.
           anyOf: [{ $ref: "#/components/schemas/RunErrorCause" }, { type: "null" }]
+        provider_diagnostic:
+          anyOf: [{ $ref: "#/components/schemas/ProviderDiagnostic" }, { type: "null" }]
         created_at: { type: string, format: date-time }
         started_at: { type: [string, "null"], format: date-time }
         finished_at:
@@ -2027,7 +2083,7 @@ components:
     TextExtraction:
       type: object
       additionalProperties: false
-      required: [id, file_id, status, options, model, completed_pages, cached_pages, total_pages, error, error_cause, created_at, started_at, finished_at]
+      required: [id, file_id, status, options, model, completed_pages, cached_pages, total_pages, error, error_cause, provider_diagnostic, created_at, started_at, finished_at]
       properties:
         id: { type: string, format: uuid }
         file_id: { type: string, format: uuid }
@@ -2042,6 +2098,8 @@ components:
         error_cause:
           description: Set with some `error` values, when the model provider caused the failure.
           anyOf: [{ $ref: "#/components/schemas/RunErrorCause" }, { type: "null" }]
+        provider_diagnostic:
+          anyOf: [{ $ref: "#/components/schemas/ProviderDiagnostic" }, { type: "null" }]
         created_at: { type: string, format: date-time }
         started_at: { type: [string, "null"], format: date-time }
         finished_at: { type: [string, "null"], format: date-time }
