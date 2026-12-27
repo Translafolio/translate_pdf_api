@@ -1,6 +1,7 @@
 """The lines between the server and its SDK processes."""
 
 from translate_pdf_api.adapters.outbound.translate_pdf import messages
+from translate_pdf_api.domain.run import ProviderDiagnostic
 
 from ....support.models import ModelTestCase
 
@@ -107,7 +108,10 @@ class MessagesTest(ModelTestCase):
         self.assert_fields(
             messages.ExtractedJson, {"sdk_run_id": int, "cache_hit": bool}
         )
-        self.assert_fields(messages.FailureJson, {"error": str, "kind": str})
+        self.assert_fields(
+            messages.FailureJson,
+            {"error": str, "kind": str, "diagnostic": ProviderDiagnostic},
+        )
         self.assert_fields(
             messages.LogJson, {"logger": str, "level": int, "message": str}
         )

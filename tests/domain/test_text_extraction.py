@@ -8,6 +8,7 @@ from translate_pdf_api.domain.run import (
     DocumentType,
     OcrEngine,
     OcrQuality,
+    ProviderDiagnostic,
     RunError,
     RunErrorCause,
     RunStatus,
@@ -63,7 +64,9 @@ class TextExtractionModelsTest(ModelTestCase):
                 "created_at": datetime,
                 "started_at": datetime | None,
                 "finished_at": datetime | None,
+                "provider_diagnostic": ProviderDiagnostic | None,
             },
+            {"provider_diagnostic": None},
         )
 
     def test_page(self) -> None:

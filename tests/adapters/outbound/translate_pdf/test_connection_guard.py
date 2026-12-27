@@ -56,6 +56,14 @@ class ConnectionGuardTest(unittest.TestCase):
                 self.assertEqual(caught.exception.errno, errno.EACCES)
                 self.assertTrue(self.guard.refused)
 
+    @patch.dict("os.environ", DOCKER_LOCAL_OLLAMA="true")
+    @patch("socket.gethostbyname", return_value="192.168.5.2")
+    def test_local_ollama(self, resolve: object) -> None:
+        self._check(socket.AF_INET, ("192.168.5.2", 11434))
+        for address in (("192.168.5.2", 80), ("192.168.5.3", 11434)):
+            with self.assertRaises(PermissionError):
+                self._check(socket.AF_INET, address)
+
     def test_other_events(self) -> None:
         """Only connections of internet sockets are checked."""
         self._check(socket.AF_INET, ("127.0.0.1", 80), "socket.bind")

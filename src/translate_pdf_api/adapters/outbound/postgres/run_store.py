@@ -289,7 +289,7 @@ def _load_runs(cursor: Cursor, user_id: UUID, run_ids: list[UUID]) -> list[Run]:
         """
         SELECT r.id, r.file_id, r.status, r.options, r.llm_settings, r.cache_hit,
                r.error_code, r.created_at, r.started_at, r.finished_at, r.rendering,
-               r.error_cause
+               r.error_cause, r.provider_diagnostic
         FROM api.runs r JOIN api.files f ON f.id = r.file_id
         WHERE f.owner_id = %s AND r.id = ANY(%s) AND r.kind = 'translation'
         ORDER BY r.id DESC
@@ -309,6 +309,7 @@ def _load_runs(cursor: Cursor, user_id: UUID, run_ids: list[UUID]) -> list[Run]:
             ),
             cache_hit=row[5],
             error=None if row[6] is None else RunError(row[6]),
+            provider_diagnostic=row[12],
             error_cause=None if row[11] is None else RunErrorCause(row[11]),
             created_at=row[7],
             started_at=row[8],

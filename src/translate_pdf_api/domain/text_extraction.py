@@ -9,6 +9,7 @@ from .run import (
     DocumentType,
     OcrEngine,
     OcrQuality,
+    ProviderDiagnostic,
     RunError,
     RunErrorCause,
     RunStatus,
@@ -47,6 +48,7 @@ class TextExtraction:
     created_at: datetime
     started_at: datetime | None
     finished_at: datetime | None
+    provider_diagnostic: ProviderDiagnostic | None = None
 
 
 @dataclass(frozen=True)

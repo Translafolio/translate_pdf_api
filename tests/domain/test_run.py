@@ -11,6 +11,7 @@ from translate_pdf_api.domain.run import (
     EventDetails,
     OcrEngine,
     OcrQuality,
+    ProviderDiagnostic,
     Run,
     RunError,
     RunErrorCause,
@@ -189,8 +190,9 @@ class RunModelsTest(ModelTestCase):
                 "started_at": datetime | None,
                 "finished_at": datetime | None,
                 "token_usage": tuple[TokenUsage, ...],
+                "provider_diagnostic": ProviderDiagnostic | None,
             },
-            {"token_usage": ()},
+            {"token_usage": (), "provider_diagnostic": None},
         )
 
     def test_which_events_end_a_run(self) -> None:

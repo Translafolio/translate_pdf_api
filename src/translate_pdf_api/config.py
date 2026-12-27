@@ -11,7 +11,12 @@ ENCRYPTION_KEY_BYTES = 32
 MAX_UPLOAD_MIB = 200
 # 1 TiB.
 MAX_USER_STORAGE_MIB = 1024 * 1024
-_TOOL_VARIABLES = ("PATH", "TESSDATA_PREFIX", "SSL_CERT_FILE")
+_TOOL_VARIABLES = ("PATH", "TESSDATA_PREFIX", "SSL_CERT_FILE", "DOCKER_LOCAL_OLLAMA")
+
+
+def docker_local_ollama() -> bool:
+    """The local stack may route Ollama's loopback URL to the Docker host."""
+    return os.environ.get("DOCKER_LOCAL_OLLAMA") == "true"
 
 
 class ConfigurationError(RuntimeError):

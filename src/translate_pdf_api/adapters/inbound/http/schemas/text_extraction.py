@@ -21,7 +21,7 @@ from .....domain.text_extraction import (
     TextExtractionOptions,
 )
 from .base import LanguageCode, Schema
-from .run import Pages
+from .run import Pages, ProviderDiagnosticBody
 
 
 class TextExtractionOptionsBody(Schema):
@@ -71,6 +71,7 @@ class TextExtractionBody(Schema):
     total_pages: int | None
     error: RunError | None
     error_cause: RunErrorCause | None
+    provider_diagnostic: ProviderDiagnosticBody | None
     created_at: datetime
     started_at: datetime | None
     finished_at: datetime | None
@@ -90,6 +91,10 @@ class TextExtractionBody(Schema):
             total_pages=reading.total_pages,
             error=extraction.error,
             error_cause=extraction.error_cause,
+            provider_diagnostic=(
+                ProviderDiagnosticBody(**extraction.provider_diagnostic)
+                if extraction.provider_diagnostic else None
+            ),
             created_at=extraction.created_at,
             started_at=extraction.started_at,
             finished_at=extraction.finished_at,

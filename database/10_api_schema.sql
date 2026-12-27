@@ -284,6 +284,7 @@ CREATE TABLE api.runs (
     error_code VARCHAR(50),
     -- The model provider's part in a failure, such as a refused key. Never its message.
     error_cause VARCHAR(30),
+    provider_diagnostic JSONB,
     -- Set while pages of a completed run are rendered again with its edits. The run is
     -- then queued or running, keeps its result, and is completed again at the end.
     rendering BOOLEAN NOT NULL DEFAULT FALSE,
@@ -307,6 +308,12 @@ CREATE TABLE api.runs (
     ),
     CONSTRAINT chk_run_error CHECK ((status = 'failed') = (error_code IS NOT NULL)),
     CONSTRAINT chk_run_error_cause CHECK (error_cause IS NULL OR error_code IS NOT NULL),
+    CONSTRAINT chk_run_diagnostic CHECK (
+        provider_diagnostic IS NULL OR (
+            error_cause IS NOT NULL AND jsonb_typeof(provider_diagnostic) = 'object'
+            AND pg_column_size(provider_diagnostic) <= 512
+        )
+    ),
     CONSTRAINT chk_run_cache_hit
         CHECK ((status = 'completed' OR rendering) = (cache_hit IS NOT NULL)),
     CONSTRAINT chk_run_rendering CHECK (NOT rendering OR status IN ('queued', 'running')),

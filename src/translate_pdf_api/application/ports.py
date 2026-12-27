@@ -39,6 +39,7 @@ from ..domain.llm import (
 )
 from ..domain.run import (
     EventDetails,
+    ProviderDiagnostic,
     Run,
     RunError,
     RunErrorCause,
@@ -195,8 +196,18 @@ class ModelCatalog(Protocol):
 class EndpointPolicy(Protocol):
     """Which custom LLM endpoints the server may contact."""
 
-    def allows(self, base_url: str) -> bool:
+    def allows(
+        self,
+        base_url: str,
+        *,
+        verify_tls: bool = True,
+        provider: LlmProvider | None = None,
+    ) -> bool:
         """Check a URL and the addresses it currently leads to."""
+        ...
+
+    def test_connection(self, value: CredentialInput) -> list[str] | None:
+        """Return discovered model IDs, an empty list when none, or None on failure."""
         ...
 
 
@@ -681,7 +692,11 @@ class ExecutionStore(Protocol):
         ...
 
     def fail(
-        self, claim: RunClaim, error: RunError, cause: RunErrorCause | None = None
+        self,
+        claim: RunClaim,
+        error: RunError,
+        cause: RunErrorCause | None = None,
+        diagnostic: ProviderDiagnostic | None = None,
     ) -> None:
         """End a run that can't be completed, or a rendering, which keeps the result."""
         ...
@@ -760,10 +775,14 @@ class ExtractionFinished:
 class TranslationFailed(Exception):
     """The work of a run stopped with an error that is safe to show."""
 
-    def __init__(self, error: RunError, cause: RunErrorCause | None = None) -> None:
+    def __init__(
+        self, error: RunError, cause: RunErrorCause | None = None,
+        diagnostic: ProviderDiagnostic | None = None,
+    ) -> None:
         super().__init__(error.value)
         self.error = error
         self.cause = cause
+        self.diagnostic = diagnostic
 
 
 class Translator(Protocol):

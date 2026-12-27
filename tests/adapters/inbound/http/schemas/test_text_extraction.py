@@ -112,6 +112,7 @@ class TextExtractionBodyTest(SchemaTestCase):
                 "total_pages": None,
                 "error": None,
                 "error_cause": None,
+                "provider_diagnostic": None,
                 "created_at": _NOW,
                 "started_at": None,
                 "finished_at": None,
@@ -126,11 +127,16 @@ class TextExtractionBodyTest(SchemaTestCase):
             reading=RunStep(RunStepName.OCR, StepStatus.FAILED, 3, 2, 5),
             error=RunError.OCR_FAILED,
             error_cause=RunErrorCause.RATE_LIMITED,
+            provider_diagnostic={
+                "kind": "RateLimitError", "status": 429, "reason": "rate_limit",
+                "retry_after": 15, "parameter": None, "code": "rate_limit_exceeded",
+            },
             started_at=NOW,
         )
 
         body = TextExtractionBody.from_domain(extraction)
 
+        self.assertEqual(body.model_dump()["provider_diagnostic"], extraction.provider_diagnostic)
         self.assertEqual(body.model, "gpt")
         self.assertNotIn(str(model.credential_id), body.model_dump_json())
         self.assertEqual(
