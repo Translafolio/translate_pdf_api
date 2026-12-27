@@ -1943,8 +1943,8 @@ wheels = [
 
 [[package]]
 name = "translate-pdf"
-version = "1.4.3"
-source = { git = "https://github.com/Translafolio/translate_pdf.git?branch=main#61a4a92ad7afb1a3144f3feb203614e07f3933f6" }
+version = "1.4.4"
+source = { git = "https://github.com/Translafolio/translate_pdf.git?branch=main#30183d0f7df7936a7e2b23c06ff50ee665608b7e" }
 dependencies = [
     { name = "litellm" },
     { name = "numpy" },
