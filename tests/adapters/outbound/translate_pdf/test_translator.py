@@ -42,6 +42,7 @@ from translate_pdf_api.domain.run import (
     RunOptions,
     RunStepName,
 )
+from translate_pdf_api.domain.text_block import BlockEdit
 from translate_pdf_api.domain.text_extraction import (
     ExtractedPage,
     TextExtractionOptions,
@@ -247,7 +248,13 @@ print(json.dumps({"result": {"cache_key": job["models"]["ocr"]["api_key"].encode
         Only through the open file: a path could be a link to any other one.
         """
         block_id = uuid7()
-        work = RenderInput(uuid7(), b"\x01\x02", (2, 3), {block_id: "mine"}, b"%PDF-old")
+        work = RenderInput(
+            uuid7(),
+            b"\x01\x02",
+            (2, 3),
+            {block_id: BlockEdit("mine", font_size=16.5, show_original=False)},
+            b"%PDF-old",
+        )
         script = f"""
 import json, os, sys
 job = json.loads(sys.stdin.buffer.readline())
@@ -255,8 +262,11 @@ render = job["render"]
 result = os.fdopen(render.pop("result"), "wb")
 base = sys.stdin.buffer.read(render["base_size"])
 source = sys.stdin.buffer.read()
+edit = {{"translated_text": "mine", "bbox": None, "background_enabled": None,
+    "background_color": None, "background_opacity": None, "text_opacity": None,
+    "added_page": None, "font_size": 16.5, "show_original": False}}
 expected = {{"run_id": {str(work.run_id)!r}, "cache_key": "0102", "pages": [2, 3],
-    "edits": {{{str(block_id)!r}: "mine"}}, "base_size": 8}}
+    "edits": {{{str(block_id)!r}: edit}}, "base_size": 8}}
 right = render == expected and base == b"%PDF-old" and source == b"%PDF-source"
 print(json.dumps({{"event": {{"type": "step_started", "step": "rendering", "page": None,
     "completed_pages": None, "cached_pages": None, "total_pages": 2, "error": None,

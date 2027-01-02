@@ -33,6 +33,7 @@ from translate_pdf_api.adapters.outbound.translate_pdf.messages import (
     ModelJson,
     RenderJson,
     UpdateJson,
+    block_edit_to_json,
 )
 from translate_pdf_api.adapters.outbound.translate_pdf.translate_process import (
     Reporter,
@@ -40,6 +41,7 @@ from translate_pdf_api.adapters.outbound.translate_pdf.translate_process import 
 )
 from translate_pdf_api.domain.llm import LlmStep
 from translate_pdf_api.domain.run import RunError
+from translate_pdf_api.domain.text_block import BlockEdit, BoundingBox
 
 from ....support.scripts import run_as_script
 
@@ -406,11 +408,27 @@ class RenderTest(ProcessTestCase):
             TextBlock(2, 1, "Bye", "Adiós", 1.0, 9.0, 3.0, 4.0),
         ]
         edited = machine_block(self.blocks[1]).id_in(self.run_id)
+        added = uuid7()
         self.render: RenderJson = {
             "run_id": str(self.run_id),
             "cache_key": "ab",
             "pages": [2],
-            "edits": {str(edited): "Chao", str(uuid7()): "stale"},
+            "edits": {
+                str(edited): block_edit_to_json(BlockEdit("Chao", show_original=True)),
+                str(uuid7()): block_edit_to_json(BlockEdit("stale")),
+                str(added): block_edit_to_json(
+                    BlockEdit(
+                        "Note",
+                        BoundingBox(7, 8, 9, 10),
+                        False,
+                        "#FF0000",
+                        0.2,
+                        0.3,
+                        added_page=2,
+                        font_size=16.5,
+                    )
+                ),
+            },
             "base_size": 8,
             "result": 7,
         }
@@ -437,7 +455,26 @@ class RenderTest(ProcessTestCase):
         self.sdk.return_value.load_text_blocks.assert_called_once_with("ab")
         call = self.sdk.return_value.render_pdf.call_args
         self.assertEqual(
-            call.args, (b"%PDF-content", "ab", [TextEdit(2, 1, "Bye", "Chao")])
+            call.args,
+            (
+                b"%PDF-content",
+                "ab",
+                [
+                    TextEdit(2, 1, "Bye", "Chao", show_original=True),
+                    TextEdit(
+                        2,
+                        None,
+                        "",
+                        "Note",
+                        bbox=(7, 8, 9, 10),
+                        background_enabled=False,
+                        background_color="#FF0000",
+                        background_opacity=0.2,
+                        text_opacity=0.3,
+                        font_size=16.5,
+                    ),
+                ],
+            ),
         )
         self.assertEqual(
             (call.kwargs["pages"], call.kwargs["base_pdf"], call.kwargs["file_name"]),

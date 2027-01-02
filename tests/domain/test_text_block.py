@@ -1,14 +1,18 @@
 """Translated text blocks and their edits."""
 
 from dataclasses import replace
+from datetime import datetime
 from uuid import UUID, uuid5, uuid7
 
 from translate_pdf_api.domain.text_block import (
     MAX_EDIT_LENGTH,
+    BlockEdit,
     BoundingBox,
+    EditHistoryEntry,
     MachineBlock,
     TextBlock,
-    edited_blocks,
+    show_added_box,
+    show_block,
     show_blocks,
 )
 
@@ -48,7 +52,15 @@ class TextBlockModelsTest(ModelTestCase):
                 "translated_text": str,
                 "edited": bool,
                 "bbox": BoundingBox,
+                "edit": BlockEdit | None,
+                "original_bbox": BoundingBox | None,
+                "original_translated_text": str | None,
             },
+            {"edit": None, "original_bbox": None, "original_translated_text": None},
+        )
+        self.assert_dataclass(
+            EditHistoryEntry,
+            {"translated_text": str, "replaced_at": datetime},
         )
 
 
@@ -85,24 +97,81 @@ class EditsTest(ModelTestCase):
     def setUp(self) -> None:
         """One run with an edit of the second block, and one of a block now gone."""
         self.run_id = uuid7()
-        self.edits = {_BYE.id_in(self.run_id): "Chao", uuid7(): "stale"}
+        self.added_id = uuid7()
+        self.edit = BlockEdit(
+            "Chao", BoundingBox(9, 8, 7, 6), False, "#FF0000", 0.2, 0.3
+        )
+        self.added = BlockEdit("Note", _BOX, added_page=2)
+        self.edits = {
+            _BYE.id_in(self.run_id): self.edit,
+            uuid7(): BlockEdit("stale"),
+            self.added_id: self.added,
+            uuid7(): BlockEdit("another page", _BOX, added_page=3),
+        }
 
     def test_show_blocks(self) -> None:
         """Every block, marked when edited."""
-        shown = show_blocks(self.run_id, [_HELLO, _BYE], self.edits)
+        shown = show_blocks(self.run_id, 2, [_HELLO, _BYE], self.edits)
 
         self.assertEqual(
             shown,
             [
-                TextBlock(_HELLO.id_in(self.run_id), 2, 1, "Hello", "Hola", False, _BOX),
-                TextBlock(_BYE.id_in(self.run_id), 2, 2, "Bye", "Chao", True, _BOX),
+                TextBlock(
+                    _HELLO.id_in(self.run_id), 2, 1, "Hello", "Hola", False, _BOX
+                ),
+                TextBlock(
+                    _BYE.id_in(self.run_id),
+                    2,
+                    2,
+                    "Bye",
+                    "Chao",
+                    True,
+                    BoundingBox(9, 8, 7, 6),
+                    self.edit,
+                    _BOX,
+                    "Adiós",
+                ),
+                TextBlock(self.added_id, 2, 3, "", "Note", True, _BOX, self.added),
             ],
         )
 
-    def test_edited_blocks(self) -> None:
-        """Only blocks with an edit, and edits of blocks read differently are left out."""
-        self.assertEqual(
-            edited_blocks(self.run_id, [_HELLO, _BYE], self.edits),
-            [replace(_BYE, translated_text="Chao")],
+    def test_style_only(self) -> None:
+        """Style overrides count as an edit and keep the original geometry and text."""
+        edit = BlockEdit("Hola", text_opacity=0, font_size=16.5, show_original=True)
+        shown = show_block(self.run_id, _HELLO, edit)
+
+        self.assertTrue(shown.edited)
+        self.assertIsNone(shown.original_bbox)
+        self.assertIsNone(shown.original_translated_text)
+        self.assertEqual(shown.bbox, _BOX)
+        self.assertFalse(show_block(self.run_id, _HELLO, BlockEdit("Hola")).edited)
+        self.assertEqual(edit.updated("Hola", {}, _HELLO), edit)
+        self.assertIsNone(
+            edit.updated(
+                "Hola",
+                {
+                    "bbox": _BOX,
+                    "text_opacity": None,
+                    "font_size": None,
+                    "show_original": None,
+                },
+                _HELLO,
+            )
         )
-        self.assertEqual(edited_blocks(self.run_id, [_HELLO], self.edits), [])
+
+    def test_added_box_keeps_geometry(self) -> None:
+        """Resetting an added box's geometry keeps its last position."""
+        self.assertEqual(
+            self.added.updated("New note", {"bbox": None}, None),
+            BlockEdit("New note", _BOX, added_page=2),
+        )
+        self.assertEqual(
+            self.added.updated("Note", {"bbox": BoundingBox(5, 6, 7, 8)}, None),
+            BlockEdit("Note", BoundingBox(5, 6, 7, 8), added_page=2),
+        )
+
+    def test_added_box_requires_geometry_and_page(self) -> None:
+        """Incomplete records cannot be displayed as added text boxes."""
+        for edit in (BlockEdit("Note", _BOX), BlockEdit("Note", added_page=2)):
+            with self.subTest(edit=edit), self.assertRaises(ValueError):
+                show_added_box(self.added_id, 3, edit)

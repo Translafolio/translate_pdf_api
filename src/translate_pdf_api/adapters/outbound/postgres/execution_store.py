@@ -26,9 +26,11 @@ from ....domain.run import (
     RunKind,
     RunStatus,
 )
+from ....domain.text_block import BlockEdit
 from ....domain.text_extraction import MAX_PAGE_TEXT_LENGTH, ExtractedPage
 from ....domain.token_usage import TokenUsage
 from .database import Database
+from .edit_store import read_run_edits
 from .extraction_rows import extraction_options_from_json, ocr_model_from_json
 from .run_rows import (
     end_rendering,
@@ -241,15 +243,13 @@ class PostgresExecutionStore:
                 cursor, claim.run_id, EventDetails(RunEventType.RUN_COMPLETED)
             )
 
-    def load_render_input(self, claim: Claim) -> tuple[dict[UUID, str], bytes | None]:
+    def load_render_input(
+        self, claim: Claim
+    ) -> tuple[dict[UUID, BlockEdit], bytes | None]:
         """Return the run's edits by block ID, and the PDF rendered with them before."""
         with self._database.transaction() as cursor:
             _lock(cursor, claim)
-            cursor.execute(
-                "SELECT block_id, translated_text FROM api.run_edits WHERE run_id = %s",
-                (claim.run_id,),
-            )
-            edits = {row[0]: str(row[1]) for row in cursor.fetchall()}
+            edits = read_run_edits(cursor, claim.user_id, claim.run_id)
             cursor.execute(
                 "SELECT content FROM api.edited_results WHERE run_id = %s",
                 (claim.run_id,),

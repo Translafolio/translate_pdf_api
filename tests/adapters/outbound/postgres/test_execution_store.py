@@ -49,6 +49,7 @@ from translate_pdf_api.domain.run import (
     RunStepName,
     StepStatus,
 )
+from translate_pdf_api.domain.text_block import BlockEdit, BoundingBox
 from translate_pdf_api.domain.text_extraction import (
     MAX_PAGE_TEXT_LENGTH,
     ExtractedPage,
@@ -396,20 +397,32 @@ class PostgresRenderWriteTest(DatabaseTestCase):
         block_id = uuid4()
         with self.admin() as cursor:
             cursor.execute(
-                "INSERT INTO api.run_edits (run_id, block_id, translated_text)"
-                " VALUES (%s, %s, 'mine')",
+                "INSERT INTO api.run_edits ("
+                "run_id, block_id, translated_text, added_page, x, y, width, height, "
+                "text_opacity, font_size, show_original)"
+                " VALUES (%s, %s, 'mine', 1, 0, 0, 100, 25, 0.3, 16.5, TRUE)",
                 (self.run_id, block_id),
             )
         claim = self._claim()
 
-        self.assertEqual(self.store.load_render_input(claim), ({block_id: "mine"}, None))
+        edits = {
+            block_id: BlockEdit(
+                "mine",
+                BoundingBox(0, 0, 100, 25),
+                text_opacity=0.3,
+                added_page=1,
+                font_size=16.5,
+                show_original=True,
+            )
+        }
+        self.assertEqual(self.store.load_render_input(claim), (edits, None))
         self.store.complete_render(claim, b"%PDF-first")
         self.runs.request_render(
             self.user_id, self.run_id, None, 3, StorageQuota(1024 * 1024)
         )
         claim = self._claim()
         self.assertEqual(
-            self.store.load_render_input(claim), ({block_id: "mine"}, b"%PDF-first")
+            self.store.load_render_input(claim), (edits, b"%PDF-first")
         )
 
     def test_complete(self) -> None:

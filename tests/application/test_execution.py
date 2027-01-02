@@ -47,6 +47,7 @@ from translate_pdf_api.domain.run import (
     RunOptions,
     RunStepName,
 )
+from translate_pdf_api.domain.text_block import BlockEdit
 from translate_pdf_api.domain.text_extraction import (
     ExtractedPage,
     TextExtractionOptions,
@@ -580,7 +581,7 @@ class RenderOutcomeTest(OutcomeTestCase):
         self._credential(base_url="https://llm.example.com")
         self.block_id = uuid7()
         self.runs.load_render_input.return_value = (
-            {self.block_id: "mine"},
+            {self.block_id: BlockEdit("mine")},
             b"%PDF-old",
         )
         self.files.load_content.return_value = b"%PDF-source"
@@ -595,7 +596,7 @@ class RenderOutcomeTest(OutcomeTestCase):
         self.assertEqual(
             self.translator.work,
             RenderInput(
-                self.claim.run_id, b"key", (2,), {self.block_id: "mine"}, b"%PDF-old"
+                self.claim.run_id, b"key", (2,), {self.block_id: BlockEdit("mine")}, b"%PDF-old"
             ),
         )
         self.runs.add_event.assert_called_once_with(self.claim, progress, ())
