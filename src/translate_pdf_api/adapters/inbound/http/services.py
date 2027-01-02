@@ -17,6 +17,7 @@ from ....application.folders import Folders
 from ....application.languages import Languages
 from ....application.live import LiveRuns
 from ....application.llm import LlmConfiguration
+from ....application.password_recovery import PasswordRecovery
 from ....application.runs import Runs
 from ....application.text_extractions import TextExtractions
 from ....application.token_usage import TokenUsageReport
@@ -82,6 +83,7 @@ class Services:
     """The use cases, created once at startup."""
 
     accounts: Accounts
+    password_recovery: PasswordRecovery | None
     llm: LlmConfiguration
     files: Files
     folders: Folders

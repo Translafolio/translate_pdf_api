@@ -213,6 +213,9 @@ class PostgresUserStore:
                 "DELETE FROM api.sessions WHERE user_id = %s AND token_sha256 <> %s",
                 (session.user_id, session.token_sha256),
             )
+            cursor.execute(
+                "DELETE FROM api.password_resets WHERE user_id = %s", (session.user_id,)
+            )
         return True
 
     def delete_user(self, user_id: UUID) -> None:

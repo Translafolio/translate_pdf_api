@@ -23,6 +23,7 @@ class ServicesModelTest(ModelTestCase):
             list(Services.__annotations__),
             [
                 "accounts",
+                "password_recovery",
                 "llm",
                 "files",
                 "folders",

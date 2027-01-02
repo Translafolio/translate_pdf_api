@@ -2,14 +2,17 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Header, Response
+from fastapi import APIRouter, BackgroundTasks, Header, Request, Response
 
+from .....domain.errors import ApplicationError, ProblemCode
 from ..authenticated_route import AuthenticatedRoute
 from ..problems import problems
 from ..schemas.account import (
     AccountDeletionBody,
     LoginBody,
     PasswordChangeBody,
+    PasswordResetConfirmationBody,
+    PasswordResetRequestBody,
     SessionBody,
     SignUpBody,
     UserBody,
@@ -17,6 +20,42 @@ from ..schemas.account import (
 from ..services import ServicesDependency, SessionDependency, SessionTransport
 
 router = APIRouter(tags=["Account"], route_class=AuthenticatedRoute)
+
+
+@router.post(
+    "/password-resets",
+    operation_id="requestPasswordReset",
+    status_code=202,
+    response_class=Response,
+    responses=problems(413, 422, 503),
+)
+def request_password_reset(
+    body: PasswordResetRequestBody,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    services: ServicesDependency,
+) -> Response:
+    """Always accept a syntactically valid request with the same response."""
+    if services.password_recovery is None:
+        raise ApplicationError(ProblemCode.UNAVAILABLE, "Password recovery is not configured")
+    address = request.client.host if request.client is not None else "unknown"
+    background_tasks.add_task(services.password_recovery.request, body.email, address)
+    return Response(status_code=202)
+
+
+@router.post(
+    "/password-resets/confirm",
+    operation_id="confirmPasswordReset",
+    status_code=204,
+    responses=problems(413, 422, 503),
+)
+def confirm_password_reset(
+    body: PasswordResetConfirmationBody, services: ServicesDependency
+) -> None:
+    """Replace a password with a single-use token."""
+    if services.password_recovery is None:
+        raise ApplicationError(ProblemCode.UNAVAILABLE, "Password recovery is not configured")
+    services.password_recovery.confirm(body.token, body.new_password)
 
 
 @router.post(
