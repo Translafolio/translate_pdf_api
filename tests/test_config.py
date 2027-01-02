@@ -10,6 +10,7 @@ from .support.models import ModelTestCase
 
 _KEY = b"k" * 32
 _APP_SECRET, _SDK_SECRET, _BROKER_SECRET = (secrets.token_hex(16) for _ in range(3))
+_MAIL_SECRET = secrets.token_hex(16)
 ENVIRONMENT = {
     "POSTGRES_DB": "db",
     "APP_USER": "app",
@@ -19,6 +20,11 @@ ENVIRONMENT = {
     "RABBITMQ_USER": "broker",
     "RABBITMQ_PASSWORD": _BROKER_SECRET,
     "CREDENTIALS_KEY": base64.b64encode(_KEY).decode(),
+    "SMTP_HOST": "smtp.example.test",
+    "SMTP_USER": "mailer",
+    "SMTP_PASSWORD": _MAIL_SECRET,
+    "SMTP_FROM": "noreply@example.test",
+    "WEB_ORIGIN": "https://example.test",
 }
 _MIB = 1024 * 1024
 
@@ -55,6 +61,12 @@ class ConfigModelTest(ModelTestCase):
                 "max_user_storage_bytes": int,
                 "secure_cookies": bool,
                 "tool_environment": Mapping[str, str],
+                "smtp_host": str | None,
+                "smtp_port": int,
+                "smtp_user": str | None,
+                "smtp_password": str | None,
+                "smtp_from": str | None,
+                "web_origin": str | None,
             },
         )
 
@@ -62,8 +74,34 @@ class ConfigModelTest(ModelTestCase):
         """No password or key in the representation."""
         text = repr(_load())
 
-        for secret in (_APP_SECRET, _SDK_SECRET, _BROKER_SECRET, "kkkk"):
+        for secret in (_APP_SECRET, _SDK_SECRET, _BROKER_SECRET, _MAIL_SECRET, "kkkk"):
             self.assertNotIn(secret, text)
+
+    def test_mail_can_be_unconfigured(self) -> None:
+        """Existing deployments continue to boot without SMTP settings."""
+        bare = {name: value for name, value in ENVIRONMENT.items() if not name.startswith("SMTP_") and name != "WEB_ORIGIN"}
+        config = load_config(bare)
+        self.assertIsNone(config.smtp_host)
+        self.assertIsNone(config.web_origin)
+
+    def test_partial_mail_settings_fail(self) -> None:
+        """A broken configuration cannot silently discard reset requests."""
+        for name in ("SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM", "WEB_ORIGIN"):
+            with self.subTest(name=name), self.assertRaises(ConfigurationError):
+                load_config(ENVIRONMENT | {name: ""})
+
+    def test_mail_address_and_origin_are_trusted(self) -> None:
+        for changes in (
+            {"SMTP_FROM": "bad\naddress@example.test"},
+            {"WEB_ORIGIN": "http://example.test"},
+            {"WEB_ORIGIN": "https://example.test/path"},
+            {"WEB_ORIGIN": "https://user@example.test"},
+            {"WEB_ORIGIN": "https://example.test:invalid"},
+            {"WEB_ORIGIN": "https://example.test:0"},
+        ):
+            with self.subTest(changes=changes), self.assertRaises(ConfigurationError):
+                _load(**changes)
+        self.assertEqual(_load(WEB_ORIGIN="http://localhost:3000").web_origin, "http://localhost:3000")
 
 
 class LoadConfigTest(ModelTestCase):
@@ -94,6 +132,12 @@ class LoadConfigTest(ModelTestCase):
                 max_user_storage_bytes=1024 * _MIB,
                 secure_cookies=True,
                 tool_environment={},
+                smtp_host="smtp.example.test",
+                smtp_port=465,
+                smtp_user="mailer",
+                smtp_password=_MAIL_SECRET,
+                smtp_from="noreply@example.test",
+                web_origin="https://example.test",
             ),
         )
 
@@ -135,7 +179,7 @@ class LoadConfigTest(ModelTestCase):
 
     def test_required(self) -> None:
         """Each missing or blank one is named."""
-        for name in ENVIRONMENT:
+        for name in ENVIRONMENT.keys() - {"SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM", "WEB_ORIGIN"}:
             for value in (None, "  "):
                 with self.subTest(name=name, value=value):
                     environment = dict(ENVIRONMENT)

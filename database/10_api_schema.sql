@@ -79,6 +79,27 @@ CREATE INDEX idx_session_user ON api.sessions (user_id);
 -- Expired sessions are deleted in bulk.
 CREATE INDEX idx_session_expiry ON api.sessions (expires_at);
 
+-- A reset link is represented only by the SHA-256 of its random token. Only one
+-- outstanding link per account is useful; issuing another invalidates the first.
+CREATE TABLE api.password_resets (
+    user_id UUID PRIMARY KEY REFERENCES api.users (id) ON DELETE CASCADE,
+    token_sha256 BYTEA NOT NULL UNIQUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    expires_at TIMESTAMPTZ NOT NULL,
+    CONSTRAINT chk_password_reset_token CHECK (octet_length(token_sha256) = 32),
+    CONSTRAINT chk_password_reset_expiry CHECK (expires_at > created_at AND expires_at <= created_at + INTERVAL '1 hour')
+);
+
+-- Limits also include unknown emails, so the public behavior is identical.
+CREATE TABLE api.password_reset_limits (
+    key_sha256 BYTEA PRIMARY KEY,
+    window_started_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    attempts INTEGER NOT NULL DEFAULT 1,
+    CONSTRAINT chk_password_reset_limit_key CHECK (octet_length(key_sha256) = 32),
+    CONSTRAINT chk_password_reset_limit_attempts CHECK (attempts BETWEEN 1 AND 11)
+);
+CREATE INDEX idx_password_reset_limit_age ON api.password_reset_limits (window_started_at);
+
 
 -- =============================================
 -- LLM CREDENTIALS AND SETTINGS
@@ -439,17 +460,57 @@ CREATE INDEX idx_token_usage_user ON api.token_usage (user_id, used_on);
 
 -- A block ID is derived from the run and the block's page, position and source text,
 -- so an edit of a block that a later rerun reads differently matches no block.
+-- A user-added box has its own ID and a page number.
 CREATE TABLE api.run_edits (
     run_id UUID NOT NULL REFERENCES api.runs (id) ON DELETE CASCADE,
     block_id UUID NOT NULL,
     translated_text TEXT NOT NULL,
+    added_page INTEGER,
+    x DOUBLE PRECISION,
+    y DOUBLE PRECISION,
+    width DOUBLE PRECISION,
+    height DOUBLE PRECISION,
+    background_enabled BOOLEAN,
+    background_color TEXT,
+    background_opacity DOUBLE PRECISION,
+    text_opacity DOUBLE PRECISION,
+    font_size DOUBLE PRECISION,
+    show_original BOOLEAN,
 
     PRIMARY KEY (run_id, block_id),
     CONSTRAINT chk_run_edit_text CHECK (
         char_length(translated_text) BETWEEN 1 AND 10000
         AND btrim(translated_text) <> ''
-    )
+    ),
+    CONSTRAINT chk_run_edit_page CHECK (added_page BETWEEN 1 AND 1500),
+    CONSTRAINT chk_run_edit_bbox CHECK (
+        (num_nonnulls(x, y, width, height) = 0 AND added_page IS NULL)
+        OR (
+            num_nonnulls(x, y, width, height) = 4
+            AND x BETWEEN 0 AND 2000000
+            AND y BETWEEN 0 AND 2000000
+            AND width BETWEEN 0.01 AND 2000000
+            AND height BETWEEN 0.01 AND 2000000
+        )
+    ),
+    CONSTRAINT chk_run_edit_background_color CHECK (background_color ~ '^#[0-9A-Fa-f]{6}$'),
+    CONSTRAINT chk_run_edit_background_opacity CHECK (background_opacity BETWEEN 0 AND 1),
+    CONSTRAINT chk_run_edit_text_opacity CHECK (text_opacity BETWEEN 0 AND 1),
+    CONSTRAINT chk_run_edit_font_size CHECK (font_size BETWEEN 1 AND 512)
 );
+
+-- Previous effective text, captured atomically with every actual edit or revert.
+-- Rows are private to the run and disappear with it.
+CREATE TABLE api.run_edit_history (
+    id UUID PRIMARY KEY DEFAULT uuidv7(),
+    run_id UUID NOT NULL REFERENCES api.runs (id) ON DELETE CASCADE,
+    block_id UUID NOT NULL,
+    translated_text TEXT NOT NULL,
+    replaced_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX idx_run_edit_history_block
+    ON api.run_edit_history (run_id, block_id, replaced_at DESC, id DESC);
 
 -- The PDF last rendered with a run's edits. It replaces the run's result, and counts
 -- toward its owner's storage.
@@ -484,12 +545,16 @@ GRANT SELECT, INSERT, UPDATE ON api.users, api.runs TO :"app_user";
 GRANT DELETE ON api.users, api.runs TO :"app_user";
 
 GRANT SELECT, INSERT, DELETE
-    ON api.sessions, api.file_contents, api.files
+    ON api.sessions, api.password_resets, api.file_contents, api.files
     TO :"app_user";
 
 GRANT SELECT, INSERT, UPDATE, DELETE
-    ON api.llm_credentials, api.llm_settings, api.login_failures, api.run_edits
+    ON api.llm_credentials, api.llm_settings, api.login_failures, api.password_reset_limits, api.run_edits
     TO :"app_user";
+
+GRANT SELECT, INSERT, DELETE ON api.run_edit_history TO :"app_user";
+
+GRANT UPDATE ON api.password_resets TO :"app_user";
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON api.edited_results, api.folders TO :"app_user";
 

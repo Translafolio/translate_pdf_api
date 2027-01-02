@@ -18,6 +18,7 @@ from translate_pdf_api.application.folders import Folders
 from translate_pdf_api.application.languages import Languages
 from translate_pdf_api.application.live import LiveRuns
 from translate_pdf_api.application.llm import LlmConfiguration
+from translate_pdf_api.application.password_recovery import PasswordRecovery
 from translate_pdf_api.application.runs import Runs
 from translate_pdf_api.application.text_extractions import TextExtractions
 from translate_pdf_api.application.token_usage import TokenUsageReport
@@ -37,6 +38,7 @@ class ApiTestCase(unittest.TestCase):
         """Create the app with mocked use cases."""
         self.session = Session(uuid7(), b"hash", NOW)
         self.accounts: Mock = create_autospec(Accounts, instance=True)
+        self.password_recovery: Mock = create_autospec(PasswordRecovery, instance=True)
         self.accounts.authenticate.return_value = self.session
         self.llm: Mock = create_autospec(LlmConfiguration, instance=True)
         self.files: Mock = create_autospec(Files, instance=True)
@@ -52,6 +54,7 @@ class ApiTestCase(unittest.TestCase):
         self.app = create_app()
         self.app.state.services = Services(
             accounts=self.accounts,
+            password_recovery=self.password_recovery,
             llm=self.llm,
             files=self.files,
             folders=self.folders,

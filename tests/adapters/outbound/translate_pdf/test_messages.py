@@ -49,7 +49,7 @@ class MessagesTest(ModelTestCase):
                 "run_id": str,
                 "cache_key": str,
                 "pages": list[int] | None,
-                "edits": dict[str, str],
+                "edits": dict[str, messages.BlockEditJson],
                 "base_size": int,
                 "result": int,
             },

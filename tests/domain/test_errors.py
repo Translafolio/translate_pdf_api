@@ -20,6 +20,7 @@ class ErrorsTest(ModelTestCase):
             [
                 "unauthenticated",
                 "invalid_login",
+                "invalid_reset_link",
                 "too_many_attempts",
                 "signup_disabled",
                 "username_taken",

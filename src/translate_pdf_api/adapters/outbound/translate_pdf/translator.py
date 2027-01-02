@@ -41,6 +41,7 @@ from .messages import (
     PageJson,
     RenderJson,
     UpdateJson,
+    block_edit_to_json,
 )
 from .provider_errors import provider_cause
 
@@ -99,7 +100,10 @@ class ProcessTranslator:
                 "run_id": str(work.run_id),
                 "cache_key": work.cache_key.hex(),
                 "pages": None if work.pages is None else list(work.pages),
-                "edits": {str(block_id): text for block_id, text in work.edits.items()},
+                "edits": {
+                    str(block_id): block_edit_to_json(edit)
+                    for block_id, edit in work.edits.items()
+                },
                 "base_size": len(base_pdf),
                 "result": result.fileno(),
             }

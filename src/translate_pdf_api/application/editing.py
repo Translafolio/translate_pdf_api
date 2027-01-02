@@ -1,16 +1,24 @@
-"""Edits of the translated text of a run, and the rendering of its pages again."""
+"""Text and appearance edits, new boxes, and rendering a run's pages again."""
 
-from uuid import UUID
+from uuid import UUID, uuid7
 
 from ..domain.errors import ApplicationError, FieldError, ProblemCode, not_found
 from ..domain.file import StorageQuota
 from ..domain.run import MAX_ACTIVE_RUNS, Run
-from ..domain.text_block import MachineBlock, TextBlock, show_blocks
+from ..domain.text_block import (
+    BlockLayoutPatch,
+    EditHistoryEntry,
+    MachineBlock,
+    TextBlock,
+    show_added_box,
+    show_block,
+    show_blocks,
+)
 from .ports import BlockSource, EditableRun, EditStore, Messenger, RunStore
 
 
 class TextEditing:
-    """Read a run's text blocks, replace their translation and render them again.
+    """Edit a run's text boxes, add others and render the run again.
 
     Edits belong to the run, never to the SDK's cache, so other runs don't see them.
     """
@@ -32,26 +40,73 @@ class TextEditing:
     def page_blocks(self, user_id: UUID, run_id: UUID, page: int) -> list[TextBlock]:
         """Return the blocks of one page that the run translated, in reading order."""
         blocks = self._page(user_id, run_id, page)
-        return show_blocks(run_id, blocks, self._edits.load_edits(user_id, run_id))
+        return show_blocks(
+            run_id, page, blocks, self._edits.load_edits(user_id, run_id)
+        )
+
+    def create(
+        self,
+        user_id: UUID,
+        run_id: UUID,
+        page: int,
+        text: str,
+        layout: BlockLayoutPatch,
+    ) -> TextBlock:
+        """Create a text box on a page that the run translated."""
+        blocks = self._page(user_id, run_id, page)
+        block_id = uuid7()
+        edit = self._edits.save_edit(
+            user_id, run_id, block_id, text, layout, added_page=page
+        )
+        edits = self._edits.load_edits(user_id, run_id)
+        order = (
+            1
+            + len(blocks)
+            + sum(
+                other_id < block_id and other.added_page == page
+                for other_id, other in edits.items()
+            )
+        )
+        return show_added_box(block_id, order, edit)
 
     def save(
-        self, user_id: UUID, run_id: UUID, page: int, block_id: UUID, text: str
+        self,
+        user_id: UUID,
+        run_id: UUID,
+        page: int,
+        block_id: UUID,
+        text: str,
+        layout: BlockLayoutPatch,
     ) -> TextBlock:
-        """Replace a block's translation. Its machine translation removes the edit."""
+        """Update a block's text and its supplied appearance overrides."""
         block = self._find(user_id, run_id, page, block_id)
-        if text == block.translated_text:
-            self._edits.delete_edit(user_id, run_id, block_id)
-            return show_blocks(run_id, [block], {})[0]
-        self._edits.save_edit(user_id, run_id, block_id, text)
-        return show_blocks(run_id, [block], {block_id: text})[0]
+        if isinstance(block, MachineBlock):
+            edit = self._edits.save_edit(
+                user_id, run_id, block_id, text, layout, machine=block
+            )
+            return show_block(run_id, block, edit)
+        edit = self._edits.save_edit(user_id, run_id, block_id, text, layout)
+        return show_added_box(block_id, block.order, edit)
 
     def revert(
         self, user_id: UUID, run_id: UUID, page: int, block_id: UUID
     ) -> TextBlock:
-        """Go back to a block's machine translation."""
+        """Reset a machine block or remove an added box."""
         block = self._find(user_id, run_id, page, block_id)
+        if isinstance(block, MachineBlock):
+            self._edits.delete_edit(
+                user_id, run_id, block_id, machine_text=block.translated_text
+            )
+            return show_block(run_id, block, None)
         self._edits.delete_edit(user_id, run_id, block_id)
-        return show_blocks(run_id, [block], {})[0]
+        return block
+
+    def history(
+        self, user_id: UUID, run_id: UUID, page: int, block_id: UUID
+    ) -> list[EditHistoryEntry]:
+        """Return the block's replaced text, newest first."""
+        self._find(user_id, run_id, page, block_id)
+        return self._edits.history(user_id, run_id, block_id)
 
     def render(
         self, user_id: UUID, run_id: UUID, pages: tuple[int, ...] | None
@@ -77,11 +132,19 @@ class TextEditing:
 
     def _find(
         self, user_id: UUID, run_id: UUID, page: int, block_id: UUID
-    ) -> MachineBlock:
-        """Return the block with this ID on the page, in its machine version."""
-        for block in self._page(user_id, run_id, page):
+    ) -> MachineBlock | TextBlock:
+        """Find a machine block in its original form or an added box."""
+        blocks = self._page(user_id, run_id, page)
+        for block in blocks:
             if block.id_in(run_id) == block_id:
                 return block
+        edits = self._edits.load_edits(user_id, run_id)
+        order = len(blocks)
+        for added_id, edit in sorted(edits.items()):
+            if edit.added_page == page:
+                order += 1
+                if added_id == block_id:
+                    return show_added_box(block_id, order, edit)
         raise not_found()
 
     def _page(self, user_id: UUID, run_id: UUID, page: int) -> list[MachineBlock]:

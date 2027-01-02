@@ -38,6 +38,36 @@ class AccountRoutesTest(ApiTestCase):
             "name", "a@example.com", "twelve letters"
         )
 
+    def test_password_reset_request_is_generic(self) -> None:
+        """The HTTP answer does not depend on account lookup or mail delivery."""
+        response = self.client.post("/v1/password-resets", json={"email": "a@example.com"})
+
+        self.assertEqual((response.status_code, response.content), (202, b""))
+        self.password_recovery.request.assert_called_once_with("a@example.com", "testclient")
+
+    def test_password_reset_confirmation(self) -> None:
+        """A reset token and new password are passed to the use case."""
+        token = "a" * 43
+        response = self.client.post(
+            "/v1/password-resets/confirm",
+            json={"token": token, "new_password": "twelve letters"},
+        )
+
+        self.assertEqual((response.status_code, response.content), (204, b""))
+        self.password_recovery.confirm.assert_called_once_with(token, "twelve letters")
+
+    def test_password_recovery_unconfigured(self) -> None:
+        """The feature is unavailable until SMTP is configured."""
+        from dataclasses import replace
+
+        self.app.state.services = replace(self.app.state.services, password_recovery=None)
+        for path, body in (
+            ("/v1/password-resets", {"email": "a@example.com"}),
+            ("/v1/password-resets/confirm", {"token": "a" * 43, "new_password": "twelve letters"}),
+        ):
+            with self.subTest(path=path):
+                self.assert_problem(self.client.post(path, json=body), 503, "unavailable")
+
     def test_current_user(self) -> None:
         """The account of the token."""
         response = self.client.get("/v1/users/me", headers=AUTHORIZATION)

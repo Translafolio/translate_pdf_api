@@ -34,11 +34,11 @@ from translate_pdf.sdk.v1 import (
 
 from ....domain.llm import LlmStep
 from ....domain.run import OcrEngine, RunError, RunEventType, RunStepName
-from ....domain.text_block import edited_blocks
 from .connection_guard import ConnectionGuard
 from .library import machine_block
 from .log_forwarder import LogForwarder
 from .messages import (
+    BlockEditJson,
     DatabaseJson,
     FailureJson,
     JobJson,
@@ -206,18 +206,22 @@ def _render(
         blocks = sdk.load_text_blocks(cache_key)
         if blocks is None:
             raise LookupError("The stored PDF is gone")
-        edits = edited_blocks(
-            UUID(render["run_id"]),
-            [machine_block(block) for block in blocks],
-            {UUID(block_id): text for block_id, text in render["edits"].items()},
+        run_id = UUID(render["run_id"])
+        stored = render["edits"]
+        edits = [
+            _sdk_edit(block.page, block.index, block.source_text, edit)
+            for block in blocks
+            if (edit := stored.get(str(machine_block(block).id_in(run_id)))) is not None
+        ]
+        edits.extend(
+            _sdk_edit(page, None, "", edit)
+            for _, edit in sorted(stored.items())
+            if (page := edit["added_page"]) is not None
         )
         rendered = sdk.render_pdf(
             content,
             cache_key,
-            [
-                TextEdit(block.page, block.order - 1, block.source_text, block.translated_text)
-                for block in edits
-            ],
+            edits,
             pages=None if pages is None else tuple(pages),
             base_pdf=base_pdf,
             file_name=FILE_NAME,
@@ -231,6 +235,25 @@ def _render(
     with os.fdopen(render["result"], "wb") as result:
         result.write(rendered.content)
     reporter.write({"rendered": {"page_count": rendered.page_count}})
+
+
+def _sdk_edit(
+    page: int, index: int | None, source_text: str, edit: BlockEditJson
+) -> TextEdit:
+    box = edit["bbox"]
+    return TextEdit(
+        page,
+        index,
+        source_text,
+        edit["translated_text"],
+        bbox=None if box is None else (box[0], box[1], box[2], box[3]),
+        background_enabled=edit["background_enabled"],
+        background_color=edit["background_color"],
+        background_opacity=edit["background_opacity"],
+        text_opacity=edit["text_opacity"],
+        font_size=edit["font_size"],
+        show_original=edit["show_original"],
+    )
 
 
 def report_refused_url(reporter: Reporter, error: ValueError) -> None:

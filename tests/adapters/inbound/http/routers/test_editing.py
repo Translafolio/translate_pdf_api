@@ -1,12 +1,18 @@
 """Routes for text blocks, their edits and rendering again."""
 
+from dataclasses import replace
 from uuid import uuid7
 
 from translate_pdf_api.domain.errors import ApplicationError, ProblemCode
-from translate_pdf_api.domain.text_block import BoundingBox, TextBlock
+from translate_pdf_api.domain.text_block import (
+    BlockEdit,
+    BoundingBox,
+    EditHistoryEntry,
+    TextBlock,
+)
 
 from .....support.api import AUTHORIZATION, ApiTestCase
-from .....support.factories import run
+from .....support.factories import NOW, run
 
 
 class EditingRoutesTest(ApiTestCase):
@@ -21,6 +27,7 @@ class EditingRoutesTest(ApiTestCase):
         )
         self.blocks = f"/v1/runs/{self.run_id}/pages/2/blocks"
         self.edit = f"{self.blocks}/{self.block.id}/edit"
+        self.history = f"{self.blocks}/{self.block.id}/history"
 
     def test_list(self) -> None:
         """The blocks of one page."""
@@ -58,7 +65,62 @@ class EditingRoutesTest(ApiTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["id"], str(self.block.id))
         self.editing.save.assert_called_once_with(
-            self.session.user_id, self.run_id, 2, self.block.id, "Hola"
+            self.session.user_id, self.run_id, 2, self.block.id, "Hola", {}
+        )
+
+    def test_create(self) -> None:
+        """Adding text requires a box and returns the created block."""
+        self.editing.create.return_value = self.block
+        response = self.client.post(
+            self.blocks,
+            headers=AUTHORIZATION,
+            json={
+                "translated_text": "Hola",
+                "bbox": {"x": 1, "y": 2, "width": 3, "height": 4},
+                "background_enabled": False,
+                "background_color": "#eE66FF",
+                "background_opacity": 0.3,
+                "text_opacity": 0.2,
+                "font_size": 9.5,
+                "show_original": False,
+            },
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["id"], str(self.block.id))
+        self.editing.create.assert_called_once_with(
+            self.session.user_id,
+            self.run_id,
+            2,
+            "Hola",
+            {
+                "bbox": BoundingBox(1, 2, 3, 4),
+                "background_enabled": False,
+                "background_color": "#eE66FF",
+                "background_opacity": 0.3,
+                "text_opacity": 0.2,
+                "font_size": 9.5,
+                "show_original": False,
+            },
+        )
+
+    def test_save_appearance(self) -> None:
+        """New appearance overrides are accepted and returned with the edited block."""
+        self.editing.save.return_value = replace(
+            self.block, edit=BlockEdit("Hola", font_size=16.5, show_original=True)
+        )
+        overrides = {"font_size": 16.5, "show_original": True}
+
+        response = self.client.put(
+            self.edit,
+            json={"translated_text": "Hola", **overrides},
+            headers=AUTHORIZATION,
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["font_size"], 16.5)
+        self.assertIs(response.json()["show_original"], True)
+        self.editing.save.assert_called_once_with(
+            self.session.user_id, self.run_id, 2, self.block.id, "Hola", overrides
         )
 
     def test_revert(self) -> None:
@@ -69,6 +131,21 @@ class EditingRoutesTest(ApiTestCase):
 
         self.assertEqual(response.status_code, 200)
         self.editing.revert.assert_called_once_with(
+            self.session.user_id, self.run_id, 2, self.block.id
+        )
+
+    def test_history(self) -> None:
+        """Previous text values and replacement times are returned."""
+        self.editing.history.return_value = [EditHistoryEntry("Adiós", NOW)]
+
+        response = self.client.get(self.history, headers=AUTHORIZATION)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            [{"translated_text": "Adiós", "replaced_at": "2026-01-02T03:04:05Z"}],
+        )
+        self.editing.history.assert_called_once_with(
             self.session.user_id, self.run_id, 2, self.block.id
         )
 
@@ -126,6 +203,7 @@ class EditingRoutesTest(ApiTestCase):
         """Every route needs a token."""
         for method, path in (
             ("GET", self.blocks),
+            ("GET", self.history),
             ("PUT", self.edit),
             ("DELETE", self.edit),
             ("POST", f"/v1/runs/{self.run_id}/render"),

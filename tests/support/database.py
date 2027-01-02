@@ -47,7 +47,7 @@ from translate_pdf_api.domain.user import User
 from .factories import llm_settings
 
 _EMPTY = """
-    TRUNCATE api.users, api.file_contents, api.login_failures,
+    TRUNCATE api.users, api.file_contents, api.login_failures, api.password_reset_limits,
         public.documents, public.series CASCADE
 """
 

@@ -47,7 +47,12 @@ from ..domain.run import (
     RunEventType,
     RunOptions,
 )
-from ..domain.text_block import MachineBlock
+from ..domain.text_block import (
+    BlockEdit,
+    BlockLayoutPatch,
+    EditHistoryEntry,
+    MachineBlock,
+)
 from ..domain.text_extraction import (
     ExtractedPage,
     TextExtraction,
@@ -126,6 +131,26 @@ class PasswordHasher(Protocol):
     def verify(self, password: str, password_hash: str | None) -> bool:
         """Check a password, taking as long when there is no account."""
         ...
+
+
+class PasswordResetStore(Protocol):
+    """Issue and consume time-limited password reset tokens."""
+
+    def issue(
+        self, email: str, client_address: str, token_sha256: bytes, expires_at: datetime
+    ) -> str | None:
+        """Return the account email when the request is eligible, else None."""
+        ...
+
+    def consume(self, token_sha256: bytes, password_hash: str) -> bool:
+        """Atomically replace the password and revoke sessions once."""
+        ...
+
+
+class ResetMailSender(Protocol):
+    """Deliver a reset link through a private channel."""
+
+    def send(self, email: str, url: str) -> None: ...
 
 
 class LlmStore(Protocol):
@@ -474,17 +499,40 @@ class TokenUsageStore(Protocol):
 
 
 class EditStore(Protocol):
-    """The translations that users wrote for blocks of their runs."""
+    """The edits and boxes that users added to their runs."""
 
-    def load_edits(self, user_id: UUID, run_id: UUID) -> dict[UUID, str]:
+    def load_edits(self, user_id: UUID, run_id: UUID) -> dict[UUID, BlockEdit]:
         """Return the run's edits by block ID."""
         ...
 
-    def save_edit(self, user_id: UUID, run_id: UUID, block_id: UUID, text: str) -> None:
-        """Save or replace one edit, or raise when the run does not exist."""
+    def save_edit(
+        self,
+        user_id: UUID,
+        run_id: UUID,
+        block_id: UUID,
+        text: str,
+        layout: BlockLayoutPatch,
+        *,
+        machine: MachineBlock | None = None,
+        added_page: int | None = None,
+    ) -> BlockEdit:
+        """Apply an edit or create a box, returning its effective values."""
         ...
 
-    def delete_edit(self, user_id: UUID, run_id: UUID, block_id: UUID) -> None:
+    def history(
+        self, user_id: UUID, run_id: UUID, block_id: UUID
+    ) -> list[EditHistoryEntry]:
+        """Return the block's previous text values, newest first."""
+        ...
+
+    def delete_edit(
+        self,
+        user_id: UUID,
+        run_id: UUID,
+        block_id: UUID,
+        *,
+        machine_text: str | None = None,
+    ) -> None:
         """Remove one edit, if there is one."""
         ...
 
@@ -683,7 +731,9 @@ class ExecutionStore(Protocol):
         """Keep the text of the pages and end the extraction, all or nothing."""
         ...
 
-    def load_render_input(self, claim: Claim) -> tuple[dict[UUID, str], bytes | None]:
+    def load_render_input(
+        self, claim: Claim
+    ) -> tuple[dict[UUID, BlockEdit], bytes | None]:
         """Return the run's edits by block ID, and the PDF rendered with them before."""
         ...
 
@@ -751,7 +801,7 @@ class RenderInput:
     run_id: UUID
     cache_key: bytes
     pages: tuple[int, ...] | None
-    edits: Mapping[UUID, str]
+    edits: Mapping[UUID, BlockEdit]
     base_pdf: bytes | None
 
 

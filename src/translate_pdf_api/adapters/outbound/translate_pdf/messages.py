@@ -3,6 +3,7 @@
 from typing import NotRequired, TypedDict
 
 from ....domain.run import ProviderDiagnostic
+from ....domain.text_block import BlockEdit
 
 
 class DatabaseJson(TypedDict):
@@ -26,6 +27,36 @@ class ModelJson(TypedDict):
     max_output_tokens: int | None
 
 
+class BlockEditJson(TypedDict):
+    """The persisted text and overrides for one block or added box."""
+
+    translated_text: str
+    bbox: list[float] | None
+    background_enabled: bool | None
+    background_color: str | None
+    background_opacity: float | None
+    text_opacity: float | None
+    added_page: int | None
+    font_size: float | None
+    show_original: bool | None
+
+
+def block_edit_to_json(edit: BlockEdit) -> BlockEditJson:
+    """Serialize an edit for the rendering process."""
+    box = edit.bbox
+    return {
+        "translated_text": edit.translated_text,
+        "bbox": None if box is None else [box.x, box.y, box.width, box.height],
+        "background_enabled": edit.background_enabled,
+        "background_color": edit.background_color,
+        "background_opacity": edit.background_opacity,
+        "text_opacity": edit.text_opacity,
+        "added_page": edit.added_page,
+        "font_size": edit.font_size,
+        "show_original": edit.show_original,
+    }
+
+
 class RenderJson(TypedDict):
     """Pages of a completed run to render again with its edits.
 
@@ -37,7 +68,7 @@ class RenderJson(TypedDict):
     run_id: str
     cache_key: str
     pages: list[int] | None
-    edits: dict[str, str]
+    edits: dict[str, BlockEditJson]
     base_size: int
     result: int
 

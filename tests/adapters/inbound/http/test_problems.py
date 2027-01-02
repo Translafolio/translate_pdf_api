@@ -33,6 +33,7 @@ _STATUSES = {
     415: ["unsupported_media_type"],
     422: [
         "invalid_request",
+        "invalid_reset_link",
         "api_key_required",
         "endpoint_not_allowed",
         "unknown_credential",

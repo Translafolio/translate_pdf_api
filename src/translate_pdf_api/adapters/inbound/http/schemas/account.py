@@ -65,6 +65,23 @@ class PasswordChangeBody(Schema):
     new_password: NewPassword
 
 
+class PasswordResetRequestBody(Schema):
+    """The account's email, whether or not it exists."""
+
+    email: Annotated[
+        str,
+        Field(min_length=5, max_length=254, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$"),
+        NO_CONTROL_CHARACTERS,
+    ]
+
+
+class PasswordResetConfirmationBody(Schema):
+    """A reset link and the replacement password."""
+
+    token: Annotated[str, Field(min_length=43, max_length=43, pattern=r"^[A-Za-z0-9_-]{43}$", repr=False)]
+    new_password: NewPassword
+
+
 class AccountDeletionBody(Schema):
     """The password that confirms the deletion of an account."""
 

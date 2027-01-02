@@ -19,6 +19,7 @@ from .adapters.inbound.worker.run_worker import RunWorker
 from .adapters.outbound.crypto.key_cipher import AesKeyCipher
 from .adapters.outbound.crypto.passwords import Argon2PasswordHasher
 from .adapters.outbound.disk.temporary_files import own_temporary_directory
+from .adapters.outbound.mail.reset_mail_sender import SmtpResetMailSender
 from .adapters.outbound.network.endpoint_policy import PublicEndpointPolicy
 from .adapters.outbound.postgres.database import Database
 from .adapters.outbound.postgres.edit_store import PostgresEditStore
@@ -28,6 +29,7 @@ from .adapters.outbound.postgres.file_store import PostgresFileStore
 from .adapters.outbound.postgres.folder_store import PostgresFolderStore
 from .adapters.outbound.postgres.llm_store import PostgresLlmStore
 from .adapters.outbound.postgres.outbox import PostgresOutbox
+from .adapters.outbound.postgres.password_reset_store import PostgresPasswordResetStore
 from .adapters.outbound.postgres.run_store import PostgresRunStore
 from .adapters.outbound.postgres.token_usage_store import PostgresTokenUsageStore
 from .adapters.outbound.postgres.user_store import PostgresUserStore
@@ -48,6 +50,7 @@ from .application.folders import Folders
 from .application.languages import Languages
 from .application.live import LiveRuns
 from .application.llm import LlmConfiguration
+from .application.password_recovery import PasswordRecovery
 from .application.recovery import RunRecovery
 from .application.runs import Runs
 from .application.text_extractions import TextExtractions
@@ -121,6 +124,27 @@ async def _serve(app: FastAPI, config: Config) -> AsyncIterator[None]:
         _now,
         signup_enabled=config.signup_enabled,
     )
+    password_recovery = (
+        PasswordRecovery(
+            PostgresPasswordResetStore(database),
+            Argon2PasswordHasher(),
+            SmtpResetMailSender(
+                config.smtp_host,
+                config.smtp_port,
+                config.smtp_user,
+                config.smtp_password,
+                config.smtp_from,
+            ),
+            _now,
+            config.web_origin,
+        )
+        if config.smtp_host is not None
+        and config.smtp_user is not None
+        and config.smtp_password is not None
+        and config.smtp_from is not None
+        and config.web_origin is not None
+        else None
+    )
     llm = LlmConfiguration(
         PostgresLlmStore(database),
         AesKeyCipher(config.credentials_key),
@@ -131,6 +155,7 @@ async def _serve(app: FastAPI, config: Config) -> AsyncIterator[None]:
     quota = StorageQuota(config.max_user_storage_bytes)
     app.state.services = Services(
         accounts=accounts,
+        password_recovery=password_recovery,
         llm=llm,
         files=Files(
             files,
