@@ -5,6 +5,7 @@ import binascii
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from urllib.parse import urlsplit
 
 ENCRYPTION_KEY_BYTES = 32
 # The SDK's own limit.
@@ -71,10 +72,25 @@ class Config:
     max_user_storage_bytes: int
     secure_cookies: bool
     tool_environment: Mapping[str, str]
+    smtp_host: str | None
+    smtp_port: int
+    smtp_user: str | None
+    smtp_password: str | None = field(repr=False)
+    smtp_from: str | None
+    web_origin: str | None
 
 
 def load_config(environment: Mapping[str, str] = os.environ) -> Config:
     """Build the settings, or raise ConfigurationError naming the bad variable."""
+    smtp_host = environment.get("SMTP_HOST", "").strip() or None
+    smtp_user = environment.get("SMTP_USER", "").strip() or None
+    smtp_password = environment.get("SMTP_PASSWORD", "").strip() or None
+    smtp_from = environment.get("SMTP_FROM", "").strip() or None
+    web_origin = environment.get("WEB_ORIGIN", "").strip() or None
+    if any((smtp_host, smtp_user, smtp_password, smtp_from, web_origin)) and not all(
+        (smtp_host, smtp_user, smtp_password, smtp_from, web_origin)
+    ):
+        raise ConfigurationError("SMTP_HOST, SMTP_USER, SMTP_PASSWORD, SMTP_FROM and WEB_ORIGIN must be set together")
     return Config(
         server_host=environment.get("SERVER_HOST") or "127.0.0.1",
         server_port=_integer(environment, "SERVER_PORT", 8000, 65535),
@@ -106,7 +122,44 @@ def load_config(environment: Mapping[str, str] = os.environ) -> Config:
         tool_environment={
             name: environment[name] for name in _TOOL_VARIABLES if name in environment
         },
+        smtp_host=smtp_host,
+        smtp_port=_integer(environment, "SMTP_PORT", 465, 65535),
+        smtp_user=smtp_user,
+        smtp_password=smtp_password,
+        smtp_from=_mail_address(smtp_from),
+        web_origin=_web_origin(web_origin),
     )
+
+
+def _mail_address(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if any(character in value for character in "\r\n<>") or value.count("@") != 1:
+        raise ConfigurationError("SMTP_FROM must be an email address")
+    return value
+
+
+def _web_origin(value: str | None) -> str | None:
+    if value is None:
+        return None
+    parsed = urlsplit(value)
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not parsed.hostname
+        or parsed.username
+        or parsed.password
+        or parsed.path
+        or parsed.query
+        or parsed.fragment
+        or (parsed.scheme == "http" and parsed.hostname not in {"localhost", "127.0.0.1"})
+    ):
+        raise ConfigurationError("WEB_ORIGIN must be an HTTPS origin or local HTTP origin")
+    try:
+        if parsed.port is not None and not 1 <= parsed.port <= 65535:
+            raise ValueError
+    except ValueError:
+        raise ConfigurationError("WEB_ORIGIN has an invalid port") from None
+    return value
 
 
 def _required(environment: Mapping[str, str], name: str) -> str:

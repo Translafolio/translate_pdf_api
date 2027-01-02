@@ -9,6 +9,7 @@ class ProblemCode(StrEnum):
 
     UNAUTHENTICATED = "unauthenticated"
     INVALID_LOGIN = "invalid_login"
+    INVALID_RESET_LINK = "invalid_reset_link"
     TOO_MANY_ATTEMPTS = "too_many_attempts"
     SIGNUP_DISABLED = "signup_disabled"
     USERNAME_TAKEN = "username_taken"

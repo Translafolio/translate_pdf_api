@@ -33,6 +33,8 @@ _METHODS = {
         "delete_user",
     ],
     "PasswordHasher": ["hash", "verify"],
+    "PasswordResetStore": ["issue", "consume"],
+    "ResetMailSender": ["send"],
     "LlmStore": [
         "list_credentials",
         "get_credential",
@@ -87,7 +89,13 @@ _METHODS = {
         "list_pages",
     ],
     "TokenUsageStore": ["recent_usage"],
-    "EditStore": ["load_edits", "save_edit", "delete_edit", "delete_unused"],
+    "EditStore": [
+        "load_edits",
+        "save_edit",
+        "history",
+        "delete_edit",
+        "delete_unused",
+    ],
     "BlockSource": ["load_blocks"],
     "ResultStore": ["load_pdf"],
     "ResultCleaner": ["delete_unused"],
@@ -155,7 +163,15 @@ _PARAMETERS = {
         "max_active",
         "quota",
     ],
-    ("EditStore", "save_edit"): ["user_id", "run_id", "block_id", "text"],
+    ("EditStore", "save_edit"): [
+        "user_id",
+        "run_id",
+        "block_id",
+        "text",
+        "layout",
+        "machine",
+        "added_page",
+    ],
     ("Translator", "translate"): ["user_id", "content", "options", "models"],
     ("Translator", "render"): ["user_id", "content", "options", "models", "work"],
     ("Translator", "extract_text"): ["user_id", "content", "options", "ocr_model"],
@@ -204,7 +220,7 @@ class PortsTest(ModelTestCase):
                 with self.subTest(port=port.__name__, method=name):
                     self.assertTrue(signature.startswith("(self, user_id: "))
         edits = signatures_of(ports.EditStore)
-        for name in ("load_edits", "save_edit", "delete_edit"):
+        for name in ("load_edits", "save_edit", "history", "delete_edit"):
             with self.subTest(port="EditStore", method=name):
                 self.assertTrue(edits[name].startswith("(self, user_id: "))
 
@@ -246,7 +262,7 @@ class PortsTest(ModelTestCase):
                 "run_id": UUID,
                 "cache_key": bytes,
                 "pages": tuple[int, ...] | None,
-                "edits": Mapping[UUID, str],
+                "edits": Mapping[UUID, ports.BlockEdit],
                 "base_pdf": bytes | None,
             },
         )

@@ -17,6 +17,7 @@ _MEDIA_TYPE = "application/problem+json"
 _STATUSES = {
     ProblemCode.UNAUTHENTICATED: 401,
     ProblemCode.INVALID_LOGIN: 401,
+    ProblemCode.INVALID_RESET_LINK: 422,
     ProblemCode.SIGNUP_DISABLED: 403,
     ProblemCode.NOT_FOUND: 404,
     ProblemCode.RESULT_UNAVAILABLE: 404,

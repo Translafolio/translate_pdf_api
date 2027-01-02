@@ -49,7 +49,7 @@ tags:
   - name: Runs
   - name: Editing
     description: |
-      Correct the translated text of a completed run, and render its pages again.
+      Edit translated text and its appearance, add text boxes, and render pages again.
 
       **Edits belong to the run.** They never change your cache, so later runs of the same
       PDF start from the machine translation again, and other runs of it keep their own
@@ -94,6 +94,7 @@ paths:
         "409": { $ref: "#/components/responses/Conflict" }
         "413": { $ref: "#/components/responses/TooLarge" }
         "422": { $ref: "#/components/responses/InvalidRequest" }
+
 
   /users/me:
     get:
@@ -256,6 +257,47 @@ paths:
       responses:
         "204": { description: The token no longer works. }
         "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /password-resets:
+    post:
+      tags: [Account]
+      operationId: requestPasswordReset
+      summary: Request a password reset email
+      description: |
+        Always returns the same answer, including when the email has no account or a
+        request is rate limited. At most one message per email every 15 minutes and ten
+        requests per client address per hour are processed. A link expires after one hour.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PasswordResetRequest" }
+      responses:
+        "202": { description: If this email has an account, a reset link will be sent. }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /password-resets/confirm:
+    post:
+      tags: [Account]
+      operationId: confirmPasswordReset
+      summary: Set a new password with a reset token
+      description: |
+        The token is single use. Success ends every session and invalidates every reset
+        token for the account. Invalid and expired tokens receive the same answer.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PasswordResetConfirmation" }
+      responses:
+        "204": { description: Password changed; sign in again. }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+        "503": { $ref: "#/components/responses/Unavailable" }
 
   /llm-credentials:
     get:
@@ -1046,7 +1088,7 @@ paths:
       description: |
         Answers 409 until the run completes (`result_not_ready`), 404 if what the run read
         is gone (`result_unavailable`), and 404 for a page that the run did not translate.
-        A page without text has no blocks. Also works while pages are rendered again.
+        Added text boxes follow the machine blocks. Also works while pages are rendered again.
       responses:
         "200":
           description: The blocks.
@@ -1058,6 +1100,27 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+    post:
+      tags: [Editing]
+      operationId: createPageBlock
+      summary: Add a text box to a translated page
+      description: The PDF changes once the page is rendered again.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewBlock" }
+      responses:
+        "201":
+          description: The newly added text box.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TextBlock" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
 
   /runs/{run_id}/pages/{page}/blocks/{block_id}/edit:
     parameters:
@@ -1067,10 +1130,12 @@ paths:
     put:
       tags: [Editing]
       operationId: saveBlockEdit
-      summary: Replace the translation of a block
+      summary: Change the text, position, size or appearance of a block
       description: |
-        Saving the same text again changes nothing. Saving the machine translation
-        removes the edit. The PDF changes once its page is rendered again.
+        Omitted appearance and geometry fields keep their current values. A null value
+        resets an override to the default. Added boxes keep their current geometry if
+        their box is omitted or null. Saving the machine translation removes the edit
+        when there are no other overrides. The PDF changes once the page is rendered again.
 
         Answers like `listPageBlocks`, and 404 for a block that is not on this page.
       requestBody:
@@ -1080,7 +1145,7 @@ paths:
             schema: { $ref: "#/components/schemas/BlockEdit" }
       responses:
         "200":
-          description: The block, with its new text.
+          description: The block with its changes.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/TextBlock" }
@@ -1092,18 +1157,44 @@ paths:
     delete:
       tags: [Editing]
       operationId: deleteBlockEdit
-      summary: Go back to the machine translation of a block
+      summary: Reset a machine block or remove an added box
       description: |
-        Does nothing for a block without an edit. The PDF changes once its page is
-        rendered again.
+        Resets the text, position, size and appearance of a machine block. Does nothing
+        for a machine block without an edit. The PDF changes once its page is rendered again.
 
         Answers like `listPageBlocks`, and 404 for a block that is not on this page.
       responses:
         "200":
-          description: The block, with the machine translation.
+          description: The restored machine block or the removed text box.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/TextBlock" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /runs/{run_id}/pages/{page}/blocks/{block_id}/history:
+    parameters:
+      - $ref: "#/components/parameters/RunId"
+      - $ref: "#/components/parameters/Page"
+      - $ref: "#/components/parameters/BlockId"
+    get:
+      tags: [Editing]
+      operationId: listBlockEditHistory
+      summary: List the previous translations of a block
+      description: |
+        Lists the text that was replaced by successful edits and reverts, newest first.
+        The current text is not included.
+
+        Answers like `listPageBlocks`, and 404 for a block that is not on this page.
+      responses:
+        "200":
+          description: The previous texts, newest first.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/BlockEditHistory" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
@@ -1513,6 +1604,7 @@ components:
       enum:
         - unauthenticated
         - invalid_login
+        - invalid_reset_link
         - too_many_attempts
         - signup_disabled
         - username_taken
@@ -1596,6 +1688,24 @@ components:
           type: string
           format: password
           description: Not only spaces.
+          minLength: 12
+          maxLength: 128
+          pattern: "\\S"
+    PasswordResetRequest:
+      type: object
+      additionalProperties: false
+      required: [email]
+      properties:
+        email: { type: string, minLength: 5, maxLength: 254, pattern: "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$" }
+    PasswordResetConfirmation:
+      type: object
+      additionalProperties: false
+      required: [token, new_password]
+      properties:
+        token: { type: string, minLength: 43, maxLength: 43, pattern: "^[A-Za-z0-9_-]{43}$" }
+        new_password:
+          type: string
+          format: password
           minLength: 12
           maxLength: 128
           pattern: "\\S"
@@ -2212,6 +2322,16 @@ components:
         y: { type: number }
         width: { type: number }
         height: { type: number }
+    EditedBoundingBox:
+      type: object
+      description: In PDF points (1/72 inch), from the top left corner of the page.
+      additionalProperties: false
+      required: [x, y, width, height]
+      properties:
+        x: { type: number, minimum: 0, maximum: 2000000 }
+        y: { type: number, minimum: 0, maximum: 2000000 }
+        width: { type: number, minimum: 0.01, maximum: 2000000 }
+        height: { type: number, minimum: 0.01, maximum: 2000000 }
     TextBlock:
       type: object
       additionalProperties: false
@@ -2222,14 +2342,50 @@ components:
         order: { type: integer, description: "Position on the page in reading order, from 1." }
         source_text: { type: string, description: "The text as it was read, without its style." }
         translated_text: { type: string, description: "Your edit, or else the machine translation." }
-        edited: { type: boolean, description: Whether `translated_text` is your edit. }
+        edited: { type: boolean, description: Whether the block has any edits or was added. }
         bbox: { $ref: "#/components/schemas/BoundingBox" }
+        added: { type: [boolean, "null"], description: Whether this box was added by the user. }
+        original_bbox:
+          description: The machine block's original position and size, when changed.
+          anyOf:
+            - $ref: "#/components/schemas/BoundingBox"
+            - type: "null"
+        original_translated_text:
+          type: [string, "null"]
+          description: The machine translation, when the text changed.
+        background_enabled: &blockBackgroundEnabled
+          type: [boolean, "null"]
+          description: Whether to draw the background. Null uses the default.
+        background_color: &blockBackgroundColor
+          type: [string, "null"]
+          minLength: 7
+          maxLength: 7
+          pattern: "^#[0-9A-Fa-f]{6}$"
+          description: The background color in #RRGGBB format. Null uses the default.
+        background_opacity: &blockBackgroundOpacity
+          type: [number, "null"]
+          minimum: 0
+          maximum: 1
+          description: Background opacity from transparent to opaque. Null uses the default.
+        text_opacity: &blockTextOpacity
+          type: [number, "null"]
+          minimum: 0
+          maximum: 1
+          description: Text opacity from transparent to opaque. Null uses the default.
+        font_size: &blockFontSize
+          type: [number, "null"]
+          minimum: 1
+          maximum: 512
+          description: Starting size for fitting the translated text, in PDF points. Null uses the default.
+        show_original: &blockShowOriginal
+          type: [boolean, "null"]
+          description: Hides the translated box and preserves any original passage when true. Null uses the default.
     BlockEdit:
       type: object
       additionalProperties: false
       required: [translated_text]
       properties:
-        translated_text:
+        translated_text: &blockTranslatedText
           type: string
           description: |
             Not only spaces. Line breaks are kept. `<b>`, `<i>`, `<sub>` and `<sup>` style the
@@ -2237,6 +2393,38 @@ components:
           minLength: 1
           maxLength: 10000
           pattern: "\\S"
+        bbox:
+          anyOf:
+            - $ref: "#/components/schemas/EditedBoundingBox"
+            - type: "null"
+        background_enabled: *blockBackgroundEnabled
+        background_color: *blockBackgroundColor
+        background_opacity: *blockBackgroundOpacity
+        text_opacity: *blockTextOpacity
+        font_size: *blockFontSize
+        show_original: *blockShowOriginal
+    NewBlock:
+      type: object
+      additionalProperties: false
+      required: [translated_text, bbox]
+      properties:
+        translated_text: *blockTranslatedText
+        bbox: { $ref: "#/components/schemas/EditedBoundingBox" }
+        background_enabled: *blockBackgroundEnabled
+        background_color: *blockBackgroundColor
+        background_opacity: *blockBackgroundOpacity
+        text_opacity: *blockTextOpacity
+        font_size: *blockFontSize
+        show_original: *blockShowOriginal
+    BlockEditHistory:
+      type: object
+      additionalProperties: false
+      required: [translated_text, replaced_at]
+      properties:
+        translated_text: { type: string }
+        replaced_at:
+          type: string
+          format: date-time
     RenderRequest:
       type: object
       additionalProperties: false

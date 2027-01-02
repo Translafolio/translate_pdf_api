@@ -96,6 +96,24 @@ _COLUMNS = {
         "run_id": "uuid",
         "block_id": "uuid",
         "translated_text": "text",
+        "added_page": "int4?",
+        "x": "float8?",
+        "y": "float8?",
+        "width": "float8?",
+        "height": "float8?",
+        "background_enabled": "bool?",
+        "background_color": "text?",
+        "background_opacity": "float8?",
+        "text_opacity": "float8?",
+        "font_size": "float8?",
+        "show_original": "bool?",
+    },
+    "run_edit_history": {
+        "id": "uuid=",
+        "run_id": "uuid",
+        "block_id": "uuid",
+        "translated_text": "text",
+        "replaced_at": "timestamptz=",
     },
     "run_events": {
         "run_id": "uuid",
@@ -138,6 +156,17 @@ _COLUMNS = {
         "user_id": "uuid",
         "created_at": "timestamptz=",
         "expires_at": "timestamptz",
+    },
+    "password_resets": {
+        "user_id": "uuid",
+        "token_sha256": "bytea",
+        "created_at": "timestamptz=",
+        "expires_at": "timestamptz",
+    },
+    "password_reset_limits": {
+        "key_sha256": "bytea",
+        "window_started_at": "timestamptz=",
+        "attempts": "int4=",
     },
     "token_usage": {
         # The identity column has no default of its own.
@@ -187,10 +216,20 @@ _CONSTRAINTS = [
     "chk_llm_setting_room",
     "chk_login_failure_name_len",
     "chk_login_failures",
+    "chk_password_reset_expiry",
+    "chk_password_reset_limit_attempts",
+    "chk_password_reset_limit_key",
+    "chk_password_reset_token",
     "chk_run_attempts",
     "chk_run_cache_hit",
     "chk_run_diagnostic",
+    "chk_run_edit_background_color",
+    "chk_run_edit_background_opacity",
+    "chk_run_edit_bbox",
+    "chk_run_edit_font_size",
+    "chk_run_edit_page",
     "chk_run_edit_text",
+    "chk_run_edit_text_opacity",
     "chk_run_error",
     "chk_run_error_cause",
     "chk_run_event_counts",
@@ -229,6 +268,8 @@ _INDEXES = [
     "idx_file_owner",
     "idx_llm_setting_credential",
     "idx_login_failure_age",
+    "idx_password_reset_limit_age",
+    "idx_run_edit_history_block",
     "idx_run_event_unpublished",
     "idx_run_file",
     "idx_run_result",
@@ -248,7 +289,10 @@ _PRIVILEGES = {
     "llm_credentials": ["DELETE", "INSERT", "SELECT", "UPDATE"],
     "llm_settings": ["DELETE", "INSERT", "SELECT", "UPDATE"],
     "login_failures": ["DELETE", "INSERT", "SELECT", "UPDATE"],
+    "password_reset_limits": ["DELETE", "INSERT", "SELECT", "UPDATE"],
+    "password_resets": ["DELETE", "INSERT", "SELECT", "UPDATE"],
     "run_edits": ["DELETE", "INSERT", "SELECT", "UPDATE"],
+    "run_edit_history": ["DELETE", "INSERT", "SELECT"],
     "run_events": ["INSERT", "SELECT"],
     "runs": ["DELETE", "INSERT", "SELECT", "UPDATE"],
     "sessions": ["DELETE", "INSERT", "SELECT"],
@@ -620,6 +664,19 @@ class ConstraintTest(DatabaseTestCase):
         self.assert_violates(
             "run_edits", {"chk_run_edit_text": "translated_text = repeat('a', 10001)"}
         )
+        self.assert_violates("run_edits", {
+            "chk_run_edit_page": "added_page = 1501, x = 1, y = 2, width = 3, height = 4",
+            "chk_run_edit_bbox": "added_page = 1",
+            "chk_run_edit_background_color": "background_color = 'white'",
+            "chk_run_edit_background_opacity": "background_opacity = 1.5",
+            "chk_run_edit_text_opacity": "text_opacity = -0.5",
+        })
+        for geometry in ("x = 1", "x = -1, y = 2, width = 3, height = 4"):
+            self.assert_violates("run_edits", {"chk_run_edit_bbox": geometry})
+        for size in (0.99, 513):
+            self.assert_violates(
+                "run_edits", {"chk_run_edit_font_size": f"font_size = {size}"}
+            )
         self.assert_violates(
             "edited_results", {"chk_edited_result_header": "content = 'text'"}
         )
@@ -704,7 +761,7 @@ class ConstraintTest(DatabaseTestCase):
             cursor.execute("DELETE FROM api.users")
 
         for table in _COLUMNS:
-            if table in {"users", "file_contents", "login_failures"}:
+            if table in {"users", "file_contents", "login_failures", "password_reset_limits"}:
                 continue
             with self.subTest(table=table):
                 self.assertEqual(self.count(table), 0)
